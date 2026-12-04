@@ -15,8 +15,8 @@
 // on the device, from the sealed data).
 import type { PushMessage } from "@freecorps/ember-push";
 import { canSeeWith, type Member } from "./access.ts";
-
-type Db = { query(table: string): any };
+import type { Id } from "./_generated/dataModel";
+import type { DatabaseReader } from "./_generated/server";
 
 export const MAIL_CATEGORY = "mail";
 /** The Android channel the server names (sealed pushes: the app picks the mailbox's own; Expo pushes: this one). */
@@ -26,13 +26,13 @@ export type NotificationPrefs = { muted: string[]; preview: boolean };
 /** No row yet: every mailbox on, previews shown. Frozen; `prefsOf` hands out copies. */
 export const DEFAULT_PREFS: Readonly<NotificationPrefs> = Object.freeze({ muted: Object.freeze([]) as unknown as string[], preview: true });
 
-export type PrefsDoc = NotificationPrefs & { _id: string; userId: string; updatedAt: number };
+export type PrefsDoc = NotificationPrefs & { _id: Id<"notificationPrefs">; userId: string; updatedAt: number };
 
-export function prefsDoc(db: Db, userId: string): PrefsDoc | null {
-  return db.query("notificationPrefs").withIndex("by_user", (q: any) => q.eq("userId", userId)).first() as PrefsDoc | null;
+export function prefsDoc(db: DatabaseReader, userId: string): PrefsDoc | null {
+  return db.query("notificationPrefs").withIndex("by_user", (q) => q.eq("userId", userId)).first();
 }
 
-export function prefsOf(db: Db, userId: string): NotificationPrefs {
+export function prefsOf(db: DatabaseReader, userId: string): NotificationPrefs {
   const d = prefsDoc(db, userId);
   // A fresh object each time: a caller changing it never changes a member's row or the defaults.
   return d ? { muted: [...d.muted], preview: d.preview } : { muted: [...DEFAULT_PREFS.muted], preview: DEFAULT_PREFS.preview };

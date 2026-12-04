@@ -5,7 +5,7 @@
 // crons. Rows older than 90 days move to R2 (gzip NDJSON) on the component's daily cron. Read them on the dashboard's
 // "Audit log" screen. Secrets are never recorded: an API key's hash and a webhook's signing secret show as
 // "[redacted]" (the change itself is kept, so a rotation shows).
-import { anyComponents as components, defineTriggers } from "@freecorps/ember-server";
+import { components, defineTriggers } from "./_generated/server";
 import { auditTriggers } from "@freecorps/ember-audit";
 
 export default defineTriggers({

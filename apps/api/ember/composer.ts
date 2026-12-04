@@ -3,10 +3,10 @@
 // `@freecorps/mail-email-html/compose`), validation and how a send finds its signature. No functions are registered
 // here.
 import { COMPOSER_LIMITS as L } from "@freecorps/mail-email-html/compose";
+import type { FileId, Id } from "./_generated/dataModel";
+import type { DatabaseReader } from "./_generated/server";
 
 export { COMPOSER_LIMITS } from "@freecorps/mail-email-html/compose";
-
-type Db = { query(table: string): any };
 
 const fail = (message: string): never => {
   throw new Error(message);
@@ -20,18 +20,18 @@ export function bounded(s: string, max: number, what: string) {
 
 // ---------------------------------------------------------------------------------------------- signatures
 
-export type SignatureDoc = { _id: string; userId: string; mailbox?: string; text: string; html?: string; updatedAt: number };
+export type SignatureDoc = { _id: Id<"signatures">; userId: string; mailbox?: string; text: string; html?: string; updatedAt: number };
 export type Signature = { text: string; html?: string };
 
-export function signaturesOf(db: Db, userId: string): SignatureDoc[] {
-  return db.query("signatures").withIndex("by_user", (q: any) => q.eq("userId", userId)).collect() as SignatureDoc[];
+export function signaturesOf(db: DatabaseReader, userId: string): SignatureDoc[] {
+  return db.query("signatures").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
 }
 
 /**
  * The signature a member's mail from `mailbox` carries: the one saved for that mailbox, else their default (no
  * mailbox), else none. `from` says which one it was (the mailbox, or null for the default).
  */
-export function effectiveSignature(db: Db, userId: string, mailbox: string): (Signature & { from: string | null }) | null {
+export function effectiveSignature(db: DatabaseReader, userId: string, mailbox: string): (Signature & { from: string | null }) | null {
   const rows = signaturesOf(db, userId);
   const row = rows.find((r) => r.mailbox === mailbox) ?? rows.find((r) => r.mailbox === undefined);
   if (!row) return null;
@@ -50,7 +50,7 @@ export function checkSignature(text: string, html: string | undefined) {
  * What a reply, a new conversation or a forward adds to the email component's arguments: the composer's HTML body,
  * the member's signature for the mailbox (unless `signature: false`) and, on a reply, the attribution line.
  */
-export function sendExtras(db: Db, userId: string, mailbox: string, a: { text: string; bodyHtml?: string; signature?: boolean; quoteHeader?: string }) {
+export function sendExtras(db: DatabaseReader, userId: string, mailbox: string, a: { text: string; bodyHtml?: string; signature?: boolean; quoteHeader?: string }) {
   bounded(a.text, L.body, "text");
   if (a.bodyHtml !== undefined) bounded(a.bodyHtml, L.body, "bodyHtml");
   if (a.quoteHeader !== undefined) bounded(a.quoteHeader, L.quoteHeader, "quoteHeader");
@@ -71,9 +71,9 @@ export const DRAFT_TTL_MS = 30 * 24 * 3600 * 1000;
 
 /** A draft's file. `size` is set by the server from storage (clients read it to know, before sending, whether the
  * files would go as links, which a scheduled send can't do); absent while the file was still uploading. */
-export type DraftAttachment = { file: string; filename: string; contentType: string; size?: number };
+export type DraftAttachment = { file: FileId; filename: string; contentType: string; size?: number };
 export type DraftDoc = {
-  _id: string;
+  _id: Id<"drafts">;
   _creationTime: number;
   userId: string;
   kind: DraftKind;
@@ -107,7 +107,7 @@ export function checkDraft(d: { to: string[]; cc: string[]; bcc: string[]; subje
 
 // ---------------------------------------------------------------------------------------------- saved replies
 
-export type SavedReplyDoc = { _id: string; _creationTime: number; mailbox: string; title: string; text: string; bodyHtml?: string; createdBy: string; updatedAt: number };
+export type SavedReplyDoc = { _id: Id<"savedReplies">; _creationTime: number; mailbox: string; title: string; text: string; bodyHtml?: string; createdBy: string; updatedAt: number };
 
 export function checkSavedReply(d: { title: string; text: string; bodyHtml?: string }) {
   if (!d.title.trim()) fail("title: required");

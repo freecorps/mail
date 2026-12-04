@@ -6,8 +6,9 @@
   "type": "module",
   "description": "The mail service: Resend-style HTTP API, multi-domain onboarding, templates, inbox for support@/privacy@ with push, on Ember (Cloudflare).",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json --noEmit && vitest run",
+    "codegen": "ember codegen",
+    "typecheck": "ember codegen && tsc -p tsconfig.json --noEmit",
+    "test": "ember codegen && tsc -p tsconfig.json --noEmit && vitest run",
     "dev": "ember dev",
     "deploy": "ember deploy --wait",
     "ops": "bun scripts/prod.ts",

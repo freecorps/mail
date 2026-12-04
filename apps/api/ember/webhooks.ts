@@ -9,18 +9,18 @@
 // Each event becomes a delivery row per matching webhook (the body is fixed then, so every attempt sends the same
 // bytes with a fresh timestamp and signature) and an action that POSTs it. A non-2xx answer, a timeout or a network
 // error retries on RETRY_DELAYS_S, then the delivery fails. Deliveries are kept 30 days (crons.ts).
-import { anyComponents as components, internalActionGeneric as internalAction, internalMutationGeneric as internalMutation, internalQueryGeneric as internalQuery, v } from "@freecorps/ember-server";
+import { getFunctionName, v } from "@freecorps/ember-server";
+import { components, internalAction, internalMutation, internalQuery, type DatabaseReader, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { checkEndpoint, EVENT_TYPES, MAX_ATTEMPTS, RETRY_DELAYS_S, sign, TIMEOUT_MS, type WebhookEventType } from "../src/webhooks.ts";
 import { owners } from "./access.ts";
 
 const email = components.email.lib;
 const KEEP_MS = 30 * 86_400_000;
 
-type Db = { query(t: string): any; insert(t: string, d: unknown | ((id: string) => unknown)): string; get(id: string): any; patch(id: string, d: unknown): void; delete(id: string): void; normalizeId(t: string, id: string): string | null };
-type MCtx = { db: Db; now: number; scheduler: { runAfter(ms: number, fn: any, args: unknown): string; cancel(id: string): void }; runQuery: any };
-
 export type WebhookDoc = {
-  _id: string;
+  _id: Id<"webhooks">;
   endpoint: string;
   events: string[];
   secret: string;
@@ -43,12 +43,18 @@ export function checkEvents(events: string[]): WebhookEventType[] {
   return [...new Set(events)] as WebhookEventType[];
 }
 
+/**
+ * `webhooks:deliver` as its name, taken from the typed reference. Scheduled by name in `queue`: test/worker.ts records
+ * the jobs `emit` schedules with `String(fn)`.
+ */
+const DELIVER = getFunctionName(internal.webhooks.deliver);
+
 /** Queues `body` for one webhook and schedules its first attempt. */
-function queue(ctx: MCtx, w: WebhookDoc, type: string, body: string) {
+function queue(ctx: MutationCtx, w: WebhookDoc, type: string, body: string) {
   // One write: the row is built from its new id with the job already in it (Ember 0.10's insert callback).
-  return ctx.db.insert("webhookDeliveries", (id: string) => ({
+  return ctx.db.insert("webhookDeliveries", (id) => ({
     webhookId: w._id, type, body, status: "pending", attempts: 0, at: ctx.now, nextAt: ctx.now,
-    jobId: ctx.scheduler.runAfter(0, "webhooks:deliver" as any, { id }),
+    jobId: ctx.scheduler.runAfter(0, DELIVER, { id }),
   }));
 }
 
@@ -56,11 +62,11 @@ function queue(ctx: MCtx, w: WebhookDoc, type: string, body: string) {
  * Fans an event out to the enabled webhooks that take it. `scope.mailbox`: an inbound message's mailbox;
  * `scope.project`: a sent email's project. Personal mailboxes and their projects never go out.
  */
-export function emit(ctx: MCtx, type: WebhookEventType, data: Record<string, unknown>, scope: { mailbox?: string; project?: string }): number {
+export function emit(ctx: MutationCtx, type: WebhookEventType, data: Record<string, unknown>, scope: { mailbox?: string; project?: string }): number {
   const personal = owners(ctx.db);
   if (scope.mailbox && personal.has(scope.mailbox)) return 0;
   if (scope.project?.startsWith("mailbox:") && personal.has(scope.project.slice(8))) return 0;
-  const hooks = (ctx.db.query("webhooks").collect() as WebhookDoc[]).filter(
+  const hooks = ctx.db.query("webhooks").collect().filter(
     (w) =>
       w.enabled &&
       w.events.includes(type) &&
@@ -76,8 +82,8 @@ export function emit(ctx: MCtx, type: WebhookEventType, data: Record<string, unk
 }
 
 /** `email.*` delivery event data, Resend-like. */
-export function emailEventData(ctx: MCtx, e: { emailId: string; project: string; type: string; status: string; recipient?: string | null; tags?: Record<string, string> }) {
-  const doc = ctx.runQuery(email.get, { id: e.emailId }) as { _creationTime: number; from: { email: string; name?: string }; to: Array<{ email: string }>; cc?: Array<{ email: string }>; subject?: string; threadId?: string } | null;
+export function emailEventData(ctx: Pick<QueryCtx, "runQuery">, e: { emailId: string; project: string; type: string; status: string; recipient?: string | null; tags?: unknown }) {
+  const doc = ctx.runQuery(email.get, { id: e.emailId });
   return {
     email_id: e.emailId,
     project: e.project,
@@ -99,10 +105,10 @@ export const load = internalQuery({
   args: { id: v.string() },
   handler: (ctx, a) => {
     const id = ctx.db.normalizeId("webhookDeliveries", a.id);
-    const d = id ? (ctx.db.get(id) as any) : null;
+    const d = id ? ctx.db.get(id) : null;
     if (!d) return null;
-    const w = ctx.db.get(d.webhookId) as WebhookDoc | null;
-    return { delivery: { id: d._id as string, body: d.body as string, status: d.status as string }, webhook: w ? { endpoint: w.endpoint, secret: w.secret, enabled: w.enabled } : null };
+    const w = ctx.db.get(d.webhookId);
+    return { delivery: { id: d._id, body: d.body, status: d.status }, webhook: w ? { endpoint: w.endpoint, secret: w.secret, enabled: w.enabled } : null };
   },
 });
 
@@ -130,15 +136,15 @@ async function head(res: Response, max: number): Promise<string> {
 export const deliver = internalAction({
   args: { id: v.string() },
   handler: async (ctx, a) => {
-    const r = (await ctx.runQuery("webhooks:load" as any, a)) as { delivery: { id: string; body: string; status: string }; webhook: { endpoint: string; secret: string; enabled: boolean } | null } | null;
+    const r = await ctx.runQuery(internal.webhooks.load, a);
     if (!r || r.delivery.status !== "pending") return null;
     if (!r.webhook) {
-      await ctx.runMutation("webhooks:record" as any, { id: a.id, ok: false, error: "webhook deleted", final: true });
+      await ctx.runMutation(internal.webhooks.record, { id: a.id, ok: false, error: "webhook deleted", final: true });
       return null;
     }
     // Paused meanwhile: the delivery waits, and goes when the webhook is turned back on.
     if (!r.webhook.enabled) {
-      await ctx.runMutation("webhooks:record" as any, { id: a.id, ok: false, held: true });
+      await ctx.runMutation(internal.webhooks.record, { id: a.id, ok: false, held: true });
       return null;
     }
     const ts = Math.floor(Date.now() / 1000);
@@ -167,7 +173,7 @@ export const deliver = internalAction({
     } catch (e) {
       error = (e as Error)?.name === "TimeoutError" ? `timeout after ${TIMEOUT_MS / 1000} s` : String((e as Error)?.message ?? e).slice(0, 300);
     }
-    await ctx.runMutation("webhooks:record" as any, { id: a.id, ok, ...(status !== undefined ? { status } : {}), ...(error ? { error } : {}), ms: Date.now() - started });
+    await ctx.runMutation(internal.webhooks.record, { id: a.id, ok, ...(status !== undefined ? { status } : {}), ...(error ? { error } : {}), ms: Date.now() - started });
     return ok;
   },
 });
@@ -176,7 +182,7 @@ export const record = internalMutation({
   args: { id: v.string(), ok: v.boolean(), status: v.optional(v.number()), error: v.optional(v.string()), ms: v.optional(v.number()), final: v.optional(v.boolean()), held: v.optional(v.boolean()) },
   handler: (ctx, a) => {
     const id = ctx.db.normalizeId("webhookDeliveries", a.id);
-    const d = id ? (ctx.db.get(id) as any) : null;
+    const d = id ? ctx.db.get(id) : null;
     if (!d || d.status !== "pending") return null;
     // Not an attempt: the webhook is paused. No failure counted; `resume` schedules it again.
     if (a.held) {
@@ -185,19 +191,19 @@ export const record = internalMutation({
     }
     const attempts = d.attempts + 1;
     const last = { lastAt: ctx.now, ...(a.status !== undefined ? { lastStatus: a.status } : { lastStatus: undefined }), lastError: a.ok ? undefined : a.error, ...(a.ms !== undefined ? { lastMs: a.ms } : {}) };
-    const w = ctx.db.get(d.webhookId) as WebhookDoc | null;
+    const w = ctx.db.get(d.webhookId);
     if (a.ok) {
       ctx.db.patch(d._id, { ...last, attempts, status: "succeeded", deliveredAt: ctx.now, jobId: undefined });
-      if (w) ctx.db.patch(w._id as any, { failures: 0, lastSuccessAt: ctx.now });
+      if (w) ctx.db.patch(w._id, { failures: 0, lastSuccessAt: ctx.now });
       return "succeeded";
     }
-    if (w) ctx.db.patch(w._id as any, { failures: (w.failures ?? 0) + 1, lastFailureAt: ctx.now });
+    if (w) ctx.db.patch(w._id, { failures: (w.failures ?? 0) + 1, lastFailureAt: ctx.now });
     if (a.final || attempts >= MAX_ATTEMPTS) {
       ctx.db.patch(d._id, { ...last, attempts, status: "failed", jobId: undefined });
       return "failed";
     }
     const delay = RETRY_DELAYS_S[attempts - 1]! * 1000;
-    const jobId = ctx.scheduler.runAfter(delay, "webhooks:deliver" as any, { id: d._id });
+    const jobId = ctx.scheduler.runAfter(delay, internal.webhooks.deliver, { id: d._id });
     ctx.db.patch(d._id, { ...last, attempts, nextAt: ctx.now + delay, jobId });
     return "retry";
   },
@@ -207,12 +213,12 @@ export const record = internalMutation({
 export const prune = internalMutation({
   args: {},
   handler: (ctx) => {
-    const old = ctx.db.query("webhookDeliveries").withIndex("by_at", (q) => q.lt("at", ctx.now - KEEP_MS)).take(500) as Array<{ _id: string; status: string; jobId?: string }>;
+    const old = ctx.db.query("webhookDeliveries").withIndex("by_at", (q) => q.lt("at", ctx.now - KEEP_MS)).take(500);
     for (const d of old) {
       if (d.jobId) ctx.scheduler.cancel(d.jobId);
-      ctx.db.delete(d._id as any);
+      ctx.db.delete(d._id);
     }
-    if (old.length === 500) ctx.scheduler.runAfter(0, "webhooks:prune" as any, {});
+    if (old.length === 500) ctx.scheduler.runAfter(0, internal.webhooks.prune, {});
     return old.length;
   },
 });
@@ -243,11 +249,11 @@ const webhookArgs = {
   description: v.optional(v.union(v.string(), v.null())),
 };
 
-function checkScope(ctx: { db: Db; runQuery: any }, a: { project?: string | null; mailboxes?: string[] | null }) {
+function checkScope(ctx: Pick<QueryCtx, "db" | "runQuery">, a: { project?: string | null; mailboxes?: string[] | null }) {
   if (a.project && a.project.startsWith("mailbox:") && owners(ctx.db).has(a.project.slice(8))) throw new Error("a personal mailbox's emails never go to a webhook");
   if (a.mailboxes?.length) {
     const personal = owners(ctx.db);
-    const known = new Set((ctx.runQuery(email.mailboxes, {}) as Array<{ name: string }>).map((b) => b.name));
+    const known = new Set(ctx.runQuery(email.mailboxes, {}).map((b) => b.name));
     for (const m of a.mailboxes) {
       if (!known.has(m)) throw new Error(`mailbox ${m} not found`);
       if (personal.has(m)) throw new Error(`${m} is a personal mailbox: its mail never goes to a webhook`);
@@ -260,8 +266,8 @@ export const create = internalMutation({
   handler: (ctx, a) => {
     const endpoint = checkEndpoint(a.endpoint);
     const events = checkEvents(a.events);
-    checkScope(ctx as any, a);
-    if ((ctx.db.query("webhooks").collect() as unknown[]).length >= 20) throw new Error("at most 20 webhooks");
+    checkScope(ctx, a);
+    if (ctx.db.query("webhooks").collect().length >= 20) throw new Error("at most 20 webhooks");
     return ctx.db.insert("webhooks", {
       endpoint,
       events,
@@ -275,9 +281,9 @@ export const create = internalMutation({
   },
 });
 
-const byId = (ctx: { db: Db }, id: string) => {
+const byId = (ctx: { db: DatabaseReader }, id: string): WebhookDoc => {
   const n = ctx.db.normalizeId("webhooks", id);
-  const w = n ? (ctx.db.get(n) as WebhookDoc | null) : null;
+  const w = n ? ctx.db.get(n) : null;
   if (!w) throw new Error("webhook not found");
   return w;
 };
@@ -287,18 +293,17 @@ const byId = (ctx: { db: Db }, id: string) => {
  * of 500 pending rows (oldest first); the cursor of the next one, or false when done (the caller schedules
  * `setPendingJob` to go on).
  */
-function setPending(ctx: MCtx, webhookId: string, enabled: boolean, cursor: string | null): string | false {
-  const page = (ctx.db.query("webhookDeliveries").withIndex("by_webhook_status", (q: any) => q.eq("webhookId", webhookId).eq("status", "pending")) as any).paginate({ numItems: 500, cursor }) as {
-    page: Array<{ _id: string; jobId?: string }>;
-    isDone: boolean;
-    continueCursor: string;
-  };
+function setPending(ctx: MutationCtx, webhookId: Id<"webhooks">, enabled: boolean, cursor: string | null): string | false {
+  const page = ctx.db
+    .query("webhookDeliveries")
+    .withIndex("by_webhook_status", (q) => q.eq("webhookId", webhookId).eq("status", "pending"))
+    .paginate({ numItems: 500, cursor });
   for (const d of page.page) {
     if (!enabled && d.jobId) {
       ctx.scheduler.cancel(d.jobId);
       ctx.db.patch(d._id, { jobId: undefined });
     } else if (enabled && !d.jobId) {
-      ctx.db.patch(d._id, { jobId: ctx.scheduler.runAfter(0, "webhooks:deliver" as any, { id: d._id }), nextAt: ctx.now });
+      ctx.db.patch(d._id, { jobId: ctx.scheduler.runAfter(0, internal.webhooks.deliver, { id: d._id }), nextAt: ctx.now });
     }
   }
   // Patching jobId leaves the index fields alone, so the cursor stays valid across the batches.
@@ -308,11 +313,13 @@ function setPending(ctx: MCtx, webhookId: string, enabled: boolean, cursor: stri
 export const setPendingJob = internalMutation({
   args: { webhookId: v.string(), enabled: v.boolean(), cursor: v.string() },
   handler: (ctx, a) => {
-    const w = ctx.db.get(a.webhookId as any) as WebhookDoc | null;
+    // Scheduled by `update` (and by itself) with the webhook's own `_id`: read as is, never normalized.
+    const webhookId = a.webhookId as Id<"webhooks">;
+    const w = ctx.db.get(webhookId);
     // Toggled again meanwhile: the newer toggle runs its own pass.
     if (!w || w.enabled !== a.enabled) return null;
-    const next = setPending(ctx as any, a.webhookId, a.enabled, a.cursor);
-    if (next !== false) ctx.scheduler.runAfter(0, "webhooks:setPendingJob" as any, { ...a, cursor: next });
+    const next = setPending(ctx, webhookId, a.enabled, a.cursor);
+    if (next !== false) ctx.scheduler.runAfter(0, internal.webhooks.setPendingJob, { ...a, cursor: next });
     return null;
   },
 });
@@ -330,13 +337,13 @@ export const update = internalMutation({
     secret: v.optional(v.string()),
   },
   handler: (ctx, a) => {
-    const w = byId(ctx as any, a.id);
-    checkScope(ctx as any, a);
+    const w = byId(ctx, a.id);
+    checkScope(ctx, a);
     if (a.enabled !== undefined && a.enabled !== w.enabled) {
-      const next = setPending(ctx as any, w._id, a.enabled, null);
-      if (next !== false) ctx.scheduler.runAfter(0, "webhooks:setPendingJob" as any, { webhookId: w._id, enabled: a.enabled, cursor: next });
+      const next = setPending(ctx, w._id, a.enabled, null);
+      if (next !== false) ctx.scheduler.runAfter(0, internal.webhooks.setPendingJob, { webhookId: w._id, enabled: a.enabled, cursor: next });
     }
-    ctx.db.patch(w._id as any, {
+    ctx.db.patch(w._id, {
       ...(a.endpoint !== undefined ? { endpoint: checkEndpoint(a.endpoint) } : {}),
       ...(a.events !== undefined ? { events: checkEvents(a.events) } : {}),
       ...(a.project !== undefined ? { project: a.project || undefined } : {}),
@@ -345,13 +352,13 @@ export const update = internalMutation({
       ...(a.enabled !== undefined ? { enabled: a.enabled, ...(a.enabled ? { failures: 0 } : {}) } : {}),
       ...(a.secret !== undefined ? { secret: a.secret } : {}),
     });
-    return view(ctx.db.get(w._id as any) as WebhookDoc);
+    return view(ctx.db.get(w._id)!);
   },
 });
 
 /** Deletes up to 500 of a webhook's deliveries (their pending attempts canceled); true when some may be left. */
-function dropSome(ctx: MCtx, webhookId: string): boolean {
-  const batch = ctx.db.query("webhookDeliveries").withIndex("by_webhook", (q: any) => q.eq("webhookId", webhookId)).take(500) as Array<{ _id: string; jobId?: string }>;
+function dropSome(ctx: MutationCtx, webhookId: Id<"webhooks">): boolean {
+  const batch = ctx.db.query("webhookDeliveries").withIndex("by_webhook", (q) => q.eq("webhookId", webhookId)).take(500);
   for (const d of batch) {
     if (d.jobId) ctx.scheduler.cancel(d.jobId);
     ctx.db.delete(d._id);
@@ -366,9 +373,9 @@ function dropSome(ctx: MCtx, webhookId: string): boolean {
 export const remove = internalMutation({
   args: { id: v.string() },
   handler: (ctx, a) => {
-    const w = byId(ctx as any, a.id);
-    ctx.db.delete(w._id as any);
-    if (dropSome(ctx as any, w._id)) ctx.scheduler.runAfter(0, "webhooks:dropDeliveries" as any, { webhookId: w._id });
+    const w = byId(ctx, a.id);
+    ctx.db.delete(w._id);
+    if (dropSome(ctx, w._id)) ctx.scheduler.runAfter(0, internal.webhooks.dropDeliveries, { webhookId: w._id });
     return true;
   },
 });
@@ -376,33 +383,40 @@ export const remove = internalMutation({
 export const dropDeliveries = internalMutation({
   args: { webhookId: v.string() },
   handler: (ctx, a) => {
-    if (dropSome(ctx as any, a.webhookId)) ctx.scheduler.runAfter(0, "webhooks:dropDeliveries" as any, a);
+    // Scheduled by `remove` with the deleted webhook's own `_id`.
+    if (dropSome(ctx, a.webhookId as Id<"webhooks">)) ctx.scheduler.runAfter(0, internal.webhooks.dropDeliveries, a);
     return null;
   },
 });
 
-export const list = internalQuery({ args: {}, handler: (ctx) => (ctx.db.query("webhooks").collect() as WebhookDoc[]).sort((a, b) => a.createdAt - b.createdAt).map(view) });
-export const get = internalQuery({ args: { id: v.string() }, handler: (ctx, a) => view(byId(ctx as any, a.id)) });
+export const list = internalQuery({ args: {}, handler: (ctx) => ctx.db.query("webhooks").collect().sort((a, b) => a.createdAt - b.createdAt).map(view) });
+export const get = internalQuery({ args: { id: v.string() }, handler: (ctx, a) => view(byId(ctx, a.id)) });
 /** The signing secret alone: shown at create and rotate, and on demand in the admin screen; never in a plain read. */
-export const secret = internalQuery({ args: { id: v.string() }, handler: (ctx, a) => byId(ctx as any, a.id).secret });
+export const secret = internalQuery({ args: { id: v.string() }, handler: (ctx, a) => byId(ctx, a.id).secret });
 
 export const deliveries = internalQuery({
   args: { id: v.string(), limit: v.optional(v.number()) },
   handler: (ctx, a) => {
-    const w = byId(ctx as any, a.id);
-    return (ctx.db.query("webhookDeliveries").withIndex("by_webhook", (q) => q.eq("webhookId", w._id)).order("desc").take(Math.min(100, a.limit ?? 50)) as any[]).map((d) => ({
-      id: d._id as string,
-      type: d.type as string,
-      status: d.status as "pending" | "succeeded" | "failed",
-      attempts: d.attempts as number,
-      created_at: iso(d.at),
-      // A held delivery (paused webhook) has no attempt scheduled.
-      next_attempt_at: d.status === "pending" && d.jobId ? iso(d.nextAt) : null,
-      last_attempt_at: d.lastAt ? iso(d.lastAt) : null,
-      last_status: (d.lastStatus ?? null) as number | null,
-      last_error: (d.lastError ?? null) as string | null,
-      duration_ms: (d.lastMs ?? null) as number | null,
-    }));
+    const w = byId(ctx, a.id);
+    return ctx.db
+      .query("webhookDeliveries")
+      .withIndex("by_webhook", (q) => q.eq("webhookId", w._id))
+      .order("desc")
+      .take(Math.min(100, a.limit ?? 50))
+      .map((d) => ({
+        id: d._id,
+        type: d.type,
+        // The schema keeps a plain string; these three are all it is ever written as.
+        status: d.status as "pending" | "succeeded" | "failed",
+        attempts: d.attempts,
+        created_at: iso(d.at),
+        // A held delivery (paused webhook) has no attempt scheduled.
+        next_attempt_at: d.status === "pending" && d.jobId ? iso(d.nextAt) : null,
+        last_attempt_at: d.lastAt ? iso(d.lastAt) : null,
+        last_status: d.lastStatus ?? null,
+        last_error: d.lastError ?? null,
+        duration_ms: d.lastMs ?? null,
+      }));
   },
 });
 
@@ -410,10 +424,10 @@ export const deliveries = internalQuery({
 export const test = internalMutation({
   args: { id: v.string() },
   handler: (ctx, a) => {
-    const w = byId(ctx as any, a.id);
+    const w = byId(ctx, a.id);
     if (!w.enabled) throw new Error("webhook is paused: turn it on to send a test");
     const body = JSON.stringify({ type: "webhook.test", created_at: iso(ctx.now), data: { webhook_id: w._id, message: "A test event from Ember Mail." } });
-    return queue(ctx as any, w, "webhook.test", body);
+    return queue(ctx, w, "webhook.test", body);
   },
 });
 
@@ -422,10 +436,10 @@ export const redeliver = internalMutation({
   args: { id: v.string() },
   handler: (ctx, a) => {
     const n = ctx.db.normalizeId("webhookDeliveries", a.id);
-    const d = n ? (ctx.db.get(n) as any) : null;
+    const d = n ? ctx.db.get(n) : null;
     if (!d) throw new Error("delivery not found");
     if (d.jobId) ctx.scheduler.cancel(d.jobId);
-    const jobId = ctx.scheduler.runAfter(0, "webhooks:deliver" as any, { id: d._id });
+    const jobId = ctx.scheduler.runAfter(0, internal.webhooks.deliver, { id: d._id });
     ctx.db.patch(d._id, { status: "pending", attempts: 0, nextAt: ctx.now, jobId });
     return true;
   },

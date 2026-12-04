@@ -3,14 +3,9 @@
 // keys, mailboxes, members, sent emails, suppressions, webhooks), with one rule the HTTP API also keeps: a personal mailbox
 // (ember/access.ts) stays its owner's business. Admins see that it exists and who owns it, never its counts, its
 // sent emails or its suppressions.
-import {
-  actionGeneric as action,
-  anyComponents as components,
-  internalQueryGeneric as internalQuery,
-  mutationGeneric as mutation,
-  queryGeneric as query,
-  v,
-} from "@freecorps/ember-server";
+import { v } from "@freecorps/ember-server";
+import { action, components, internalQuery, mutation, query, type DatabaseReader, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
 import { isDomainName } from "@freecorps/ember-email/cloudflare";
 import { newToken, sha256Hex } from "../src/api.ts";
 import { newSecret } from "../src/webhooks.ts";
@@ -19,21 +14,19 @@ import { PERMISSIONS } from "./keys.ts";
 
 const email = components.email.lib;
 
-type Ctx = { auth: { getUserIdentity(): { subject: string } | null }; db: any; runQuery: any };
-
 /** The signed-in admin, or an error (the screen shows it). */
-export function adminOf(ctx: Ctx): Member {
+export function adminOf(ctx: QueryCtx): Member {
   const who = ctx.auth.getUserIdentity();
   if (!who) throw new Error("unauthenticated");
-  const m = ctx.db.query("members").withIndex("by_user", (q: any) => q.eq("userId", who.subject)).first() as Member | null;
+  const m = ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", who.subject)).first();
   if (!m?.admin) throw new Error("admins only");
   return m;
 }
 
 /** Sending projects of personal mailboxes (`mailbox:<name>`): their emails and suppressions are not listed. */
-const personalProjects = (db: Ctx["db"]) => new Set([...owners(db).keys()].map((n) => `mailbox:${n}`));
+const personalProjects = (db: DatabaseReader) => new Set([...owners(db).keys()].map((n) => `mailbox:${n}`));
 
-function sharedProject(ctx: Ctx, project: string) {
+function sharedProject(ctx: QueryCtx, project: string) {
   if (personalProjects(ctx.db).has(project)) throw new Error("a personal mailbox's emails are its owner's business");
 }
 
@@ -56,7 +49,7 @@ export const isAdmin = internalQuery({
 export const server = action({
   args: {},
   handler: async (ctx) => {
-    await ctx.runQuery("console:isAdmin" as any, {});
+    await ctx.runQuery(internal.console.isAdmin, {});
     const env = ctx.env;
     const str = (k: string) => (typeof env[k] === "string" && env[k] ? (env[k] as string) : null);
     const ver = env.EMBER_VERSION as { id?: unknown; tag?: unknown; timestamp?: unknown } | undefined;
@@ -77,10 +70,10 @@ export const overview = query({
   handler: (ctx) => {
     adminOf(ctx);
     const personal = owners(ctx.db);
-    const boxes = ctx.runQuery(email.mailboxes, {}) as Array<{ name: string }>;
+    const boxes = ctx.runQuery(email.mailboxes, {});
     const shared = boxes.map((b) => b.name).filter((n) => !personal.has(n));
-    const unread = ctx.runQuery(email.unread, { mailboxes: shared }) as Record<string, { unread: number; threads: number }>;
-    const domains = ctx.db.query("domains").collect() as Array<{ status: string }>;
+    const unread = ctx.runQuery(email.unread, { mailboxes: shared });
+    const domains = ctx.db.query("domains").collect();
     return {
       domains: domains.length,
       domainsVerified: domains.filter((d) => d.status === "verified").length,
@@ -88,7 +81,7 @@ export const overview = query({
       personalMailboxes: personal.size,
       threads: shared.reduce((n, b) => n + (unread[b]?.threads ?? 0), 0),
       unread: shared.reduce((n, b) => n + (unread[b]?.unread ?? 0), 0),
-      keys: (ctx.db.query("apiKeys").collect() as Array<{ revokedAt?: number }>).filter((k) => !k.revokedAt).length,
+      keys: ctx.db.query("apiKeys").collect().filter((k) => !k.revokedAt).length,
       members: ctx.db.query("members").collect().length,
       requests: ctx.db.query("accessRequests").collect().length,
     };
@@ -101,22 +94,24 @@ export const domains = query({
   args: {},
   handler: (ctx) => {
     adminOf(ctx);
-    return (ctx.db.query("domains").collect() as any[])
+    return ctx.db
+      .query("domains")
+      .collect()
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((d) => ({
-        id: d._id as string,
-        name: d.name as string,
-        status: d.status as string,
+        id: d._id,
+        name: d.name,
+        status: d.status,
         sending: !!d.sending,
         receiving: !!d.receiving,
-        routingStatus: (d.routingStatus ?? null) as string | null,
-        records: d.records as Array<{ type: string; name: string; value: string; priority?: number; ttl?: number; purpose: string }>,
-        notes: d.notes as string[],
-        rules: (d.ruleIds as string[]).length,
+        routingStatus: d.routingStatus ?? null,
+        records: d.records,
+        notes: d.notes,
+        rules: d.ruleIds.length,
         events: !!d.subscriptionId,
         catchAll: !!d.catchAll,
-        createdAt: d.createdAt as number,
-        checkedAt: (d.checkedAt ?? null) as number | null,
+        createdAt: d.createdAt,
+        checkedAt: d.checkedAt ?? null,
       }));
   },
 });
@@ -128,18 +123,18 @@ export const domains = query({
 export const syncDomain = action({
   args: { name: v.string(), sending: v.optional(v.boolean()), receiving: v.optional(v.boolean()), enableRouting: v.optional(v.boolean()) },
   handler: async (ctx, a) => {
-    await ctx.runQuery("console:isAdmin" as any, {});
+    await ctx.runQuery(internal.console.isAdmin, {});
     const name = a.name.trim().toLowerCase();
     if (!isDomainName(name)) throw new Error(`Invalid domain name ${JSON.stringify(a.name)}`);
     if (typeof ctx.env.CLOUDFLARE_API_TOKEN !== "string" || typeof ctx.env.CLOUDFLARE_ACCOUNT_ID !== "string") {
       throw new Error(`this Worker has no Cloudflare token: run "bun run domains add ${name}" in apps/api`);
     }
-    return (await ctx.runAction("domains:sync" as any, {
+    return await ctx.runAction(internal.domains.sync, {
       name,
       ...(a.sending !== undefined ? { sending: a.sending } : {}),
       ...(a.receiving !== undefined ? { receiving: a.receiving } : {}),
       ...(a.enableRouting !== undefined ? { enableRouting: a.enableRouting } : {}),
-    })) as { name: string; status: string; notes: string[] };
+    });
   },
 });
 
@@ -149,10 +144,12 @@ export const keys = query({
   args: {},
   handler: (ctx) => {
     adminOf(ctx);
-    return (ctx.db.query("apiKeys").collect() as any[])
+    return ctx.db
+      .query("apiKeys")
+      .collect()
       .filter((k) => !k.revokedAt)
       .sort((a, b) => b.createdAt - a.createdAt)
-      .map((k) => ({ id: k._id as string, name: k.name as string, prefix: k.prefix as string, permission: k.permission as string, project: k.project as string, domain: (k.domain ?? null) as string | null, createdAt: k.createdAt as number }));
+      .map((k) => ({ id: k._id, name: k.name, prefix: k.prefix, permission: k.permission, project: k.project, domain: k.domain ?? null, createdAt: k.createdAt }));
   },
 });
 
@@ -160,7 +157,7 @@ export const keys = query({
 export const createKey = action({
   args: { name: v.string(), permission: v.string(), project: v.string(), domain: v.optional(v.string()) },
   handler: async (ctx, a) => {
-    await ctx.runQuery("console:isAdmin" as any, {});
+    await ctx.runQuery(internal.console.isAdmin, {});
     const name = a.name.trim();
     if (!name || name.length > 100) throw new Error("name: 1 to 100 characters");
     if (!(PERMISSIONS as readonly string[]).includes(a.permission)) throw new Error(`permission must be one of ${PERMISSIONS.join(", ")}`);
@@ -171,7 +168,7 @@ export const createKey = action({
     if (domain && !isDomainName(domain)) throw new Error(`Invalid domain name ${JSON.stringify(a.domain)}`);
     if (domain && a.permission !== "sending_access") throw new Error("only sending_access keys are limited to a domain");
     const { token, prefix } = newToken();
-    const id = (await ctx.runMutation("keys:insert" as any, { name, prefix, hash: await sha256Hex(token), permission: a.permission, project, ...(domain ? { domain } : {}) })) as string;
+    const id: string = await ctx.runMutation(internal.keys.insert, { name, prefix, hash: await sha256Hex(token), permission: a.permission, project, ...(domain ? { domain } : {}) });
     return { id, token, prefix };
   },
 });
@@ -180,7 +177,7 @@ export const revokeKey = mutation({
   args: { id: v.string() },
   handler: (ctx, a) => {
     adminOf(ctx);
-    return ctx.runMutation("keys:revoke" as any, a) as boolean;
+    return ctx.runMutation(internal.keys.revoke, a);
   },
 });
 
@@ -191,21 +188,21 @@ export const mailboxes = query({
   handler: (ctx) => {
     adminOf(ctx);
     const personal = owners(ctx.db);
-    const members = ctx.db.query("members").collect() as Member[];
-    const boxes = (ctx.runQuery(email.mailboxes, {}) as any[]).sort((a, b) => a.name.localeCompare(b.name));
-    const unread = ctx.runQuery(email.unread, { mailboxes: boxes.map((b) => b.name).filter((n) => !personal.has(n)) }) as Record<string, { unread: number; threads: number }>;
+    const members = ctx.db.query("members").collect();
+    const boxes = ctx.runQuery(email.mailboxes, {}).sort((a, b) => a.name.localeCompare(b.name));
+    const unread = ctx.runQuery(email.unread, { mailboxes: boxes.map((b) => b.name).filter((n) => !personal.has(n)) });
     return boxes.map((b) => {
       const owner = personal.get(b.name) ?? null;
       const ownerMember = owner ? members.find((m) => m.userId === owner) : undefined;
       return {
-        name: b.name as string,
-        address: b.address as string,
-        displayName: (b.displayName ?? null) as string | null,
+        name: b.name,
+        address: b.address,
+        displayName: b.displayName ?? null,
         owner,
         ownerName: ownerMember?.name ?? null,
         catchAll: !!b.catchAll,
-        autoReply: (b.autoReply ?? null) as { subject: string; text: string; html?: string } | null,
-        retention: (b.retention ?? null) as { closedDays?: number; spamDays?: number } | null,
+        autoReply: b.autoReply ?? null,
+        retention: b.retention ?? null,
         // Members granted this mailbox (admins see every shared one anyway).
         granted: owner ? [] : members.filter((m) => m.mailboxes.includes(b.name)).map((m) => ({ userId: m.userId, name: m.name ?? null })),
         ...(owner ? { counts: null } : { counts: unread[b.name] ?? { unread: 0, threads: 0 } }),
@@ -248,10 +245,7 @@ export const members = query({
   args: {},
   handler: (ctx) => {
     const me = adminOf(ctx);
-    const r = ctx.runQuery("admin:listMembers" as any, {}) as {
-      data: Array<{ user_id: string; name: string | null; mailboxes: string[]; admin: boolean; personal_mailbox: string | null }>;
-      requests: Array<{ user_id: string; email: string | null; name: string | null; requested_at: string }>;
-    };
+    const r = ctx.runQuery(internal.admin.listMembers, {});
     return {
       me: me.userId,
       members: r.data.map((m) => ({ userId: m.user_id, name: m.name, mailboxes: m.mailboxes, admin: m.admin, personalMailbox: m.personal_mailbox })),
@@ -268,13 +262,13 @@ export const saveMember = mutation({
     if (a.userId === me.userId && a.admin === false) throw new Error("you cannot remove your own admin access");
     if (a.mailboxes) {
       const personal = owners(ctx.db);
-      const known = new Set((ctx.runQuery(email.mailboxes, {}) as Array<{ name: string }>).map((b) => b.name));
+      const known = new Set(ctx.runQuery(email.mailboxes, {}).map((b) => b.name));
       for (const b of a.mailboxes) {
         if (!known.has(b)) throw new Error(`mailbox ${b} not found`);
         if (personal.has(b)) throw new Error(`${b} is a personal mailbox: only its owner reads it`);
       }
     }
-    return ctx.runMutation("admin:upsertMember" as any, {
+    return ctx.runMutation(internal.admin.upsertMember, {
       userId: a.userId,
       ...(a.name !== undefined ? { name: a.name?.trim() || null } : {}),
       ...(a.mailboxes !== undefined ? { mailboxes: [...new Set(a.mailboxes)] } : {}),
@@ -292,13 +286,12 @@ export const removeMember = mutation({
   handler: (ctx, a) => {
     const me = adminOf(ctx);
     if (a.userId === me.userId) throw new Error("you cannot remove yourself");
-    const own = ctx.db.query("personal").withIndex("by_user", (q: any) => q.eq("userId", a.userId)).first() as { mailbox: string } | null;
+    const own = ctx.db.query("personal").withIndex("by_user", (q) => q.eq("userId", a.userId)).first();
     if (own) throw new Error(`they own the personal mailbox ${own.mailbox}`);
-    const m = ctx.db.query("members").withIndex("by_user", (q: any) => q.eq("userId", a.userId)).first();
+    const m = ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", a.userId)).first();
     if (m) ctx.db.delete(m._id);
-    for (const table of ["drafts", "signatures"] as const) {
-      for (const d of ctx.db.query(table).withIndex("by_user", (q: any) => q.eq("userId", a.userId)).collect()) ctx.db.delete(d._id);
-    }
+    for (const d of ctx.db.query("drafts").withIndex("by_user", (q) => q.eq("userId", a.userId)).collect()) ctx.db.delete(d._id);
+    for (const d of ctx.db.query("signatures").withIndex("by_user", (q) => q.eq("userId", a.userId)).collect()) ctx.db.delete(d._id);
     return !!m;
   },
 });
@@ -308,7 +301,7 @@ export const dismissRequest = mutation({
   args: { userId: v.string() },
   handler: (ctx, a) => {
     adminOf(ctx);
-    const r = ctx.db.query("accessRequests").withIndex("by_user", (q: any) => q.eq("userId", a.userId)).first();
+    const r = ctx.db.query("accessRequests").withIndex("by_user", (q) => q.eq("userId", a.userId)).first();
     if (r) ctx.db.delete(r._id);
     return !!r;
   },
@@ -322,8 +315,11 @@ export const projects = query({
   handler: (ctx) => {
     adminOf(ctx);
     const personal = owners(ctx.db);
-    const keyProjects = (ctx.db.query("apiKeys").collect() as Array<{ project: string; revokedAt?: number }>).map((k) => k.project);
-    const boxes = (ctx.runQuery(email.mailboxes, {}) as Array<{ name: string }>).map((b) => b.name).filter((n) => !personal.has(n));
+    const keyProjects = ctx.db.query("apiKeys").collect().map((k) => k.project);
+    const boxes = ctx
+      .runQuery(email.mailboxes, {})
+      .map((b) => b.name)
+      .filter((n) => !personal.has(n));
     // The API keys' tenants first (what admins look for), then the shared mailboxes', then the admin token's "default".
     return [...new Set([...keyProjects.sort(), ...boxes.map((b) => `mailbox:${b}`), "default"])];
   },
@@ -337,21 +333,21 @@ export const emails = query({
   handler: (ctx, a) => {
     adminOf(ctx);
     sharedProject(ctx, a.project);
-    const r = ctx.runQuery(email.list, { project: a.project, paginationOpts: { numItems: Math.min(100, a.paginationOpts.numItems), cursor: a.paginationOpts.cursor } }) as { page: any[]; isDone: boolean; continueCursor: string };
+    const r = ctx.runQuery(email.list, { project: a.project, paginationOpts: { numItems: Math.min(100, a.paginationOpts.numItems), cursor: a.paginationOpts.cursor } });
     return {
       ...r,
       page: r.page.map((e) => ({
-        id: e._id as string,
-        createdAt: e._creationTime as number,
-        from: e.from as { email: string; name?: string },
-        to: (e.to as Array<{ email: string }>).map((x) => x.email),
-        cc: ((e.cc ?? []) as Array<{ email: string }>).map((x) => x.email),
-        subject: (e.subject ?? "") as string,
-        status: e.status as string,
-        sentAt: (e.sentAt ?? null) as number | null,
-        error: (e.error ?? null) as { code: string; message: string } | null,
-        tags: (e.tags ?? {}) as Record<string, string>,
-        threadId: (e.threadId ?? null) as string | null,
+        id: e._id,
+        createdAt: e._creationTime,
+        from: e.from,
+        to: e.to.map((x) => x.email),
+        cc: (e.cc ?? []).map((x) => x.email),
+        subject: e.subject ?? "",
+        status: e.status,
+        sentAt: e.sentAt ?? null,
+        error: e.error ?? null,
+        tags: e.tags ?? {},
+        threadId: e.threadId ?? null,
       })),
     };
   },
@@ -362,15 +358,15 @@ export const emailEvents = query({
   args: { id: v.string() },
   handler: (ctx, a) => {
     adminOf(ctx);
-    const e = ctx.runQuery(email.get, { id: a.id }) as { _id: string; project: string } | null;
+    const e = ctx.runQuery(email.get, { id: a.id });
     if (!e) throw new Error("email not found");
     sharedProject(ctx, e.project);
-    return (ctx.runQuery(email.events, { id: e._id }) as any[]).map((x) => ({
-      type: x.type as string,
-      recipient: (x.recipient ?? null) as string | null,
-      at: x.at as number,
-      reason: (x.reason ?? null) as string | null,
-      bounceType: (x.bounceType ?? null) as string | null,
+    return ctx.runQuery(email.events, { id: e._id }).map((x) => ({
+      type: x.type,
+      recipient: x.recipient ?? null,
+      at: x.at,
+      reason: x.reason ?? null,
+      bounceType: x.bounceType ?? null,
     }));
   },
 });
@@ -380,8 +376,8 @@ export const suppressions = query({
   handler: (ctx, a) => {
     adminOf(ctx);
     sharedProject(ctx, a.project);
-    const r = ctx.runQuery(email.suppressions, { project: a.project, paginationOpts: { numItems: Math.min(100, a.paginationOpts.numItems), cursor: a.paginationOpts.cursor } }) as { page: any[]; isDone: boolean; continueCursor: string };
-    return { ...r, page: r.page.map((s) => ({ email: s.email as string, reason: s.reason as string, at: s.at as number })) };
+    const r = ctx.runQuery(email.suppressions, { project: a.project, paginationOpts: { numItems: Math.min(100, a.paginationOpts.numItems), cursor: a.paginationOpts.cursor } });
+    return { ...r, page: r.page.map((s) => ({ email: s.email, reason: s.reason, at: s.at })) };
   },
 });
 
@@ -417,7 +413,7 @@ export const webhooks = query({
   args: {},
   handler: (ctx) => {
     adminOf(ctx);
-    return ctx.runQuery("webhooks:list" as any, {}) as unknown[];
+    return ctx.runQuery(internal.webhooks.list, {});
   },
 });
 
@@ -425,7 +421,7 @@ export const webhookDeliveries = query({
   args: { id: v.string() },
   handler: (ctx, a) => {
     adminOf(ctx);
-    return ctx.runQuery("webhooks:deliveries" as any, { id: a.id, limit: 50 }) as unknown[];
+    return ctx.runQuery(internal.webhooks.deliveries, { id: a.id, limit: 50 });
   },
 });
 
@@ -434,7 +430,7 @@ export const webhookSecret = query({
   args: { id: v.string() },
   handler: (ctx, a) => {
     adminOf(ctx);
-    return ctx.runQuery("webhooks:secret" as any, a) as string;
+    return ctx.runQuery(internal.webhooks.secret, a);
   },
 });
 
@@ -442,9 +438,9 @@ export const webhookSecret = query({
 export const createWebhook = action({
   args: webhookFields,
   handler: async (ctx, a) => {
-    await ctx.runQuery("console:isAdmin" as any, {});
+    await ctx.runQuery(internal.console.isAdmin, {});
     const secret = newSecret();
-    const id = (await ctx.runMutation("webhooks:create" as any, { ...a, secret })) as string;
+    const id: string = await ctx.runMutation(internal.webhooks.create, { ...a, secret });
     return { id, secret };
   },
 });
@@ -461,7 +457,7 @@ export const updateWebhook = mutation({
   },
   handler: (ctx, a) => {
     adminOf(ctx);
-    return ctx.runMutation("webhooks:update" as any, a);
+    return ctx.runMutation(internal.webhooks.update, a);
   },
 });
 
@@ -469,16 +465,16 @@ export const deleteWebhook = mutation({
   args: { id: v.string() },
   handler: (ctx, a) => {
     adminOf(ctx);
-    return ctx.runMutation("webhooks:remove" as any, a) as boolean;
+    return ctx.runMutation(internal.webhooks.remove, a);
   },
 });
 
 export const rotateWebhookSecret = action({
   args: { id: v.string() },
   handler: async (ctx, a) => {
-    await ctx.runQuery("console:isAdmin" as any, {});
+    await ctx.runQuery(internal.console.isAdmin, {});
     const secret = newSecret();
-    await ctx.runMutation("webhooks:update" as any, { id: a.id, secret });
+    await ctx.runMutation(internal.webhooks.update, { id: a.id, secret });
     return { secret };
   },
 });
@@ -487,7 +483,7 @@ export const testWebhook = mutation({
   args: { id: v.string() },
   handler: (ctx, a) => {
     adminOf(ctx);
-    return ctx.runMutation("webhooks:test" as any, a) as string;
+    return ctx.runMutation(internal.webhooks.test, a);
   },
 });
 
@@ -495,6 +491,6 @@ export const redeliverWebhook = mutation({
   args: { id: v.string() },
   handler: (ctx, a) => {
     adminOf(ctx);
-    return ctx.runMutation("webhooks:redeliver" as any, a) as boolean;
+    return ctx.runMutation(internal.webhooks.redeliver, a);
   },
 });

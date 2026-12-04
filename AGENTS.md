@@ -37,6 +37,11 @@ API, inbox for `support@`/`privacy@`, mobile app. MIT. Docs for people: `README.
 - **Toolchain:** Bun (workspaces, scripts), TypeScript strict, Vitest. `@freecorps/mail-sdk` maps its TS sources
   through the export condition `@freecorps/ember-source` (set in `tsconfig.base.json` and the api's vitest config),
   so the api tests use it without a build.
+- **Api types:** `apps/api/ember/*.ts` take their builders, `components` and context types from `./_generated/server`
+  (typed `ctx.db`, claims) and function references from `./_generated/api` (`internal.webhooks.deliver`, never
+  `"webhooks:deliver" as any`). `_generated/` is gitignored: the api's `typecheck` and `test` (so CI) run
+  `ember codegen` first, offline; run `bun run codegen` in apps/api after changing a function's args or result.
+  String ids handed to the email component go through `ember/ids.ts`.
 
 ## Skills to use
 
