@@ -982,6 +982,28 @@ describe("mail app", () => {
     }
   });
 
+  it("HTTP API refusals stay 4xx: unknown thread status, malformed thread id, malformed domain import", async () => {
+    const t = (await call("query", "inbox:threads", { mailbox: "support" }, "user:agent-1")).value.page[0];
+    const bad = await fetch_(`/inbox/threads/${t._id}/status`, "POST", { status: "bogus" });
+    expect(bad).toMatchObject({ status: 422, body: { name: "validation_error", message: expect.stringMatching(/status must be one of open, waiting, closed, spam/) } });
+    expect((await fetch_(`/inbox/threads/${t._id}/status`, "POST", {})).status).toBe(422);
+    expect((await call("query", "inbox:thread", { threadId: t._id }, "user:agent-1")).value.thread.status).not.toBe("bogus");
+    expect((await fetch_("/inbox/threads/not-an-id", "GET")).status).toBe(404);
+    expect((await fetch_("/inbox/threads/not-an-id/status", "POST", { status: "open" })).status).toBe(404);
+    const imp = await fetch_("/domains/import", "POST", { name: "probe.test", status: "verified", sending: true, receiving: true, records: "nope", ruleIds: [] });
+    expect(imp).toMatchObject({ status: 422, body: { name: "validation_error" } });
+    expect((await fetch_("/domains/import", "POST", { name: "probe.test" })).status).toBe(422);
+    expect((await admin.domains.list()).data!.data.some((d) => d.name === "probe.test")).toBe(false);
+  });
+
+  it("POST /webhooks stores the validated endpoint and events", async () => {
+    const w = await admin.webhooks.create({ endpoint: "https://hooks.test/validated", events: ["email.received", "email.received"] });
+    expect(w.error).toBeNull();
+    expect((await admin.webhooks.get(w.data!.id)).data).toMatchObject({ endpoint: "https://hooks.test/validated", events: ["email.received"] });
+    expect((await fetch_("/webhooks", "POST", { endpoint: "https://hooks.test/x", events: "email.received" })).status).toBe(422);
+    expect((await admin.webhooks.remove(w.data!.id)).error).toBeNull();
+  });
+
   it("delete a conversation: admins in shared mailboxes, owners in their own; members and keys on personal ones cannot", async () => {
     const send = async (to: string, subject: string, id: string) => {
       const m = inbound("lia@user.test", to, mime({ from: "lia@user.test", to, subject, text: "delete me", id }));

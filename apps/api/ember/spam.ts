@@ -184,8 +184,10 @@ export function train(ctx: MCtx, messages: ThreadMessage[], as: "spam" | "ham" |
     const fromEmail = msg.from?.email ?? msg.fromEmail;
     if (!fromEmail) continue;
     const tokens = tokensOf({ subject: msg.subject ?? "", text: msg.text ?? "", fromEmail, ...(msg.replyTo ? { replyTo: msg.replyTo.email } : {}), links: linksOf({ text: msg.text ?? "", ...(msg.html ? { html: msg.html } : {}) }) });
-    // `spamTrained.as` is a plain string in the schema, only ever written as "spam" or "ham" (below).
-    const change = { ...deltaOf((prev?.as ?? null) as "spam" | "ham" | null, -1), ...deltaOf(as, +1) };
+    // `spamTrained.as` is a plain string in the schema, written only as "spam" or "ham" (below): anything else counts
+    // as never trained, so it is not taken back from the counts.
+    const was = prev?.as === "spam" || prev?.as === "ham" ? prev.as : null;
+    const change = { ...deltaOf(was, -1), ...deltaOf(as, +1) };
     for (const t of tokens) {
       const r = db.query("spamTokens").withIndex("by_token", (q) => q.eq("token", t)).first();
       const spam = Math.max(0, (r?.spam ?? 0) + (change.spam ?? 0));

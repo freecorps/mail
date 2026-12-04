@@ -61,6 +61,9 @@ const pageLimit = (url: URL, fallback: number) => {
   if (!Number.isInteger(n) || n < 1) throw new ApiError(422, "validation_error", "limit must be a positive integer");
   return Math.min(100, n);
 };
+/** The email component's thread statuses (`@email/lib:setStatus`). */
+const THREAD_STATUSES = ["open", "waiting", "closed", "spam"] as const satisfies ReadonlyArray<FunctionArgs<typeof email.setStatus>["status"]>;
+const isThreadStatus = (x: unknown): x is (typeof THREAD_STATUSES)[number] => (THREAD_STATUSES as readonly unknown[]).includes(x);
 const tail = (url: URL, prefix: string) => decodeURIComponent(url.pathname.slice(prefix.length)).split("/").filter(Boolean);
 
 // ------------------------------------------------------------------------------------------------ emails
@@ -311,7 +314,8 @@ http.route({
     // Same normalization as POST /domains: names are stored lowercase.
     if (typeof d.name === "string") d.name = d.name.toLowerCase();
     if (typeof d.name !== "string" || !isDomainName(d.name)) throw new ApiError(422, "validation_error", `Invalid domain name ${JSON.stringify(d.name)}`);
-    // The operator's JSON as it came: domains:save's validators check every field.
+    // The operator's JSON as it came: domains:save's validators check every field, and their ValidationError is a 422
+    // (errorResponse).
     await ctx.runMutation(internal.domains.save, d as FunctionArgs<typeof internal.domains.save>);
     return json(domainView((await ctx.runQuery(internal.domains.get, { name: String(d.name) }))!), 201);
   }),
@@ -467,12 +471,13 @@ http.route({
   handler: route(async (ctx, request, p) => {
     need(p);
     const b = await body<HookBody>(request);
-    if (typeof b.endpoint !== "string") throw new ApiError(422, "missing_required_field", "endpoint is required");
-    if (!b.events) throw new ApiError(422, "missing_required_field", "events is required");
+    const { endpoint, events } = b;
+    if (typeof endpoint !== "string") throw new ApiError(422, "missing_required_field", "endpoint is required");
+    if (!events) throw new ApiError(422, "missing_required_field", "events is required");
     const secret = newSecret();
     const { enabled: _, ...fields } = hookFields(b);
-    const { endpoint, events } = b;
-    const id = await hookCall(() => ctx.runMutation(internal.webhooks.create, { ...fields, endpoint, events, secret }));
+    // endpoint and events are required here (checked above); the validated fields go last, so they win.
+    const id = await hookCall(() => ctx.runMutation(internal.webhooks.create, { endpoint, events, ...fields, secret }));
     return json({ object: "webhook", id, signing_secret: secret }, 201);
   }),
 });
@@ -642,8 +647,11 @@ http.route({
     if (!t) throw new ApiError(404, "not_found", "Thread not found");
     notPersonal(await personalMailboxes(ctx), t.thread.mailbox);
     if (action === "reply") return json(await ctx.runMutation(email.reply, { threadId: toThreadId(id ?? ""), text: b.text ?? "", ...(b.author ? { author: b.author } : {}) }), 201);
-    // The body's status as sent: the component's validator refuses anything but its statuses.
-    if (action === "status") return json({ status: await ctx.runMutation(email.setStatus, { threadId: toThreadId(id ?? ""), status: (b.status ?? "") as FunctionArgs<typeof email.setStatus>["status"] }) });
+    if (action === "status") {
+      const status = b.status;
+      if (!isThreadStatus(status)) throw new ApiError(422, "validation_error", `status must be one of ${THREAD_STATUSES.join(", ")}`);
+      return json({ status: await ctx.runMutation(email.setStatus, { threadId: toThreadId(id ?? ""), status }) });
+    }
     if (action === "read") return json({ ok: await ctx.runMutation(email.markRead, { threadId: toThreadId(id ?? "") }) });
     throw new ApiError(404, "not_found", "Not found");
   }),
