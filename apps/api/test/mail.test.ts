@@ -272,6 +272,11 @@ describe("mail app", () => {
     const direct = { token: "apns-direct-token", provider: "apns", platform: "ios", environment: "production", publicKey };
     const reg = await call("mutation", "inbox:registerDevice", direct, "user:agent-1");
     expect(reg.error ?? null).toBeNull();
+    // The daily prune (devices not registered for 60 days) leaves devices registered just now.
+    const before = (await call("query", "testing:pushDevices", { userId: "agent-1" })).value;
+    expect(before).toEqual(expect.arrayContaining(["ExponentPushToken[abc]", "apns-device-token", "apns-direct-token"]));
+    expect((await call("mutation", "testing:prunePushDevices", {})).value).toBe(0);
+    expect((await call("query", "testing:pushDevices", { userId: "agent-1" })).value).toEqual(before);
   });
 
   it("attachments: uploaded with a ticket, a small one attached, past the limit a 7-day link (the thread keeps both)", async () => {

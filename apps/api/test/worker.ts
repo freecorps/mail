@@ -71,6 +71,12 @@ export default createEmberWorker({
           return { queued, scheduled, rows };
         },
       }),
+      // Test-only: the daily prune of push devices (ember/crons.ts), and a member's devices as the push component has them.
+      prunePushDevices: mutationGeneric({ args: {}, handler: (ctx: any) => ctx.runMutation("inbox:prunePushDevices", {}) }),
+      pushDevices: queryGeneric({
+        args: { userId: v.string() },
+        handler: (ctx: any, { userId }: { userId: string }) => ctx.runQuery(anyComponents.push.lib.devices, { userId }).map((d: any) => d.token),
+      }),
       member: mutationGeneric({
         args: { userId: v.string() },
         handler: (ctx: any, { userId }: { userId: string }) => ctx.db.query("members").withIndex("by_user", (q: any) => q.eq("userId", userId)).first(),
