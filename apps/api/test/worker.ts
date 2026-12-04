@@ -1,8 +1,10 @@
 // Test-only Worker: the mail app on workerd (Miniflare): send_email is simulated, the events queue and R2 are local.
 import { createEmberWorker } from "@freecorps/ember-runtime";
 import { anyComponents, mutationGeneric, queryGeneric, v } from "@freecorps/ember-server";
-import { app, functions, http, schema } from "../src/app.ts";
+import { app, functions, http, schema, triggers } from "../src/app.ts";
 import { pushesFor } from "../ember/support.ts";
+import { emit } from "../ember/webhooks.ts";
+import { Audit } from "@freecorps/ember-audit";
 
 export { Shard, System } from "@freecorps/ember-runtime";
 
@@ -50,6 +52,37 @@ export default createEmberWorker({
           return pushesFor(ctx, { threadId, messageId: m._id, mailbox: t.thread.mailbox, number: t.thread.number, from: m.from, subject: t.thread.subject, snippet: t.thread.snippet });
         },
       }),
+      // Test-only: emit through the real webhooks queue, recording what it schedules; returns those jobs and the
+      // webhook's delivery rows as written.
+      emitWebhook: mutationGeneric({
+        args: { webhookId: v.string(), type: v.string() },
+        handler: (ctx: any, { webhookId, type }: { webhookId: string; type: string }) => {
+          const scheduled: Array<{ fn: string; args: any; jobId: string }> = [];
+          const scheduler = {
+            runAfter: (ms: number, fn: any, args: unknown) => {
+              const jobId = ctx.scheduler.runAfter(ms, fn, args);
+              scheduled.push({ fn: String(fn), args, jobId });
+              return jobId;
+            },
+            cancel: (id: string) => ctx.scheduler.cancel(id),
+          };
+          const queued = emit({ ...ctx, db: ctx.db, now: ctx.now, scheduler, runQuery: ctx.runQuery }, type as any, { test: true }, {});
+          const id = ctx.db.normalizeId("webhooks", webhookId);
+          const rows = ctx.db.query("webhookDeliveries").collect().filter((d: any) => d.webhookId === id);
+          return { queued, scheduled, rows };
+        },
+      }),
+      // Test-only: the daily prune of push devices (ember/crons.ts), and a member's devices as the push component has them.
+      prunePushDevices: mutationGeneric({ args: {}, handler: (ctx: any) => ctx.runMutation("inbox:prunePushDevices", {}) }),
+      pushDevices: queryGeneric({
+        args: { userId: v.string() },
+        handler: (ctx: any, { userId }: { userId: string }) => ctx.runQuery(anyComponents.push.lib.devices, { userId }).map((d: any) => d.token),
+      }),
+      // Test-only: the audit log of a table (ember/triggers.ts), newest first.
+      audit: queryGeneric({
+        args: { table: v.string() },
+        handler: (ctx: any, { table }: { table: string }) => new Audit(anyComponents.audit).list(ctx, { table, paginationOpts: { numItems: 100, cursor: null } }).page,
+      }),
       member: mutationGeneric({
         args: { userId: v.string() },
         handler: (ctx: any, { userId }: { userId: string }) => ctx.db.query("members").withIndex("by_user", (q: any) => q.eq("userId", userId)).first(),
@@ -58,6 +91,7 @@ export default createEmberWorker({
   },
   app,
   http,
+  triggers,
   auth: {
     // "user:<subject>[|<email>|<name>]" tokens stand in for the auth provider (Ember auth / SSO) in tests.
     verify: (token) => {

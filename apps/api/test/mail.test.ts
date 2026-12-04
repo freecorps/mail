@@ -110,6 +110,22 @@ describe("mail app", () => {
     expect((await sender.emails.send({ from: "x@acme.test", to: "not-an-address", subject: "s", text: "t" })).error).toMatchObject({ statusCode: 422 });
   });
 
+  it("bodies are read up to a limit: 1 MiB, 40 MiB for a send; past it a 413 before anything runs", async () => {
+    const post = (path: string, raw: string) => SELF.fetch(`${BASE}${path}`, { method: "POST", headers: { authorization: "Bearer admin-secret", "content-type": "application/json" }, body: raw });
+    const big = JSON.stringify({ name: "x".repeat(1024 * 1024), permission: "full_access" });
+    const r = await post("/api-keys", big);
+    expect(r.status).toBe(413);
+    expect(await r.json()).toMatchObject({ statusCode: 413, name: "payload_too_large" });
+    expect((await admin.apiKeys.list()).data!.data.some((k) => k.name.length > 1000)).toBe(false);
+    // A send takes more than 1 MiB (a 2 MiB attachment, base64).
+    const content = btoa(Array.from({ length: 2 * 1024 * 1024 }, (_, i) => String.fromCharCode(i % 251)).join(""));
+    const sent = await sender.emails.send({ from: "hello@acme.test", to: "big@user.test", subject: "Big", text: "x", attachments: [{ filename: "big.bin", content }] });
+    expect(sent.error).toBeNull();
+    // Past 40 MiB it is refused unread (content-length).
+    const huge = await SELF.fetch(`${BASE}/emails`, { method: "POST", headers: { authorization: "Bearer admin-secret", "content-type": "application/json", "content-length": String(41 * 1024 * 1024) }, body: "{}" });
+    expect(huge.status).toBe(413);
+  });
+
   it("batch, scheduled + cancel, templates", async () => {
     const b = await sender.batch.send([
       { from: "hello@acme.test", to: "a1@user.test", subject: "1", text: "1" },
@@ -272,6 +288,11 @@ describe("mail app", () => {
     const direct = { token: "apns-direct-token", provider: "apns", platform: "ios", environment: "production", publicKey };
     const reg = await call("mutation", "inbox:registerDevice", direct, "user:agent-1");
     expect(reg.error ?? null).toBeNull();
+    // The daily prune (devices not registered for 60 days) leaves devices registered just now.
+    const before = (await call("query", "testing:pushDevices", { userId: "agent-1" })).value;
+    expect(before).toEqual(expect.arrayContaining(["ExponentPushToken[abc]", "apns-device-token", "apns-direct-token"]));
+    expect((await call("mutation", "testing:prunePushDevices", {})).value).toBe(0);
+    expect((await call("query", "testing:pushDevices", { userId: "agent-1" })).value).toEqual(before);
   });
 
   it("attachments: uploaded with a ticket, a small one attached, past the limit a 7-day link (the thread keeps both)", async () => {
@@ -773,6 +794,52 @@ describe("mail app", () => {
     expect((await as("mutation", "unsuppress", { project: "acme", email: "block@user.test" })).value).toBe(true);
   });
 
+  it("audit log: who changed members, keys and webhooks, in the same transaction; secrets never recorded", async () => {
+    const as = (kind: "query" | "mutation" | "action", fn: string, args: unknown = {}) => call(kind, `console:${fn}`, args, "user:root-1");
+    const log = async (table: string) => (await call("query", "testing:audit", { table })).value as any[];
+
+    // A signed-in admin grants access: the row names them, with only what changed.
+    const id = (await as("mutation", "saveMember", { userId: "audited-1", name: "Audited", mailboxes: ["support"] })).value;
+    expect((await as("mutation", "saveMember", { userId: "audited-1", mailboxes: ["support", "privacy"] })).error ?? null).toBeNull();
+    const rows = (await log("members")).filter((r) => r.docId === id);
+    expect(rows.map((r) => [r.op, r.actor])).toEqual([["update", "root-1"], ["insert", "root-1"]]);
+    expect(rows[0].diff).toEqual({ mailboxes: { from: ["support"], to: ["support", "privacy"] } });
+    // A refused change leaves no row.
+    expect((await as("mutation", "saveMember", { userId: "audited-1", mailboxes: ["nope"] })).error.message).toMatch(/not found/);
+    expect((await log("members")).filter((r) => r.docId === id)).toHaveLength(2);
+
+    // An API key: its hash is redacted; the HTTP API (admin token) acts as "system".
+    const k = await admin.apiKeys.create({ name: "audited", permission: "sending_access", project: "acme" });
+    const keyRow = (await log("apiKeys")).find((r) => r.op === "insert" && r.diff?.name?.to === "audited")!;
+    expect(keyRow.actor).toBe("system");
+    expect(keyRow.diff.hash).toEqual({ to: "[redacted]" });
+    expect(JSON.stringify(await log("apiKeys"))).not.toContain(k.data!.token.slice(12));
+
+    // A webhook: the secret is redacted, and its delivery counters are not audited.
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      return url.startsWith("https://hooks.test/") ? new Response("nope", { status: 500 }) : real(input, init);
+    }) as typeof fetch;
+    try {
+      const w = await admin.webhooks.create({ endpoint: "https://hooks.test/audited", events: ["email.received"] });
+      const hookRows = () => log("webhooks").then((rs) => rs.filter((r) => r.docId === w.data!.id));
+      expect((await hookRows()).map((r) => r.op)).toEqual(["insert"]);
+      expect((await hookRows())[0].diff.secret).toEqual({ to: "[redacted]" });
+      expect(JSON.stringify(await hookRows())).not.toContain(w.data!.signing_secret);
+      await admin.webhooks.test(w.data!.id);
+      await until(async () => (await admin.webhooks.deliveries(w.data!.id)).data!.data[0], (d) => d?.attempts === 1);
+      expect((await admin.webhooks.list()).data!.data.find((x) => x.id === w.data!.id)!.failures).toBe(1);
+      expect((await hookRows()).map((r) => r.op)).toEqual(["insert"]);
+      expect((await admin.webhooks.remove(w.data!.id)).error).toBeNull();
+      expect((await hookRows()).map((r) => r.op)).toEqual(["delete", "insert"]);
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect((await as("mutation", "removeMember", { userId: "audited-1" })).error ?? null).toBeNull();
+    expect((await log("members")).find((r) => r.docId === id && r.op === "delete")).toMatchObject({ actor: "root-1" });
+  });
+
   it("webhooks: signed email.received and email.delivered, retries, test, rotate, filters; personal mailboxes never", async () => {
     // Tests and the Worker share an isolate: requests to hooks.test land here.
     const got: Array<{ url: string; headers: Headers; body: string }> = [];
@@ -880,6 +947,36 @@ describe("mail app", () => {
       for (const w of [all, acme, sales]) expect((await admin.webhooks.remove(w.data!.id)).data).toMatchObject({ deleted: true });
       expect((await admin.webhooks.list()).data!.data).toEqual([]);
       expect((await admin.webhooks.deliveries(all.data!.id)).error).toMatchObject({ statusCode: 404 });
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
+  it("webhooks: a delivery is written once, with the id of the job that sends it (Ember 0.10 insert callback)", async () => {
+    const got: string[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (!url.startsWith("https://hooks.test/")) return real(input, init);
+      got.push(String(init?.body));
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    try {
+      const w = await admin.webhooks.create({ endpoint: "https://hooks.test/once", events: ["email.received"] });
+      const r = (await call("mutation", "testing:emitWebhook", { webhookId: w.data!.id, type: "email.received" })).value;
+      expect(r.queued).toBe(1);
+      expect(r.rows).toHaveLength(1);
+      const row = r.rows[0];
+      expect(r.scheduled).toHaveLength(1);
+      expect(r.scheduled[0]).toMatchObject({ fn: "webhooks:deliver", args: { id: row._id } });
+      expect(row.jobId).toEqual(expect.any(String));
+      expect(row.jobId).toBe(r.scheduled[0].jobId);
+      expect(row).toMatchObject({ status: "pending", attempts: 0, type: "email.received" });
+      // That job is the one that sends it.
+      const done = await until(async () => (await admin.webhooks.deliveries(w.data!.id)).data!.data, (d) => d[0]?.status === "succeeded");
+      expect(done.map((d) => [d.id, d.status, d.attempts])).toEqual([[row._id, "succeeded", 1]]);
+      expect(got).toHaveLength(1);
+      expect((await admin.webhooks.remove(w.data!.id)).data).toMatchObject({ deleted: true });
     } finally {
       globalThis.fetch = real;
     }

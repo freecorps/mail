@@ -27,7 +27,7 @@
 import { anyComponents as components, httpActionGeneric as httpAction, httpRouter, type ActionCtx } from "@freecorps/ember-server";
 import { parseAddress, domainOf, type SendInput } from "@freecorps/ember-email";
 import { isDomainName } from "@freecorps/ember-email/cloudflare";
-import { ApiError, authenticate, body, errorResponse, iso, json, need, newToken, parseWhen, sha256Hex, type Principal } from "../src/api.ts";
+import { ApiError, authenticate, body, errorResponse, iso, json, MAX_SEND_BODY_BYTES, need, newToken, parseWhen, sha256Hex, type Principal } from "../src/api.ts";
 import { newSecret } from "../src/webhooks.ts";
 
 const email = components.email.lib;
@@ -131,7 +131,7 @@ http.route({
   method: "POST",
   handler: route(async (ctx, request, p) => {
     need(p, "sending_access");
-    const input = await toSendInput(ctx, p, await body<ResendEmail>(request), idemKey(request));
+    const input = await toSendInput(ctx, p, await body<ResendEmail>(request, MAX_SEND_BODY_BYTES), idemKey(request));
     const r = (await ctx.runMutation(email.send, input)) as { id: string; duplicate?: true };
     return json({ id: r.id }, 200, r.duplicate ? { "idempotent-replayed": "true" } : {});
   }),
@@ -142,7 +142,7 @@ http.route({
   method: "POST",
   handler: route(async (ctx, request, p) => {
     need(p, "sending_access");
-    const list = await body<ResendEmail[]>(request);
+    const list = await body<ResendEmail[]>(request, MAX_SEND_BODY_BYTES);
     if (!Array.isArray(list) || !list.length || list.length > 100) throw new ApiError(422, "validation_error", "the body must be an array of 1 to 100 emails");
     const key = idemKey(request);
     const inputs = [];

@@ -2,6 +2,7 @@
 import schema from "../ember/schema.ts";
 import app from "../ember/ember.config.ts";
 import http from "../ember/http.ts";
+import triggers from "../ember/triggers.ts";
 import * as access from "../ember/access.ts";
 import * as admin from "../ember/admin.ts";
 import * as console from "../ember/console.ts";
@@ -13,4 +14,4 @@ import * as support from "../ember/support.ts";
 import * as webhooks from "../ember/webhooks.ts";
 
 export const functions = { access, admin, console, domains, inbox, keys, spam, support, webhooks };
-export { schema, app, http };
+export { schema, app, http, triggers };

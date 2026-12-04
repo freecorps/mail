@@ -159,6 +159,31 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   - O filtro decide antes de guardar a mensagem: uma mensagem que ele pontua como spam nasce no Spam, sem auto-resposta
     nem push, e o aviso da conversa diz o porquê. Para desligar sem deploy de código: `SPAM_FILTER=off` (ou
     `SPAM_LOOKUPS=off` para não consultar o resolvedor de segurança da Cloudflare nem o RDAP) nas variáveis do Worker.
+- **Ember 0.10.0** (do 0.9.0; Better Auth 1.7.29; ainda não publicado). O que muda para quem opera:
+  - O componente de email passa a gravar o email uma vez só (com o job) e torna esparsos os índices de campos
+    opcionais (chave de idempotência, id do provedor, thread, adiamento): eles são refeitos com backfill depois do
+    deploy. Até o backfill acabar, o componente responde pelos outros índices, mas a lista de adiados fica incompleta.
+    Ensaie com `ember deploy --preflight --env prod` e publique com `--wait` (ou acompanhe o shard até ficar pronto)
+    antes do `ops e2e`.
+  - `@freecorps/ember-expo-push` sobe para a 0.10.0: o fingerprint nativo muda e o workflow `Mobile` faz um build
+    novo (TestFlight) em vez de um EAS Update.
+  - As entregas de webhook também nascem numa escrita só (`insert` com callback, novo no 0.10).
+  - `defineApp({ env })` declara os segredos de push (`APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC`,
+    `FCM_SERVICE_ACCOUNT`) como obrigatórios: o deploy para se faltar um no Worker (o `APNS_TOPIC` vem do
+    `ember.json`). Prod tem todos. Um deploy do env `dev`, que não tem chaves de push, precisa de
+    `--allow-missing-env`.
+  - Componente novo `audit` (`@freecorps/ember-audit`, triggers em `apps/api/ember/triggers.ts`): uma linha por
+    mudança em `members`, `personal`, `apiKeys`, `domains` e `webhooks`, com quem fez (o usuário logado, ou `system`
+    para a API HTTP, jobs e crons). Hash de chave e segredo de webhook ficam `[redacted]`. As linhas ficam 90 dias no
+    shard e depois vão para o bucket de arquivos (`audit/…ndjson.gz`) pelo cron diário do componente (03:00 UTC). Lê-se
+    na tela "Audit log" do painel. O deploy cria as tabelas do componente (só adição).
+  - Cron novo `push-devices` (05:15 UTC): apaga aparelhos de push que não se registram há 60 dias. O app registra a
+    cada abertura e o componente renova o `updatedAt` uma vez por dia.
+  - A API HTTP lê o corpo até 1 MiB (40 MiB em `POST /emails` e `/emails/batch`): acima disso responde 413
+    `payload_too_large` sem rodar nada.
+  - Web: as abas compartilham um socket (`multiTab`), frames grandes vêm comprimidos (`zframe`, um pouco de CPU do
+    shard) e cada sessão manda latência real (RUM) para `/api/_ember/rum`. O runtime grava só no Analytics Engine,
+    sem dado pessoal. `EMBER_RUM=0` no Worker desliga.
 - **Ember 0.8.0** (em produção desde o deploy de 2026-11-17, acima). O que muda para quem opera:
   - **O primeiro boot do shard na 0.8.0 atualiza as tabelas internas do runtime** (versão 4 → 5: `_jobs.scheduled_at`,
     e jobs encerrados passam a ficar guardados). O bookmark `deploy:<versão>` desse deploy é tirado antes dessa

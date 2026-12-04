@@ -1061,6 +1061,17 @@ export const pruneSendRequests = internalMutation({
   },
 });
 
+/** Push devices not registered this long are removed by the daily `inbox:prunePushDevices`. The app registers on every
+ * launch and the push component refreshes `updatedAt` at most once a day, so 60 days is an app not opened in two months. */
+export const PUSH_DEVICE_TTL_MS = 60 * 24 * 3600 * 1000;
+
+/** Removes push devices that stopped registering (uninstalled, replaced): the push component's `pruneStale` (Ember
+ * 0.10) deletes up to 500 now and continues in a job while more are left. Daily, ember/crons.ts. */
+export const prunePushDevices = internalMutation({
+  args: {},
+  handler: (ctx) => push.pruneStale(ctx, PUSH_DEVICE_TTL_MS),
+});
+
 /**
  * A mailbox's saved replies, by title (complete documents, for offline replicas). Templates as written: the clients
  * fill their variables when inserting one (`fillSavedReply` and the variable set in
