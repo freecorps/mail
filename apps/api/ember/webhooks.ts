@@ -16,7 +16,7 @@ import { owners } from "./access.ts";
 const email = components.email.lib;
 const KEEP_MS = 30 * 86_400_000;
 
-type Db = { query(t: string): any; insert(t: string, d: unknown): string; get(id: string): any; patch(id: string, d: unknown): void; delete(id: string): void; normalizeId(t: string, id: string): string | null };
+type Db = { query(t: string): any; insert(t: string, d: unknown | ((id: string) => unknown)): string; get(id: string): any; patch(id: string, d: unknown): void; delete(id: string): void; normalizeId(t: string, id: string): string | null };
 type MCtx = { db: Db; now: number; scheduler: { runAfter(ms: number, fn: any, args: unknown): string; cancel(id: string): void }; runQuery: any };
 
 export type WebhookDoc = {
@@ -45,10 +45,11 @@ export function checkEvents(events: string[]): WebhookEventType[] {
 
 /** Queues `body` for one webhook and schedules its first attempt. */
 function queue(ctx: MCtx, w: WebhookDoc, type: string, body: string) {
-  const id = ctx.db.insert("webhookDeliveries", { webhookId: w._id, type, body, status: "pending", attempts: 0, at: ctx.now, nextAt: ctx.now });
-  const jobId = ctx.scheduler.runAfter(0, "webhooks:deliver" as any, { id });
-  ctx.db.patch(id, { jobId });
-  return id;
+  // One write: the row is built from its new id with the job already in it (Ember 0.10's insert callback).
+  return ctx.db.insert("webhookDeliveries", (id: string) => ({
+    webhookId: w._id, type, body, status: "pending", attempts: 0, at: ctx.now, nextAt: ctx.now,
+    jobId: ctx.scheduler.runAfter(0, "webhooks:deliver" as any, { id }),
+  }));
 }
 
 /**

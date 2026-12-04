@@ -159,6 +159,15 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   - O filtro decide antes de guardar a mensagem: uma mensagem que ele pontua como spam nasce no Spam, sem auto-resposta
     nem push, e o aviso da conversa diz o porquê. Para desligar sem deploy de código: `SPAM_FILTER=off` (ou
     `SPAM_LOOKUPS=off` para não consultar o resolvedor de segurança da Cloudflare nem o RDAP) nas variáveis do Worker.
+- **Ember 0.10.0** (do 0.9.0; Better Auth 1.7.29; ainda não publicado). O que muda para quem opera:
+  - O componente de email passa a gravar o email uma vez só (com o job) e torna esparsos os índices de campos
+    opcionais (chave de idempotência, id do provedor, thread, adiamento): eles são refeitos com backfill depois do
+    deploy. Até o backfill acabar, o componente responde pelos outros índices, mas a lista de adiados fica incompleta.
+    Ensaie com `ember deploy --preflight --env prod` e publique com `--wait` (ou acompanhe o shard até ficar pronto)
+    antes do `ops e2e`.
+  - `@freecorps/ember-expo-push` sobe para a 0.10.0: o fingerprint nativo muda e o workflow `Mobile` faz um build
+    novo (TestFlight) em vez de um EAS Update.
+  - As entregas de webhook também nascem numa escrita só (`insert` com callback, novo no 0.10).
 - **Ember 0.8.0** (em produção desde o deploy de 2026-11-17, acima). O que muda para quem opera:
   - **O primeiro boot do shard na 0.8.0 atualiza as tabelas internas do runtime** (versão 4 → 5: `_jobs.scheduled_at`,
     e jobs encerrados passam a ficar guardados). O bookmark `deploy:<versão>` desse deploy é tirado antes dessa
