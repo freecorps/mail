@@ -110,6 +110,22 @@ describe("mail app", () => {
     expect((await sender.emails.send({ from: "x@acme.test", to: "not-an-address", subject: "s", text: "t" })).error).toMatchObject({ statusCode: 422 });
   });
 
+  it("bodies are read up to a limit: 1 MiB, 40 MiB for a send; past it a 413 before anything runs", async () => {
+    const post = (path: string, raw: string) => SELF.fetch(`${BASE}${path}`, { method: "POST", headers: { authorization: "Bearer admin-secret", "content-type": "application/json" }, body: raw });
+    const big = JSON.stringify({ name: "x".repeat(1024 * 1024), permission: "full_access" });
+    const r = await post("/api-keys", big);
+    expect(r.status).toBe(413);
+    expect(await r.json()).toMatchObject({ statusCode: 413, name: "payload_too_large" });
+    expect((await admin.apiKeys.list()).data!.data.some((k) => k.name.length > 1000)).toBe(false);
+    // A send takes more than 1 MiB (a 2 MiB attachment, base64).
+    const content = btoa(Array.from({ length: 2 * 1024 * 1024 }, (_, i) => String.fromCharCode(i % 251)).join(""));
+    const sent = await sender.emails.send({ from: "hello@acme.test", to: "big@user.test", subject: "Big", text: "x", attachments: [{ filename: "big.bin", content }] });
+    expect(sent.error).toBeNull();
+    // Past 40 MiB it is refused unread (content-length).
+    const huge = await SELF.fetch(`${BASE}/emails`, { method: "POST", headers: { authorization: "Bearer admin-secret", "content-type": "application/json", "content-length": String(41 * 1024 * 1024) }, body: "{}" });
+    expect(huge.status).toBe(413);
+  });
+
   it("batch, scheduled + cancel, templates", async () => {
     const b = await sender.batch.send([
       { from: "hello@acme.test", to: "a1@user.test", subject: "1", text: "1" },

@@ -1,4 +1,5 @@
 // HTTP API helpers: API key auth (Resend-style bearer keys), JSON responses and errors in Resend's shape.
+import { MAX_HTTP_BODY_BYTES, readLimitedText } from "@freecorps/ember-server";
 
 export type Permission = "full_access" | "sending_access" | "inbox";
 export type Principal = { keyId: string | null; permission: Permission; project: string; domain?: string };
@@ -72,9 +73,18 @@ export function need(p: Principal, ...allowed: Permission[]): void {
   throw new ApiError(403, "restricted_api_key", `This API key is restricted (${p.permission})`);
 }
 
-export async function body<T = Record<string, unknown>>(request: Request): Promise<T> {
+/** Largest JSON body of a send (`POST /emails`, `/emails/batch`): 40 MiB, Resend's limit for an email after base64. */
+export const MAX_SEND_BODY_BYTES = 40 * 1024 * 1024;
+
+/**
+ * The request's JSON body, read no further than `max` bytes (default `MAX_HTTP_BODY_BYTES`, 1 MiB, as Ember's own API
+ * routes): a `content-length` above it is refused unread, and without one the read stops once past it (413).
+ */
+export async function body<T = Record<string, unknown>>(request: Request, max: number = MAX_HTTP_BODY_BYTES): Promise<T> {
+  const text = await readLimitedText(request, max);
+  if (text === null) throw new ApiError(413, "payload_too_large", `The body is larger than ${Math.round(max / 1024 / 1024)} MiB`);
   try {
-    const b = await request.json();
+    const b = JSON.parse(text);
     if (!b || typeof b !== "object") throw new Error();
     return b as T;
   } catch {

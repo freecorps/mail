@@ -76,7 +76,8 @@ Operação, deploy de produção e remoção: [`docs/operations.md`](docs/operat
 `POST /emails` (+ `Idempotency-Key`), `POST /emails/batch`, `GET /emails` (filtros: `status`, `tag`, `to`, `since`, `until`), `GET /emails/:id`, `GET /emails/:id/events`,
 `POST /emails/:id/cancel`, `/domains`, `/api-keys` (`full_access | sending_access | inbox`), `/templates`,
 `/suppressions`, `/inbox/*`, `/webhooks` (eventos assinados no padrão Standard Webhooks: `email.received` e os de
-entrega; o SDK tem `verifyWebhook`). Erros no formato do Resend: `{ statusCode, name, message }`. Os detalhes estão em
+entrega; o SDK tem `verifyWebhook`). Erros no formato do Resend: `{ statusCode, name, message }`. O corpo vai até
+1 MiB (40 MiB em `POST /emails` e `/emails/batch`, anexos em base64 inclusos); acima disso, 413. Os detalhes estão em
 `apps/api/ember/http.ts`.
 
 `GET /inbox/threads?mailbox=<nome>` lista as conversas da caixa, da mais recente para a mais antiga (`status`, `limit`,
@@ -190,7 +191,8 @@ For operations, production deploys and teardown, see [`docs/operations.md`](docs
 `until`), `GET /emails/:id`, `GET /emails/:id/events`, `POST /emails/:id/cancel`, `/domains`, `/api-keys`
 (`full_access | sending_access | inbox`), `/templates`, `/suppressions`, `/inbox/*`, `/webhooks` (signed Standard
 Webhooks events: `email.received` and the delivery ones; the SDK has `verifyWebhook`). Errors in Resend's shape:
-`{ statusCode, name, message }`. The details are in `apps/api/ember/http.ts`.
+`{ statusCode, name, message }`. Bodies go up to 1 MiB (40 MiB on `POST /emails` and `/emails/batch`, base64
+attachments included); past that, a 413. The details are in `apps/api/ember/http.ts`.
 
 `GET /inbox/threads?mailbox=<name>` lists the mailbox's conversations, newest first (`status`, `limit`, `cursor`).
 Since Ember 0.7, snoozed conversations (snoozed in the app) are left out of that list until they wake up.
