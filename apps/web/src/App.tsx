@@ -9,6 +9,7 @@ import { I18nProvider } from "@/i18n";
 import { api } from "@/lib/api";
 import { authClient, emberToken } from "@/lib/auth";
 import { createMailClient } from "@/lib/ember";
+import { multiTab } from "@freecorps/ember-client/multitab";
 import { usePrefs } from "@/lib/prefs";
 
 // Signed-in members never see these: their own chunks (the splash covers the moment they load).
@@ -17,7 +18,18 @@ const NotMember = lazy(() => import("@/features/NotMember").then((m) => ({ defau
 
 export function App() {
   const prefs = usePrefs();
-  const [client] = useState(() => createMailClient({ url: window.location.origin, auth: emberToken }));
+  const [client] = useState(() =>
+    createMailClient({
+      url: window.location.origin,
+      auth: emberToken,
+      // Ember 0.10: every tab of the inbox shares one socket (the tab holding the lock keeps it; the next one takes
+      // over), large snapshots come compressed, and each session reports real-user latency (no personal data; the
+      // runtime writes it to Analytics Engine only) through the same-origin proxy's /api/*.
+      multiTab: multiTab({ name: "ember-mail" }),
+      zframe: true,
+      rum: { sampleRate: 1 },
+    }),
+  );
   return (
     <I18nProvider locale={prefs.locale}>
       <EmberProvider client={client}>
@@ -36,7 +48,7 @@ function Gate() {
   const session = authClient.useSession();
   const ember = useEmberClient();
   const userId = session.data?.user.id ?? null;
-  // A new identity (sign-in, sign-out, another account): forget the cached JWT and re-authenticate the socket.
+  // A new identity (sign-in, sign-out, another account): drop a token request in flight and re-authenticate the socket.
   useEffect(() => {
     emberToken.reset();
     ember.setAuth(userId ? emberToken : undefined);
