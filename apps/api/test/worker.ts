@@ -3,6 +3,7 @@ import { createEmberWorker } from "@freecorps/ember-runtime";
 import { anyComponents, mutationGeneric, queryGeneric, v } from "@freecorps/ember-server";
 import { app, functions, http, schema } from "../src/app.ts";
 import { pushesFor } from "../ember/support.ts";
+import { emit } from "../ember/webhooks.ts";
 
 export { Shard, System } from "@freecorps/ember-runtime";
 
@@ -48,6 +49,26 @@ export default createEmberWorker({
           const t = ctx.runQuery(anyComponents.email.lib.thread, { threadId });
           const m = t.messages.findLast((x: any) => x.direction === "inbound");
           return pushesFor(ctx, { threadId, messageId: m._id, mailbox: t.thread.mailbox, number: t.thread.number, from: m.from, subject: t.thread.subject, snippet: t.thread.snippet });
+        },
+      }),
+      // Test-only: emit through the real webhooks queue, recording what it schedules; returns those jobs and the
+      // webhook's delivery rows as written.
+      emitWebhook: mutationGeneric({
+        args: { webhookId: v.string(), type: v.string() },
+        handler: (ctx: any, { webhookId, type }: { webhookId: string; type: string }) => {
+          const scheduled: Array<{ fn: string; args: any; jobId: string }> = [];
+          const scheduler = {
+            runAfter: (ms: number, fn: any, args: unknown) => {
+              const jobId = ctx.scheduler.runAfter(ms, fn, args);
+              scheduled.push({ fn: String(fn), args, jobId });
+              return jobId;
+            },
+            cancel: (id: string) => ctx.scheduler.cancel(id),
+          };
+          const queued = emit({ ...ctx, db: ctx.db, now: ctx.now, scheduler, runQuery: ctx.runQuery }, type as any, { test: true }, {});
+          const id = ctx.db.normalizeId("webhooks", webhookId);
+          const rows = ctx.db.query("webhookDeliveries").collect().filter((d: any) => d.webhookId === id);
+          return { queued, scheduled, rows };
         },
       }),
       member: mutationGeneric({

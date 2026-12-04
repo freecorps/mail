@@ -885,6 +885,36 @@ describe("mail app", () => {
     }
   });
 
+  it("webhooks: a delivery is written once, with the id of the job that sends it (Ember 0.10 insert callback)", async () => {
+    const got: string[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (!url.startsWith("https://hooks.test/")) return real(input, init);
+      got.push(String(init?.body));
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    try {
+      const w = await admin.webhooks.create({ endpoint: "https://hooks.test/once", events: ["email.received"] });
+      const r = (await call("mutation", "testing:emitWebhook", { webhookId: w.data!.id, type: "email.received" })).value;
+      expect(r.queued).toBe(1);
+      expect(r.rows).toHaveLength(1);
+      const row = r.rows[0];
+      expect(r.scheduled).toHaveLength(1);
+      expect(r.scheduled[0]).toMatchObject({ fn: "webhooks:deliver", args: { id: row._id } });
+      expect(row.jobId).toEqual(expect.any(String));
+      expect(row.jobId).toBe(r.scheduled[0].jobId);
+      expect(row).toMatchObject({ status: "pending", attempts: 0, type: "email.received" });
+      // That job is the one that sends it.
+      const done = await until(async () => (await admin.webhooks.deliveries(w.data!.id)).data!.data, (d) => d[0]?.status === "succeeded");
+      expect(done.map((d) => [d.id, d.status, d.attempts])).toEqual([[row._id, "succeeded", 1]]);
+      expect(got).toHaveLength(1);
+      expect((await admin.webhooks.remove(w.data!.id)).data).toMatchObject({ deleted: true });
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
   it("delete a conversation: admins in shared mailboxes, owners in their own; members and keys on personal ones cannot", async () => {
     const send = async (to: string, subject: string, id: string) => {
       const m = inbound("lia@user.test", to, mime({ from: "lia@user.test", to, subject, text: "delete me", id }));
