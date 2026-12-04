@@ -3,7 +3,11 @@
 // via ember/auth.config.ts, or SSO). Members see only their mailboxes; admins see every shared one; a personal mailbox
 // only its owner (ember/access.ts). Push devices register here. Lists, counts, tags, the activity timeline, snooze,
 // scheduled sends and presence are the email component's (Ember 0.7), behind the same rule.
-import { anyComponents as components, EmberError, internalMutationGeneric as internalMutation, internalQueryGeneric as internalQuery, mutationGeneric as mutation, queryGeneric as query, v } from "@freecorps/ember-server";
+import { EmberError, v, type FunctionArgs, type FunctionReturnType } from "@freecorps/ember-server";
+import { components, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { toFileId, toThreadId } from "./ids.ts";
 import { escapeHtml } from "@freecorps/ember-email";
 import { PushNotifications } from "@freecorps/ember-push";
 import { canSee, canSeeWith, ownerOf, owners, type Member } from "./access.ts";
@@ -28,39 +32,40 @@ import { inboundOf, noteContacts, train } from "./spam.ts";
 const push = new PushNotifications(components.push);
 const email = components.email.lib;
 
-type Ctx = { auth: { getUserIdentity(): { subject: string; name?: string; email?: string } | null }; db: any; runQuery: any; storage?: any };
-
 const displayName = (m: Member) => m.name ?? m.userId;
 
-function member(ctx: Ctx) {
+function member(ctx: QueryCtx): Member {
   const who = ctx.auth.getUserIdentity();
   if (!who) throw new Error("unauthenticated");
-  const m = ctx.db.query("members").withIndex("by_user", (q: any) => q.eq("userId", who.subject)).first();
+  const m = ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", who.subject)).first();
   if (!m) throw new Error("not a member of any mailbox");
-  return m as Member;
+  return m;
 }
 
 /** The mailboxes `m` can see: their own (personal) first, so a client opening "the first one" opens theirs. */
-function memberMailboxes(ctx: Ctx, m: Member): string[] {
+function memberMailboxes(ctx: QueryCtx, m: Member): string[] {
   const personal = owners(ctx.db);
-  const names = (ctx.runQuery(email.mailboxes, {}) as Array<{ name: string }>).map((b) => b.name).filter((n) => canSeeWith(personal, m, n));
+  const names = ctx
+    .runQuery(email.mailboxes, {})
+    .map((b) => b.name)
+    .filter((n) => canSeeWith(personal, m, n));
   return [...names.filter((n) => personal.has(n)), ...names.filter((n) => !personal.has(n))];
 }
 
-function allowed(ctx: Ctx, mailbox: string) {
+function allowed(ctx: QueryCtx, mailbox: string) {
   const m = member(ctx);
   if (!canSee(ctx.db, m, mailbox)) throw new Error(`no access to mailbox ${mailbox}`);
   return m;
 }
 
 /** Forgets the spam training of a conversation's messages (it came back out of Spam without "Não é spam"). */
-function untrainSpam(ctx: Ctx, t: { messages?: Array<{ _id: string; direction: string }> }) {
-  const trained = inboundOf(t as any).filter((x) => (ctx.db.query("spamTrained").withIndex("by_message", (q: any) => q.eq("messageId", x._id)).first() as { as?: string } | null)?.as === "spam");
-  if (trained.length) train(ctx as any, trained, null);
+function untrainSpam(ctx: MutationCtx, t: { messages?: Array<{ _id: string; direction: string }> }) {
+  const trained = inboundOf(t).filter((x) => ctx.db.query("spamTrained").withIndex("by_message", (q) => q.eq("messageId", x._id)).first()?.as === "spam");
+  if (trained.length) train(ctx, trained, null);
 }
 
-function threadOf(ctx: Ctx, threadId: string) {
-  const t = ctx.runQuery(email.thread, { threadId });
+function threadOf(ctx: QueryCtx, threadId: string) {
+  const t = ctx.runQuery(email.thread, { threadId: toThreadId(threadId) });
   if (!t) throw new Error("thread not found");
   const m = allowed(ctx, t.thread.mailbox);
   return { t, m };
@@ -95,18 +100,18 @@ const mib = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(n 
  * which need no upload of theirs. `sendAt`: a scheduled send's time; its links must work LINK_TTL_S from then, which
  * the URL signer allows only up to MAX_URL_TTL_S from now, so a scheduled send past that with linked files is refused.
  */
-export function withAttachments(ctx: Ctx & { now: number }, m: Member, text: string, list: AttachmentArg[] | undefined, trusted: AttachmentArg[] = [], bodyHtml?: string, sendAt?: number) {
+export function withAttachments(ctx: QueryCtx, m: Member, text: string, list: AttachmentArg[] | undefined, trusted: AttachmentArg[] = [], bodyHtml?: string, sendAt?: number) {
   const own = list ?? [];
   if (!own.length && !trusted.length) return { text, bodyHtml, attachments: undefined };
   if (own.length + trusted.length > L.attachments) throw new Error(`at most ${L.attachments} attachments`);
   const files = [...trusted.map((a) => ({ ...a, trusted: true })), ...own.map((a) => ({ ...a, trusted: false }))].map(({ trusted: ok, ...a }) => {
     // Only the member's own uploads: a file id seen elsewhere (another mailbox's attachment) is refused.
-    const up = ok ? null : (ctx.db.query("uploads").withIndex("by_file", (q: any) => q.eq("file", a.file)).first() as { userId: string } | null);
+    const up = ok ? null : ctx.db.query("uploads").withIndex("by_file", (q) => q.eq("file", a.file)).first();
     if (!ok && (!up || up.userId !== m.userId)) throw new Error(`attachment ${a.filename}: not an upload of yours`);
-    const meta = ctx.storage.getMetadata(a.file) as { size: number | null; state: string } | null;
+    const meta = ctx.storage.getMetadata(a.file);
     if (!meta) throw new Error(`attachment ${a.filename}: file not found`);
     if (meta.state !== "ready") throw new Error(`attachment ${a.filename}: still uploading`);
-    return { ...a, size: meta.size ?? 0 };
+    return { ...a, file: toFileId(a.file), size: meta.size ?? 0 };
   });
   let attached = 0;
   const link = new Set<string>();
@@ -155,7 +160,7 @@ export type MailboxCount = { threads: number; unread: number; snoozed: number };
  * Badges from the email component's `counts` aggregates (a few group reads per mailbox, no thread scan). The one
  * source of the mailbox badges, the app icon's badge and the badge a push carries (ember/support.ts).
  */
-export function mailboxCountsOf(ctx: Pick<Ctx, "runQuery">, names: string[]): Record<string, MailboxCount> {
+export function mailboxCountsOf(ctx: Pick<QueryCtx, "runQuery">, names: string[]): Record<string, MailboxCount> {
   const out: Record<string, MailboxCount> = {};
   for (const mailbox of names) {
     const c = ctx.runQuery(email.counts, { mailbox }) as { all: { threads: number; unread: number }; snoozed: { threads: number } };
@@ -167,7 +172,7 @@ export function mailboxCountsOf(ctx: Pick<Ctx, "runQuery">, names: string[]): Re
 /** The badges of `mailboxes`, in one transaction, for the HTTP API (`GET /inbox/mailboxes`, which never asks for a personal one). */
 export const mailboxCounts = internalQuery({
   args: { mailboxes: v.array(v.string()) },
-  handler: (ctx, a) => mailboxCountsOf(ctx as unknown as Ctx, a.mailboxes),
+  handler: (ctx, a) => mailboxCountsOf(ctx, a.mailboxes),
 });
 
 /**
@@ -180,7 +185,7 @@ export const mailboxes = query({
   handler: (ctx) => {
     const m = member(ctx);
     const personal = owners(ctx.db);
-    const all = (ctx.runQuery(email.mailboxes, {}) as Array<{ name: string; address: string; displayName?: string }>).filter((b) => canSeeWith(personal, m, b.name));
+    const all = ctx.runQuery(email.mailboxes, {}).filter((b) => canSeeWith(personal, m, b.name));
     const counts = mailboxCountsOf(ctx, all.map((b) => b.name));
     return all.map((b) => ({ name: b.name, address: b.address, displayName: b.displayName ?? null, personal: personal.has(b.name), ...counts[b.name]! }));
   },
@@ -249,8 +254,9 @@ function rangesOf(view: View, status: string | undefined, m: Member, personal: b
 }
 
 /** The newest `want` threads of one range. `done`: the range has no more; `partial`: it stopped at RANGE_READS pages. */
-function rangeOf(ctx: Ctx, filters: Record<string, unknown>, want: number) {
-  const args = Object.fromEntries(Object.entries(filters).filter(([, x]) => x !== undefined));
+function rangeOf(ctx: QueryCtx, filters: Record<string, unknown>, want: number) {
+  // `email.threads` args without the undefined filters (`mailbox` is always one: `view` puts it in every range).
+  const args = Object.fromEntries(Object.entries(filters).filter(([, x]) => x !== undefined)) as Omit<FunctionArgs<typeof email.threads>, "paginationOpts">;
   const rows: ThreadRow[] = [];
   let cursor: string | null = null;
   for (let reads = 0; reads < RANGE_READS; reads++) {
@@ -270,12 +276,12 @@ const soonestFirst = (a: ThreadRow, b: ThreadRow) => (a.snoozedUntil ?? 0) - (b.
 export type TagDoc = { _id: string; _creationTime: number; mailbox: string; name: string; nameKey: string; color: string; order: number; createdAt: number };
 
 /** The tags of the mailboxes `m` sees (each tag names its mailbox). */
-function tagsOf(ctx: Ctx, mailboxes: string[]): TagDoc[] {
+function tagsOf(ctx: QueryCtx, mailboxes: string[]): TagDoc[] {
   return mailboxes.flatMap((mailbox) => ctx.runQuery(email.tags, { mailbox }) as TagDoc[]);
 }
 
 /** A tag of a mailbox the member sees: "tag not found" otherwise (another mailbox's tag is not theirs to know). */
-function tagOf(ctx: Ctx, m: Member, tagId: string): TagDoc {
+function tagOf(ctx: QueryCtx, m: Member, tagId: string): TagDoc {
   const t = tagsOf(ctx, memberMailboxes(ctx, m)).find((x) => x._id === tagId);
   if (!t) throw new Error("tag not found");
   return t;
@@ -387,7 +393,7 @@ const UNDELIVERED = new Set(["bounced", "failed", "suppressed", "complained"]);
  * Where each email the thread sent is (`delivery`: queued, sent, delivered, bounced…), read with the thread so the
  * marker updates live as delivery events arrive. Notes and inbound messages have none.
  */
-function withDelivery(ctx: Ctx, t: { thread: unknown; messages: Array<Record<string, any>> }) {
+function withDelivery(ctx: QueryCtx, t: NonNullable<FunctionReturnType<typeof email.thread>>) {
   // Only the latest DELIVERY_MARKED sends get a marker: what is still in flight; older ones settled long ago.
   const marked = new Set(
     t.messages
@@ -397,11 +403,12 @@ function withDelivery(ctx: Ctx, t: { thread: unknown; messages: Array<Record<str
   );
   const messages = t.messages.map((m) => {
     if (!marked.has(m._id)) return m;
-    const e = ctx.runQuery(email.get, { id: m.emailId }) as { _id: string; status: string; error?: { message: string } } | null;
+    // Marked: an outbound message with its email (the filter above).
+    const e = ctx.runQuery(email.get, { id: m.emailId! });
     if (!e) return m;
     let reason: string | null = null;
     if (UNDELIVERED.has(e.status)) {
-      const evs = ctx.runQuery(email.events, { id: e._id }) as Array<{ type: string; reason?: string; at: number }>;
+      const evs = ctx.runQuery(email.events, { id: e._id });
       // The reason of the failure itself (a bounce, a rejection), never an earlier delay's.
       const last = evs.filter((x) => x.reason && FAILURE_EVENTS.has(x.type)).sort((x, y) => y.at - x.at)[0];
       reason = (last?.reason ?? e.error?.message ?? null)?.slice(0, 300) ?? null;
@@ -505,10 +512,10 @@ export function sendTarget(where: string, args: Record<string, unknown>): string
  * another thread or mailbox, or other arguments is refused (a ValidationError): never someone else's result. Ids are
  * per member, so two members' equal ids never meet.
  */
-function sendOnce<T>(ctx: Ctx & { now: number }, m: Member, fn: string, target: string, requestId: string | undefined, send: () => T): T {
+function sendOnce<T>(ctx: MutationCtx, m: Member, fn: string, target: string, requestId: string | undefined, send: () => T): T {
   if (requestId === undefined) return send();
   if (!requestId || requestId.length > REQUEST_ID_MAX) throw new EmberError("ValidationError", `requestId: 1 to ${REQUEST_ID_MAX} characters`);
-  const prior = ctx.db.query("sendRequests").withIndex("by_request", (q: any) => q.eq("userId", m.userId).eq("requestId", requestId)).first() as {
+  const prior = ctx.db.query("sendRequests").withIndex("by_request", (q) => q.eq("userId", m.userId).eq("requestId", requestId)).first() as {
     fn: string;
     target: string;
     result: T;
@@ -523,10 +530,10 @@ function sendOnce<T>(ctx: Ctx & { now: number }, m: Member, fn: string, target: 
 }
 
 /** The member's draft a send consumes: null when it is gone already (sent or deleted on another device). */
-function draftOf(ctx: Ctx, m: Member, draftId: string | undefined): string | null {
+function draftOf(ctx: QueryCtx, m: Member, draftId: string | undefined): Id<"drafts"> | null {
   if (draftId === undefined) return null;
   const id = ctx.db.normalizeId("drafts", draftId);
-  const d = id ? (ctx.db.get(id) as DraftDoc | null) : null;
+  const d = id ? ctx.db.get(id) : null;
   if (!d) return null;
   if (d.userId !== m.userId) throw new Error("draft not found");
   return d._id;
@@ -544,11 +551,11 @@ export const reply = mutation({
       const w = withAttachments(ctx, m, a.text, a.attachments, [], extras.bodyHtml, at.sendAt);
       // An answered conversation was wanted: its mail teaches the filter what is not spam, and its contact is known.
       if (t.thread.status !== "spam") {
-        train(ctx as any, inboundOf(t, 1), "ham");
-        noteContacts(ctx as any, [t.thread.contact as string]);
+        train(ctx, inboundOf(t, 1), "ham");
+        noteContacts(ctx, [t.thread.contact]);
       }
       const sent = ctx.runMutation(email.reply, {
-        threadId: a.threadId,
+        threadId: toThreadId(a.threadId),
         text: w.text,
         author: displayName(m),
         ...copiesOf(a),
@@ -557,7 +564,7 @@ export const reply = mutation({
         ...(w.bodyHtml !== undefined ? { bodyHtml: w.bodyHtml } : {}),
         ...(w.attachments ? { attachments: w.attachments } : {}),
       });
-      if (draft) ctx.db.delete(draft as any);
+      if (draft) ctx.db.delete(draft);
       return sent;
     });
   },
@@ -594,7 +601,7 @@ export const forward = mutation({
         ...(w.bodyHtml !== undefined ? { bodyHtml: w.bodyHtml } : {}),
         ...(w.attachments ? { attachments: w.attachments } : {}),
       });
-      if (draft) ctx.db.delete(draft as any);
+      if (draft) ctx.db.delete(draft);
       return sent;
     });
   },
@@ -606,8 +613,8 @@ export const note = mutation({
   handler: (ctx, a) => {
     const { m } = threadOf(ctx, a.threadId);
     const draft = draftOf(ctx, m, a.draftId);
-    const r = ctx.runMutation(email.note, { threadId: a.threadId, text: a.text, author: displayName(m) });
-    if (draft) ctx.db.delete(draft as any);
+    const r = ctx.runMutation(email.note, { threadId: toThreadId(a.threadId), text: a.text, author: displayName(m) });
+    if (draft) ctx.db.delete(draft);
     return r;
   },
 });
@@ -616,7 +623,7 @@ export const markRead = mutation({
   args: { threadId: v.string() },
   handler: (ctx, a) => {
     threadOf(ctx, a.threadId);
-    return ctx.runMutation(email.markRead, a);
+    return ctx.runMutation(email.markRead, { ...a, threadId: toThreadId(a.threadId) });
   },
 });
 
@@ -625,9 +632,9 @@ export const setStatus = mutation({
   handler: (ctx, a) => {
     const { t, m } = threadOf(ctx, a.threadId);
     // Into Spam teaches the filter; out of it (Desfazer) forgets what that taught.
-    if (a.status === "spam" && t.thread.status !== "spam") train(ctx as any, inboundOf(t), "spam");
+    if (a.status === "spam" && t.thread.status !== "spam") train(ctx, inboundOf(t), "spam");
     else if (a.status !== "spam" && t.thread.status === "spam") untrainSpam(ctx, t);
-    return ctx.runMutation(email.setStatus, { ...a, author: m.userId });
+    return ctx.runMutation(email.setStatus, { ...a, threadId: toThreadId(a.threadId), author: m.userId });
   },
 });
 
@@ -651,7 +658,7 @@ export const markUnread = mutation({
   args: { threadId: v.string() },
   handler: (ctx, a) => {
     threadOf(ctx, a.threadId);
-    return ctx.runMutation(email.markUnread, a);
+    return ctx.runMutation(email.markUnread, { ...a, threadId: toThreadId(a.threadId) });
   },
 });
 
@@ -661,10 +668,10 @@ export const assign = mutation({
   handler: (ctx, a) => {
     const { t, m } = threadOf(ctx, a.threadId);
     if (ownerOf(ctx.db, t.thread.mailbox) !== null) throw new Error("a personal mailbox has no assignment");
-    if (a.userId === null) return ctx.runMutation(email.assign, { threadId: a.threadId, assignee: null, author: m.userId });
+    if (a.userId === null) return ctx.runMutation(email.assign, { threadId: toThreadId(a.threadId), assignee: null, author: m.userId });
     const target = ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", a.userId!)).first() as Member | null;
     if (!target || !canSee(ctx.db, target, t.thread.mailbox)) throw new Error(`${a.userId} cannot see mailbox ${t.thread.mailbox}`);
-    return ctx.runMutation(email.assign, { threadId: a.threadId, assignee: target.userId, assigneeName: displayName(target), author: m.userId });
+    return ctx.runMutation(email.assign, { threadId: toThreadId(a.threadId), assignee: target.userId, assigneeName: displayName(target), author: m.userId });
   },
 });
 
@@ -678,7 +685,7 @@ export const compose = mutation({
       const extras = sendExtras(ctx.db, m.userId, a.mailbox, a);
       const at = sendAtOf(ctx, a.sendAt);
       const w = withAttachments(ctx, m, a.text, a.attachments, [], extras.bodyHtml, at.sendAt);
-      noteContacts(ctx as any, a.to);
+      noteContacts(ctx, a.to);
       const sent = ctx.runMutation(email.compose, {
         mailbox: a.mailbox,
         to: a.to,
@@ -691,7 +698,7 @@ export const compose = mutation({
         ...(w.bodyHtml !== undefined ? { bodyHtml: w.bodyHtml } : {}),
         ...(w.attachments ? { attachments: w.attachments } : {}),
       });
-      if (draft) ctx.db.delete(draft as any);
+      if (draft) ctx.db.delete(draft);
       return sent;
     });
   },
@@ -720,10 +727,11 @@ export const requestAccess = mutation({
     const who = ctx.auth.getUserIdentity();
     if (!who) throw new Error("unauthenticated");
     if (ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", who.subject)).first()) return null;
-    // Ember auth puts the sign-in's email and name in the token's claims.
-    const claim = (k: string) => (typeof who.claims?.[k] === "string" && who.claims[k] ? (who.claims[k] as string) : null);
-    const email = claim("email");
-    const name = claim("name");
+    // Ember auth puts the sign-in's email and name in the token's claims (typed: ./_generated/claims). A token from
+    // elsewhere (SSO) may lack them, so each is still checked.
+    const claim = (c: unknown) => (typeof c === "string" && c ? c : null);
+    const email = claim(who.claims?.email);
+    const name = claim(who.claims?.name);
     const row = { userId: who.subject, at: ctx.now, ...(email ? { email: email.slice(0, 320) } : {}), ...(name ? { name: name.slice(0, 200) } : {}) };
     const prev = ctx.db.query("accessRequests").withIndex("by_user", (q) => q.eq("userId", who.subject)).first();
     if (!prev) ctx.db.insert("accessRequests", row);
@@ -840,7 +848,7 @@ export const setNotifications = mutation({
     const changed = preview !== p.preview || muted.length !== p.muted.length || muted.some((b, i) => b !== p.muted[i]);
     if (changed) {
       const next = { muted, preview, updatedAt: ctx.now };
-      if (doc) ctx.db.patch(doc._id as any, next);
+      if (doc) ctx.db.patch(doc._id, next);
       else ctx.db.insert("notificationPrefs", { userId: m.userId, ...next });
     }
     const seen = new Set(memberMailboxes(ctx, m));
@@ -892,7 +900,7 @@ export const setSignature = mutation({
     const doc = { userId: m.userId, ...(mailbox ? { mailbox } : {}), text: a.text, ...(a.html !== undefined && a.html.trim() ? { html: a.html } : {}), updatedAt: ctx.now };
     const prev = signaturesOf(ctx.db, m.userId).find((s) => s.mailbox === mailbox);
     if (!prev) return ctx.db.insert("signatures", doc);
-    ctx.db.replace(prev._id as any, doc);
+    ctx.db.replace(prev._id, doc);
     return prev._id;
   },
 });
@@ -903,7 +911,7 @@ export const deleteSignature = mutation({
   handler: (ctx, a) => {
     const m = member(ctx);
     const prev = signaturesOf(ctx.db, m.userId).find((s) => s.mailbox === (a.mailbox ?? undefined));
-    if (prev) ctx.db.delete(prev._id as any);
+    if (prev) ctx.db.delete(prev._id);
     return !!prev;
   },
 });
@@ -976,7 +984,7 @@ export const saveDraft = mutation({
     // Each file's size is the stored one (the client's, if sent, is ignored); unknown while still uploading.
     const attachments: DraftAttachment[] = (a.attachments ?? []).map(({ file, filename, contentType }) => {
       const meta = ctx.storage.getMetadata(file) as { size: number | null } | null;
-      return { file, filename, contentType, ...(meta?.size ? { size: meta.size } : {}) };
+      return { file: toFileId(file), filename, contentType, ...(meta?.size ? { size: meta.size } : {}) };
     });
     const doc = {
       userId: m.userId,
@@ -1009,7 +1017,7 @@ export const saveDraft = mutation({
       prev = (ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", a.threadId!)).collect() as DraftDoc[]).find((d) => d.userId === m.userId && d.kind === a.kind) ?? null;
     }
     if (prev) {
-      ctx.db.replace(prev._id as any, doc);
+      ctx.db.replace(prev._id, doc);
       return { id: prev._id, updatedAt: ctx.now };
     }
     const mine = ctx.db.query("drafts").withIndex("by_user", (q) => q.eq("userId", m.userId)).take(L.draftsPerMember) as DraftDoc[];
@@ -1018,7 +1026,7 @@ export const saveDraft = mutation({
       // place back instead of counting against the cap.
       const personal = owners(ctx.db);
       const hidden = mine.filter((d) => !canSeeWith(personal, m, d.mailbox));
-      for (const d of hidden) ctx.db.delete(d._id as any);
+      for (const d of hidden) ctx.db.delete(d._id);
       if (mine.length - hidden.length >= L.draftsPerMember) throw new Error(`at most ${L.draftsPerMember} drafts: send or delete some`);
     }
     return { id: ctx.db.insert("drafts", doc) as string, updatedAt: ctx.now };
@@ -1034,7 +1042,7 @@ export const deleteDraft = mutation({
     const d = id ? (ctx.db.get(id) as DraftDoc | null) : null;
     if (!d) return false;
     if (d.userId !== m.userId) throw new Error("draft not found");
-    ctx.db.delete(d._id as any);
+    ctx.db.delete(d._id);
     return true;
   },
 });
@@ -1044,8 +1052,8 @@ export const pruneDrafts = internalMutation({
   args: {},
   handler: (ctx) => {
     const old = ctx.db.query("drafts").withIndex("by_updated", (q) => q.lt("updatedAt", ctx.now - DRAFT_TTL_MS)).take(500) as DraftDoc[];
-    for (const d of old) ctx.db.delete(d._id as any);
-    if (old.length === 500) ctx.scheduler.runAfter(0, "inbox:pruneDrafts" as any, {});
+    for (const d of old) ctx.db.delete(d._id);
+    if (old.length === 500) ctx.scheduler.runAfter(0, internal.inbox.pruneDrafts, {});
     return old.length;
   },
 });
@@ -1054,9 +1062,9 @@ export const pruneDrafts = internalMutation({
 export const pruneSendRequests = internalMutation({
   args: {},
   handler: (ctx) => {
-    const old = ctx.db.query("sendRequests").withIndex("by_at", (q) => q.lt("at", ctx.now - SEND_REQUEST_TTL_MS)).take(500) as Array<{ _id: string }>;
-    for (const r of old) ctx.db.delete(r._id as any);
-    if (old.length === 500) ctx.scheduler.runAfter(0, "inbox:pruneSendRequests" as any, {});
+    const old = ctx.db.query("sendRequests").withIndex("by_at", (q) => q.lt("at", ctx.now - SEND_REQUEST_TTL_MS)).take(500);
+    for (const r of old) ctx.db.delete(r._id);
+    if (old.length === 500) ctx.scheduler.runAfter(0, internal.inbox.pruneSendRequests, {});
     return old.length;
   },
 });
@@ -1088,7 +1096,7 @@ export const savedReplies = query({
   },
 });
 
-function savedReplyOf(ctx: Ctx, id: string) {
+function savedReplyOf(ctx: QueryCtx, id: string) {
   const nid = ctx.db.normalizeId("savedReplies", id);
   const r = nid ? (ctx.db.get(nid) as SavedReplyDoc | null) : null;
   if (!r) throw new Error("saved reply not found");
@@ -1110,7 +1118,7 @@ export const saveSavedReply = mutation({
     if (a.id !== undefined) {
       const prev = savedReplyOf(ctx, a.id);
       if (prev.mailbox !== a.mailbox) throw new Error("saved reply not found");
-      ctx.db.replace(prev._id as any, { ...body, createdBy: prev.createdBy });
+      ctx.db.replace(prev._id, { ...body, createdBy: prev.createdBy });
       return { id: prev._id, updatedAt: ctx.now };
     }
     if (ctx.db.query("savedReplies").withIndex("by_mailbox", (q) => q.eq("mailbox", a.mailbox)).take(L.savedRepliesPerMailbox).length >= L.savedRepliesPerMailbox) {
@@ -1124,7 +1132,7 @@ export const saveSavedReply = mutation({
 export const deleteSavedReply = mutation({
   args: { id: v.string() },
   handler: (ctx, a) => {
-    ctx.db.delete(savedReplyOf(ctx, a.id)._id as any);
+    ctx.db.delete(savedReplyOf(ctx, a.id)._id);
     return true;
   },
 });
@@ -1214,7 +1222,7 @@ export type Actor = { userId: string | null; name: string } | null;
  * Resolves timeline authors to members. Changes made here carry the member's user id; a reply's or a new
  * conversation's carry the name it was sent with (the message's `author`), matched to a member when exactly one has it.
  */
-function actorsOf(ctx: Ctx) {
+function actorsOf(ctx: QueryCtx) {
   const all = ctx.db.query("members").collect() as Member[];
   const byId = new Map(all.map((x) => [x.userId, x]));
   const byName = new Map<string, Member | null>();
@@ -1339,14 +1347,14 @@ export { SHARED_DOMAINS };
  * Whether a conversation may block `domain` as a whole: a registrable domain (not `com.br`, not an IP), not free mail,
  * not a domain of one of this instance's mailboxes.
  */
-function blockableDomain(ctx: Ctx, domain: string): boolean {
+function blockableDomain(ctx: QueryCtx, domain: string): boolean {
   if (SHARED_DOMAINS.has(domain) || !isRegistrable(domain)) return false;
   const own = (ctx.runQuery(email.mailboxes, {}) as Array<{ address: string }>).map((b) => hostOfAddress(b.address));
   return !own.some((d) => d === domain || d.endsWith(`.${domain}`) || domain.endsWith(`.${d}`));
 }
 
 /** Who may change rules of `mailbox` (null: every mailbox, admins only). */
-function canRule(ctx: Ctx, mailbox: string | null): Member {
+function canRule(ctx: QueryCtx, mailbox: string | null): Member {
   const m = member(ctx);
   if (mailbox === null) {
     if (!m.admin) throw new Error("only an admin sets a rule for every mailbox");
@@ -1414,8 +1422,8 @@ export const reportSpam = mutation({
     const domain = orgDomain(contact);
     // Checked before anything is written: a refused domain block leaves the conversation as it was.
     if (a.block === "domain" && !blockableDomain(ctx, domain)) throw new EmberError("ValidationError", `${domain} is shared by many people (or is ours): block the address instead`, { reason: SHARED_DOMAIN_REFUSAL, domain });
-    ctx.runMutation(email.setStatus, { threadId: a.threadId, status: "spam", author: m.userId });
-    train(ctx as any, inboundOf(t), "spam");
+    ctx.runMutation(email.setStatus, { threadId: toThreadId(a.threadId), status: "spam", author: m.userId });
+    train(ctx, inboundOf(t), "spam");
     if (!a.block) return { status: "spam", rule: null };
     const rule = ctx.runMutation(email.setSenderRule, { mailbox: t.thread.mailbox, pattern: a.block === "domain" ? domain : contact, action: a.action ?? "spam", author: m.userId }) as SenderRuleDoc;
     return { status: "spam", rule };
@@ -1431,9 +1439,9 @@ export const notSpam = mutation({
   args: { threadId: v.string(), unblock: v.optional(v.boolean()) },
   handler: (ctx, a) => {
     const { t, m } = threadOf(ctx, a.threadId);
-    if (t.thread.status === "spam") ctx.runMutation(email.setStatus, { threadId: a.threadId, status: "open", author: m.userId });
+    if (t.thread.status === "spam") ctx.runMutation(email.setStatus, { threadId: toThreadId(a.threadId), status: "open", author: m.userId });
     // The filter (or a member) was wrong: it learns these as wanted mail.
-    train(ctx as any, inboundOf(t), "ham");
+    train(ctx, inboundOf(t), "ham");
     const rules: Array<Pick<SenderRuleDoc, "mailbox" | "pattern" | "action"> & { note?: string }> = [];
     if (a.unblock) {
       const r = ctx.runQuery(email.matchSender, { mailbox: t.thread.mailbox, email: t.thread.contact }) as { rules: SenderRuleDoc[] };

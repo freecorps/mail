@@ -1,5 +1,6 @@
 // Hooks the email component calls (function handles in ember.config.ts), in the transaction that files the message.
-import { anyComponents as components, internalMutationGeneric as internalMutation, v } from "@freecorps/ember-server";
+import { v } from "@freecorps/ember-server";
+import { components, internalMutation, type QueryCtx } from "./_generated/server";
 import { PushNotifications } from "@freecorps/ember-push";
 import { eventTypeOf } from "../src/webhooks.ts";
 import { owners, type Member } from "./access.ts";
@@ -10,16 +11,14 @@ import { emailEventData, emit } from "./webhooks.ts";
 const push = new PushNotifications(components.push);
 const email = components.email.lib;
 
-type HookCtx = { db: any; runQuery: any; now?: number };
-
 /**
  * The pushes of an inbound message, one per member (ember/notifications.ts): who can see the mailbox and did not turn
  * it off, each with their own badge and preview setting.
  */
-export function pushesFor(ctx: HookCtx, e: InboundEvent) {
+export function pushesFor(ctx: Pick<QueryCtx, "db" | "runQuery"> & { now?: number }, e: InboundEvent) {
   const personal = owners(ctx.db);
-  const members = ctx.db.query("members").collect() as Member[];
-  const boxes = (ctx.runQuery(email.mailboxes, {}) as Array<{ name: string }>).map((b) => b.name);
+  const members: Member[] = ctx.db.query("members").collect();
+  const boxes = ctx.runQuery(email.mailboxes, {}).map((b) => b.name);
   // The same counts as `inbox:mailboxes` (snoozed threads left out), so the badge a push sets is the one the app
   // shows once it opens.
   const unread = mailboxCountsOf(ctx, boxes);
@@ -46,7 +45,7 @@ export const onInbound = internalMutation({
   handler: (ctx, e) => {
     if (e.status === "spam") return null;
     // Webhooks get every message but spam (automated mail included, flagged); personal mailboxes never (webhooks.ts).
-    emit(ctx as any, "email.received", {
+    emit(ctx, "email.received", {
       mailbox: e.mailbox,
       thread_id: e.threadId,
       message_id: e.messageId,
@@ -62,7 +61,7 @@ export const onInbound = internalMutation({
     // A personal mailbox's mail reaches only its owner (ember/access.ts); a shared one's, its members and the admins.
     // One send per member: the badge and the preview are theirs. No collapse id: iOS stacks a conversation's
     // notifications (thread-id), and the app replaces a thread's notification on Android itself.
-    const pushes = pushesFor(ctx as HookCtx, e);
+    const pushes = pushesFor(ctx, e);
     for (const p of pushes) push.send(ctx, [p.userId], p.message);
     return pushes.length || null;
   },
@@ -81,6 +80,6 @@ export const onEvent = internalMutation({
   handler: (ctx, e) => {
     const type = eventTypeOf(e.type);
     if (!type) return 0;
-    return emit(ctx as any, type, emailEventData(ctx as any, e as any), { project: e.project });
+    return emit(ctx, type, emailEventData(ctx, e), { project: e.project });
   },
 });

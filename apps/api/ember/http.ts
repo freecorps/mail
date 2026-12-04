@@ -24,7 +24,11 @@
 //   POST   /webhooks/deliveries/:id/retry
 //
 // Auth: `Authorization: Bearer em_...` (API keys, hashed at rest) or the Worker's EMBER_ADMIN_TOKEN (bootstrap).
-import { anyComponents as components, httpActionGeneric as httpAction, httpRouter, type ActionCtx } from "@freecorps/ember-server";
+import { httpRouter, type FunctionArgs, type FunctionReturnType } from "@freecorps/ember-server";
+import { components, httpAction, type ActionCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
+import { toThreadId } from "./ids.ts";
 import { parseAddress, domainOf, type SendInput } from "@freecorps/ember-email";
 import { isDomainName } from "@freecorps/ember-email/cloudflare";
 import { ApiError, authenticate, body, errorResponse, iso, json, MAX_SEND_BODY_BYTES, need, newToken, parseWhen, sha256Hex, type Principal } from "../src/api.ts";
@@ -34,7 +38,7 @@ const email = components.email.lib;
 const http = httpRouter();
 
 /** The personal mailboxes and their owners (ember/access.ts): no key reads or answers them. */
-const personalMailboxes = async (ctx: ActionCtx) => (await ctx.runQuery("access:personalMailboxes" as any, {})) as Record<string, string>;
+const personalMailboxes = (ctx: ActionCtx) => ctx.runQuery(internal.access.personalMailboxes, {});
 const notPersonal = (personal: Record<string, string>, mailbox: string) => {
   if (Object.hasOwn(personal, mailbox)) throw new ApiError(403, "personal_mailbox", "A personal mailbox is read only in its owner's inbox");
 };
@@ -43,7 +47,7 @@ type Handler = (ctx: ActionCtx, request: Request, p: Principal, url: URL) => Pro
 const route = (h: Handler) =>
   httpAction(async (ctx, request) => {
     try {
-      const p = await authenticate(request, ctx.env, (hash) => ctx.runQuery("keys:byHash" as any, { hash }) as Promise<any>);
+      const p = await authenticate(request, ctx.env, (hash) => ctx.runQuery(internal.keys.byHash, { hash }));
       return await h(ctx, request, p, new URL(request.url));
     } catch (e) {
       return errorResponse(e);
@@ -83,7 +87,7 @@ async function toSendInput(ctx: ActionCtx, p: Principal, e: ResendEmail, key?: s
   if (!e.to) throw new ApiError(422, "missing_required_field", "to is required");
   const fromDomain = domainOf(parseAddress(e.from as string).email);
   if (p.domain && fromDomain !== p.domain) throw new ApiError(403, "invalid_from_address", `This API key can only send from ${p.domain}`);
-  const d = (await ctx.runQuery("domains:get" as any, { name: fromDomain })) as { sending: boolean; status: string } | null;
+  const d = await ctx.runQuery(internal.domains.get, { name: fromDomain });
   if (!d || !d.sending || d.status === "failed") throw new ApiError(403, "invalid_from_address", `The ${fromDomain} domain is not set up for sending (POST /domains)`);
   const attachments: NonNullable<SendInput["attachments"]> = [];
   for (const a of e.attachments ?? []) {
@@ -152,17 +156,20 @@ http.route({
   }),
 });
 
-const emailView = (e: any) => ({
+/** An email of the email component, as `email.get` and the pages of `email.list` return it. */
+type EmailDoc = NonNullable<FunctionReturnType<typeof email.get>>;
+
+const emailView = (e: EmailDoc) => ({
   object: "email",
   id: e._id,
-  to: e.to.map((a: any) => a.email),
+  to: e.to.map((a) => a.email),
   from: e.from.name ? `${e.from.name} <${e.from.email}>` : e.from.email,
   created_at: iso(e._creationTime),
   subject: e.subject,
   html: e.html ?? null,
   text: e.text ?? null,
-  cc: (e.cc ?? []).map((a: any) => a.email),
-  bcc: (e.bcc ?? []).map((a: any) => a.email),
+  cc: (e.cc ?? []).map((a) => a.email),
+  bcc: (e.bcc ?? []).map((a) => a.email),
   reply_to: e.replyTo ? [e.replyTo.email] : null,
   last_event: e.status,
   /** Email Service's message id (what delivery events refer to). */
@@ -196,10 +203,10 @@ http.route({
     };
     const since = when("since");
     const until = when("until");
-    const keep = (e: any) =>
+    const keep = (e: EmailDoc) =>
       (!p.domain || domainOf(e.from.email) === p.domain) &&
       (!status || e.status === status) &&
-      (!to || [...e.to, ...(e.cc ?? []), ...(e.bcc ?? [])].some((a: any) => a.email.toLowerCase() === to)) &&
+      (!to || [...e.to, ...(e.cc ?? []), ...(e.bcc ?? [])].some((a) => a.email.toLowerCase() === to)) &&
       (!tagName || (e.tags && Object.hasOwn(e.tags, tagName) && (tagValue === null || e.tags[tagName] === tagValue))) &&
       (since === null || e._creationTime >= since) &&
       (until === null || e._creationTime < until);
@@ -208,7 +215,7 @@ http.route({
     let done = false;
     // Each read asks for at most the items still missing, so a page is never cut midway (the cursor would skip the rest).
     for (let i = 0; i < LIST_SCAN_PAGES && data.length < limit && !done; i++) {
-      const page = (await ctx.runQuery(email.list, { project, paginationOpts: { numItems: limit - data.length, cursor } })) as { page: any[]; isDone: boolean; continueCursor: string };
+      const page = await ctx.runQuery(email.list, { project, paginationOpts: { numItems: limit - data.length, cursor } });
       for (const e of page.page) {
         // Newest first: past `since`, nothing older can match.
         if (since !== null && e._creationTime < since) {
@@ -230,10 +237,10 @@ http.route({
   handler: route(async (ctx, _request, p, url) => {
     need(p, "sending_access");
     const [id, sub] = tail(url, "/emails/");
-    const e = id ? ((await ctx.runQuery(email.get, { id })) as any) : null;
+    const e = id ? await ctx.runQuery(email.get, { id }) : null;
     if (!e || (e.project !== p.project && p.permission !== "full_access")) throw new ApiError(404, "not_found", "Email not found");
     if (sub === "events") {
-      const evs = (await ctx.runQuery(email.events, { id: e._id })) as any[];
+      const evs = await ctx.runQuery(email.events, { id: e._id });
       return json({ data: evs.map((x) => ({ id: x.eventId, type: x.type, recipient: x.recipient ?? null, at: iso(x.at), received_at: iso(x.receivedAt), terminal: x.terminal, reason: x.reason ?? null, bounce_type: x.bounceType ?? null, smtp_status: x.smtpStatus ?? null, duplicates: x.duplicates ?? 0 })) });
     }
     if (sub) throw new ApiError(404, "not_found", "Not found");
@@ -248,7 +255,7 @@ http.route({
     need(p, "sending_access");
     const [id, action] = tail(url, "/emails/");
     if (action !== "cancel" || !id) throw new ApiError(404, "not_found", "Not found");
-    const e = (await ctx.runQuery(email.get, { id })) as any;
+    const e = await ctx.runQuery(email.get, { id });
     if (!e || (e.project !== p.project && p.permission !== "full_access")) throw new ApiError(404, "not_found", "Email not found");
     const r = (await ctx.runMutation(email.cancel, { id: e._id })) as { ok: boolean; status: string };
     if (!r.ok) throw new ApiError(422, "validation_error", `Email is ${r.status} and cannot be canceled`);
@@ -258,14 +265,14 @@ http.route({
 
 // ------------------------------------------------------------------------------------------------ domains
 
-const domainView = (d: any) => ({
+const domainView = (d: Doc<"domains">) => ({
   object: "domain",
   id: d._id,
   name: d.name,
   status: d.status,
   created_at: iso(d.createdAt),
   capabilities: { sending: d.sending ? "enabled" : "disabled", receiving: d.receiving ? "enabled" : "disabled" },
-  records: d.records.map((r: any) => ({ record: r.purpose === "receiving" ? "Receiving" : "Sending", type: r.type, name: r.name, value: r.value, ttl: r.ttl === 1 || !r.ttl ? "Auto" : String(r.ttl), ...(r.priority !== undefined ? { priority: r.priority } : {}) })),
+  records: d.records.map((r) => ({ record: r.purpose === "receiving" ? "Receiving" : "Sending", type: r.type, name: r.name, value: r.value, ttl: r.ttl === 1 || !r.ttl ? "Auto" : String(r.ttl), ...(r.priority !== undefined ? { priority: r.priority } : {}) })),
   routing_status: d.routingStatus ?? null,
   /** What onboarding created in Cloudflare (ids only): removed with the domain. */
   cloudflare: { zone_id: d.zoneId ?? null, sending_tag: d.sendingTag ?? null, rule_ids: d.ruleIds, subscription_id: d.subscriptionId ?? null, created_sending: !!d.createdSending, catch_all: d.catchAll ?? null },
@@ -277,7 +284,7 @@ http.route({
   method: "GET",
   handler: route(async (ctx, _r, p) => {
     need(p);
-    return json({ data: ((await ctx.runQuery("domains:list" as any, {})) as any[]).map(domainView) });
+    return json({ data: (await ctx.runQuery(internal.domains.list, {})).map(domainView) });
   }),
 });
 http.route({
@@ -289,8 +296,9 @@ http.route({
     if (typeof b.name !== "string") throw new ApiError(422, "missing_required_field", "name is required");
     // Checked here: an error thrown inside the domains:sync action reaches us as an ActionCallError (no status).
     if (!isDomainName(b.name.toLowerCase())) throw new ApiError(422, "validation_error", `Invalid domain name ${JSON.stringify(b.name)}`);
-    await ctx.runAction("domains:sync" as any, { name: b.name, ...(b.sending !== undefined ? { sending: b.sending } : {}), ...(b.receiving !== undefined ? { receiving: b.receiving } : {}), ...(b.enable_routing ? { enableRouting: true } : {}) });
-    return json(domainView(await ctx.runQuery("domains:get" as any, { name: b.name.toLowerCase() })), 201);
+    await ctx.runAction(internal.domains.sync, { name: b.name, ...(b.sending !== undefined ? { sending: b.sending } : {}), ...(b.receiving !== undefined ? { receiving: b.receiving } : {}), ...(b.enable_routing ? { enableRouting: true } : {}) });
+    // Just saved by domains:sync.
+    return json(domainView((await ctx.runQuery(internal.domains.get, { name: b.name.toLowerCase() }))!), 201);
   }),
 });
 /** Records a domain onboarded from the operator's machine (scripts/domains.ts): the Worker holds no CF token. */
@@ -303,12 +311,13 @@ http.route({
     // Same normalization as POST /domains: names are stored lowercase.
     if (typeof d.name === "string") d.name = d.name.toLowerCase();
     if (typeof d.name !== "string" || !isDomainName(d.name)) throw new ApiError(422, "validation_error", `Invalid domain name ${JSON.stringify(d.name)}`);
-    await ctx.runMutation("domains:save" as any, d);
-    return json(domainView(await ctx.runQuery("domains:get" as any, { name: String(d.name) })), 201);
+    // The operator's JSON as it came: domains:save's validators check every field.
+    await ctx.runMutation(internal.domains.save, d as FunctionArgs<typeof internal.domains.save>);
+    return json(domainView((await ctx.runQuery(internal.domains.get, { name: String(d.name) }))!), 201);
   }),
 });
 const domainById = async (ctx: ActionCtx, id: string | undefined) => {
-  const d = id ? ((await ctx.runQuery("domains:getById" as any, { id })) as any) : null;
+  const d = id ? await ctx.runQuery(internal.domains.getById, { id }) : null;
   if (!d) throw new ApiError(404, "not_found", "Domain not found");
   return d;
 };
@@ -329,14 +338,14 @@ http.route({
     if (action === "forget") {
       // Record only: the operator already deleted the Cloudflare side (scripts/domains.ts remove). DELETE does both.
       const d = await domainById(ctx, id);
-      await ctx.runMutation("domains:remove" as any, { name: d.name });
+      await ctx.runMutation(internal.domains.remove, { name: d.name });
       return json({ object: "domain", id: d._id, deleted: true });
     }
     if (action !== "verify") throw new ApiError(404, "not_found", "Not found");
     const d = await domainById(ctx, id);
     const b = request.headers.get("content-type")?.includes("json") ? await body<{ enable_routing?: boolean }>(request).catch(() => ({}) as { enable_routing?: boolean }) : {};
-    await ctx.runAction("domains:sync" as any, { name: d.name, ...(b.enable_routing ? { enableRouting: true } : {}) });
-    return json(domainView(await ctx.runQuery("domains:get" as any, { name: d.name })));
+    await ctx.runAction(internal.domains.sync, { name: d.name, ...(b.enable_routing ? { enableRouting: true } : {}) });
+    return json(domainView((await ctx.runQuery(internal.domains.get, { name: d.name }))!));
   }),
 });
 http.route({
@@ -345,7 +354,7 @@ http.route({
   handler: route(async (ctx, _r, p, url) => {
     need(p);
     const d = await domainById(ctx, tail(url, "/domains/")[0]);
-    const r = (await ctx.runAction("domains:destroy" as any, { name: d.name })) as { deleted: boolean; errors: string[] };
+    const r = await ctx.runAction(internal.domains.destroy, { name: d.name });
     if (!r.deleted) throw new ApiError(502, "application_error", r.errors.join("; "));
     return json({ object: "domain", id: d._id, deleted: true });
   }),
@@ -361,7 +370,7 @@ http.route({
     const b = await body<{ name?: string; permission?: string; project?: string; domain_id?: string; domain?: string }>(request);
     if (!b.name) throw new ApiError(422, "missing_required_field", "name is required");
     const { token, prefix } = newToken();
-    const id = await ctx.runMutation("keys:insert" as any, {
+    const id = await ctx.runMutation(internal.keys.insert, {
       name: b.name,
       prefix,
       hash: await sha256Hex(token),
@@ -372,13 +381,13 @@ http.route({
     return json({ id, token }, 201);
   }),
 });
-http.route({ path: "/api-keys", method: "GET", handler: route(async (ctx, _r, p) => (need(p), json({ data: await ctx.runQuery("keys:list" as any, {}) }))) });
+http.route({ path: "/api-keys", method: "GET", handler: route(async (ctx, _r, p) => (need(p), json({ data: await ctx.runQuery(internal.keys.list, {}) }))) });
 http.route({
   pathPrefix: "/api-keys/",
   method: "DELETE",
   handler: route(async (ctx, _r, p, url) => {
     need(p);
-    const ok = await ctx.runMutation("keys:revoke" as any, { id: tail(url, "/api-keys/")[0] ?? "" });
+    const ok = await ctx.runMutation(internal.keys.revoke, { id: tail(url, "/api-keys/")[0] ?? "" });
     if (!ok) throw new ApiError(404, "not_found", "API key not found");
     return json({ deleted: true });
   }),
@@ -451,7 +460,7 @@ const hookFields = (b: HookBody) => {
   };
 };
 
-http.route({ path: "/webhooks", method: "GET", handler: route(async (ctx, _r, p) => (need(p), json({ object: "list", data: await ctx.runQuery("webhooks:list" as any, {}) }))) });
+http.route({ path: "/webhooks", method: "GET", handler: route(async (ctx, _r, p) => (need(p), json({ object: "list", data: await ctx.runQuery(internal.webhooks.list, {}) }))) });
 http.route({
   path: "/webhooks",
   method: "POST",
@@ -462,7 +471,8 @@ http.route({
     if (!b.events) throw new ApiError(422, "missing_required_field", "events is required");
     const secret = newSecret();
     const { enabled: _, ...fields } = hookFields(b);
-    const id = await hookCall(() => ctx.runMutation("webhooks:create" as any, { ...fields, secret }) as Promise<string>);
+    const { endpoint, events } = b;
+    const id = await hookCall(() => ctx.runMutation(internal.webhooks.create, { ...fields, endpoint, events, secret }));
     return json({ object: "webhook", id, signing_secret: secret }, 201);
   }),
 });
@@ -472,9 +482,9 @@ http.route({
   handler: route(async (ctx, _r, p, url) => {
     need(p);
     const [id, sub] = tail(url, "/webhooks/");
-    if (sub === "deliveries") return json({ object: "list", data: await hookCall(() => ctx.runQuery("webhooks:deliveries" as any, { id: id ?? "", limit: pageLimit(url, 50) })) });
+    if (sub === "deliveries") return json({ object: "list", data: await hookCall(() => ctx.runQuery(internal.webhooks.deliveries, { id: id ?? "", limit: pageLimit(url, 50) })) });
     if (sub) throw new ApiError(404, "not_found", "Not found");
-    return json({ object: "webhook", ...((await hookCall(() => ctx.runQuery("webhooks:get" as any, { id: id ?? "" }))) as object) });
+    return json({ object: "webhook", ...(await hookCall(() => ctx.runQuery(internal.webhooks.get, { id: id ?? "" }))) });
   }),
 });
 http.route({
@@ -485,7 +495,7 @@ http.route({
     const [id, sub] = tail(url, "/webhooks/");
     if (sub) throw new ApiError(404, "not_found", "Not found");
     const fields = hookFields(await body<HookBody>(request));
-    return json({ object: "webhook", ...((await hookCall(() => ctx.runMutation("webhooks:update" as any, { id: id ?? "", ...fields }))) as object) });
+    return json({ object: "webhook", ...(await hookCall(() => ctx.runMutation(internal.webhooks.update, { id: id ?? "", ...fields }))) });
   }),
 });
 http.route({
@@ -494,13 +504,13 @@ http.route({
   handler: route(async (ctx, _r, p, url) => {
     need(p);
     const [a, b, c] = tail(url, "/webhooks/");
-    if (a === "deliveries" && b && c === "retry") return json({ ok: await hookCall(() => ctx.runMutation("webhooks:redeliver" as any, { id: b })) });
+    if (a === "deliveries" && b && c === "retry") return json({ ok: await hookCall(() => ctx.runMutation(internal.webhooks.redeliver, { id: b })) });
     if (b === "rotate") {
       const secret = newSecret();
-      await hookCall(() => ctx.runMutation("webhooks:update" as any, { id: a ?? "", secret }));
+      await hookCall(() => ctx.runMutation(internal.webhooks.update, { id: a ?? "", secret }));
       return json({ object: "webhook", id: a, signing_secret: secret });
     }
-    if (b === "test") return json({ object: "delivery", id: await hookCall(() => ctx.runMutation("webhooks:test" as any, { id: a ?? "" })) }, 201);
+    if (b === "test") return json({ object: "delivery", id: await hookCall(() => ctx.runMutation(internal.webhooks.test, { id: a ?? "" })) }, 201);
     throw new ApiError(404, "not_found", "Not found");
   }),
 });
@@ -511,7 +521,7 @@ http.route({
     need(p);
     const [id, sub] = tail(url, "/webhooks/");
     if (sub) throw new ApiError(404, "not_found", "Not found");
-    await hookCall(() => ctx.runMutation("webhooks:remove" as any, { id: id ?? "" }));
+    await hookCall(() => ctx.runMutation(internal.webhooks.remove, { id: id ?? "" }));
     return json({ object: "webhook", id, deleted: true });
   }),
 });
@@ -523,12 +533,12 @@ http.route({
   method: "GET",
   handler: route(async (ctx, _r, p) => {
     need(p, "inbox");
-    const boxes = (await ctx.runQuery(email.mailboxes, {})) as any[];
+    const boxes = await ctx.runQuery(email.mailboxes, {});
     const personal = await personalMailboxes(ctx);
     // A personal mailbox is listed (with its owner) but its counts are its owner's business. The others' counts match
     // GET /inbox/threads: `threads` and `unread` (messages) without the snoozed threads, `snoozed` those apart.
-    const shared = boxes.map((b) => b.name as string).filter((n) => !Object.hasOwn(personal, n));
-    const counts = (await ctx.runQuery("inbox:mailboxCounts" as any, { mailboxes: shared })) as Record<string, { threads: number; unread: number; snoozed: number }>;
+    const shared = boxes.map((b) => b.name).filter((n) => !Object.hasOwn(personal, n));
+    const counts = await ctx.runQuery(internal.inbox.mailboxCounts, { mailboxes: shared });
     return json({
       data: boxes.map((b) => ({
         name: b.name,
@@ -572,7 +582,7 @@ http.route({
     // Absent fields keep their stored value; null (or "" for display_name) clears them.
     const id = await ctx.runMutation(email.upsertMailbox, { name: b.name, address: b.address, ...(b.display_name !== undefined ? { displayName: b.display_name || null } : {}), ...(b.auto_reply !== undefined ? { autoReply: b.auto_reply } : {}), ...(b.catch_all !== undefined ? { catchAll: b.catch_all } : {}), ...(retention !== undefined ? { retention } : {}) });
     // `owner`: personal to that user (only they see it); null: shared again; absent: as it was.
-    if (b.owner !== undefined) await ctx.runMutation("access:setOwner" as any, { mailbox: b.name, userId: b.owner });
+    if (b.owner !== undefined) await ctx.runMutation(internal.access.setOwner, { mailbox: b.name, userId: b.owner });
     return json({ id }, 201);
   }),
 });
@@ -615,9 +625,9 @@ http.route({
   method: "GET",
   handler: route(async (ctx, _r, p, url) => {
     need(p, "inbox");
-    const t = await ctx.runQuery(email.thread, { threadId: tail(url, "/inbox/threads/")[0] ?? "" });
+    const t = await ctx.runQuery(email.thread, { threadId: toThreadId(tail(url, "/inbox/threads/")[0] ?? "") });
     if (!t) throw new ApiError(404, "not_found", "Thread not found");
-    notPersonal(await personalMailboxes(ctx), (t as any).thread.mailbox);
+    notPersonal(await personalMailboxes(ctx), t.thread.mailbox);
     return json(t);
   }),
 });
@@ -628,12 +638,13 @@ http.route({
     need(p, "inbox");
     const [id, action] = tail(url, "/inbox/threads/");
     const b = await body<{ text?: string; status?: string; author?: string }>(request);
-    const t = (await ctx.runQuery(email.thread, { threadId: id ?? "" })) as { thread: { mailbox: string } } | null;
+    const t = await ctx.runQuery(email.thread, { threadId: toThreadId(id ?? "") });
     if (!t) throw new ApiError(404, "not_found", "Thread not found");
     notPersonal(await personalMailboxes(ctx), t.thread.mailbox);
-    if (action === "reply") return json(await ctx.runMutation(email.reply, { threadId: id ?? "", text: b.text ?? "", ...(b.author ? { author: b.author } : {}) }), 201);
-    if (action === "status") return json({ status: await ctx.runMutation(email.setStatus, { threadId: id ?? "", status: b.status ?? "" }) });
-    if (action === "read") return json({ ok: await ctx.runMutation(email.markRead, { threadId: id ?? "" }) });
+    if (action === "reply") return json(await ctx.runMutation(email.reply, { threadId: toThreadId(id ?? ""), text: b.text ?? "", ...(b.author ? { author: b.author } : {}) }), 201);
+    // The body's status as sent: the component's validator refuses anything but its statuses.
+    if (action === "status") return json({ status: await ctx.runMutation(email.setStatus, { threadId: toThreadId(id ?? ""), status: (b.status ?? "") as FunctionArgs<typeof email.setStatus>["status"] }) });
+    if (action === "read") return json({ ok: await ctx.runMutation(email.markRead, { threadId: toThreadId(id ?? "") }) });
     throw new ApiError(404, "not_found", "Not found");
   }),
 });
@@ -644,10 +655,10 @@ http.route({
     need(p);
     const [id, sub] = tail(url, "/inbox/threads/");
     if (sub) throw new ApiError(404, "not_found", "Not found");
-    const t = (await ctx.runQuery(email.thread, { threadId: id ?? "" })) as { thread: { mailbox: string } } | null;
+    const t = await ctx.runQuery(email.thread, { threadId: toThreadId(id ?? "") });
     if (!t) throw new ApiError(404, "not_found", "Thread not found");
     notPersonal(await personalMailboxes(ctx), t.thread.mailbox);
-    return json({ object: "thread", id, ...((await ctx.runMutation(email.deleteThread, { threadId: id ?? "" })) as object) });
+    return json({ object: "thread", id, ...(await ctx.runMutation(email.deleteThread, { threadId: toThreadId(id ?? "") })) });
   }),
 });
 http.route({
@@ -665,7 +676,10 @@ http.route({
 // Sender rules (block, spam, allow) on an address or a domain, per mailbox; with no `mailbox`, for every mailbox
 // (full_access keys: such a rule also screens the personal mailboxes' mail, whose rules no key reads).
 const SENDER_ACTIONS = new Set(["reject", "spam", "allow"]);
-const ruleJson = (r: any) => ({
+const isSenderAction = (x: string): x is "reject" | "spam" | "allow" => SENDER_ACTIONS.has(x);
+/** A sender rule as the email component returns it. */
+type SenderRule = FunctionReturnType<typeof email.setSenderRule>;
+const ruleJson = (r: SenderRule) => ({
   object: "sender_rule",
   id: r._id,
   mailbox: r.mailbox,
@@ -694,8 +708,8 @@ http.route({
   handler: route(async (ctx, _r, p, url) => {
     const mailbox = await ruleScope(ctx, p, url.searchParams.get("mailbox"));
     const action = url.searchParams.get("action");
-    if (action !== null && !SENDER_ACTIONS.has(action)) throw new ApiError(422, "validation_error", "action must be reject, spam or allow");
-    const r = (await ctx.runQuery(email.senderRules, { mailbox, ...(action ? { action } : {}), paginationOpts: { numItems: pageLimit(url, 100), cursor: url.searchParams.get("cursor") } })) as { page: any[]; isDone: boolean; continueCursor: string };
+    if (action !== null && !isSenderAction(action)) throw new ApiError(422, "validation_error", "action must be reject, spam or allow");
+    const r = await ctx.runQuery(email.senderRules, { mailbox, ...(action ? { action } : {}), paginationOpts: { numItems: pageLimit(url, 100), cursor: url.searchParams.get("cursor") } });
     return json({ object: "list", data: r.page.map(ruleJson), has_more: !r.isDone, ...(r.isDone ? {} : { cursor: r.continueCursor }) });
   }),
 });
@@ -706,7 +720,7 @@ http.route({
     const b = await body<{ pattern?: string; action?: string; mailbox?: string | null; note?: string | null }>(request);
     const mailbox = await ruleScope(ctx, p, b.mailbox);
     if (typeof b.pattern !== "string" || !b.pattern) throw new ApiError(422, "missing_required_field", "pattern is required (an address or a domain)");
-    if (typeof b.action !== "string" || !SENDER_ACTIONS.has(b.action)) throw new ApiError(422, "validation_error", "action must be reject, spam or allow");
+    if (typeof b.action !== "string" || !isSenderAction(b.action)) throw new ApiError(422, "validation_error", "action must be reject, spam or allow");
     if (b.note !== undefined && b.note !== null && typeof b.note !== "string") throw new ApiError(422, "validation_error", "note must be a string");
     const r = await ctx.runMutation(email.setSenderRule, { mailbox, pattern: b.pattern, action: b.action, ...(b.note !== undefined ? { note: b.note } : {}), author: `key:${p.keyId ?? "admin"}` });
     return json(ruleJson(r), 201);
@@ -728,7 +742,7 @@ http.route({
 http.route({
   path: "/inbox/members",
   method: "GET",
-  handler: route(async (ctx, _r, p) => (need(p), json(await ctx.runQuery("admin:listMembers" as any, {})))),
+  handler: route(async (ctx, _r, p) => (need(p), json(await ctx.runQuery(internal.admin.listMembers, {})))),
 });
 http.route({
   path: "/inbox/members",
@@ -740,7 +754,7 @@ http.route({
     if (b.mailboxes !== undefined && (!Array.isArray(b.mailboxes) || b.mailboxes.some((m) => typeof m !== "string"))) throw new ApiError(422, "validation_error", "mailboxes must be an array of names");
     if (b.admin !== undefined && typeof b.admin !== "boolean") throw new ApiError(422, "validation_error", "admin must be a boolean");
     // Patch: only the fields sent change (admin: false revokes; name: null clears).
-    return json({ id: await ctx.runMutation("admin:upsertMember" as any, { userId: b.user_id, ...(b.mailboxes !== undefined ? { mailboxes: b.mailboxes } : {}), ...(b.name !== undefined ? { name: b.name || null } : {}), ...(b.admin !== undefined ? { admin: b.admin } : {}) }) }, 201);
+    return json({ id: await ctx.runMutation(internal.admin.upsertMember, { userId: b.user_id, ...(b.mailboxes !== undefined ? { mailboxes: b.mailboxes } : {}), ...(b.name !== undefined ? { name: b.name || null } : {}), ...(b.admin !== undefined ? { admin: b.admin } : {}) }) }, 201);
   }),
 });
 

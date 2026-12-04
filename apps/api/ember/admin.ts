@@ -1,4 +1,5 @@
-import { internalMutationGeneric as internalMutation, internalQueryGeneric as internalQuery, v } from "@freecorps/ember-server";
+import { v } from "@freecorps/ember-server";
+import { internalMutation, internalQuery } from "./_generated/server";
 
 /**
  * Grants a user (identity subject) access to mailboxes (HTTP: POST /inbox/members, full_access keys). Patch

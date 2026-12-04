@@ -1,6 +1,8 @@
 // Domain management: the Worker talks to the Cloudflare API with its own token (secrets CLOUDFLARE_API_TOKEN and
 // CLOUDFLARE_ACCOUNT_ID). See @freecorps/ember-email/cloudflare for what is automated and what needs the zone owner.
-import { anyComponents as components, internalActionGeneric as internalAction, internalMutationGeneric as internalMutation, internalQueryGeneric as internalQuery, v } from "@freecorps/ember-server";
+import { v } from "@freecorps/ember-server";
+import { components, internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { internal } from "./_generated/api";
 import { destroyDomain, emailResources, syncDomain, type CfCreds, type DomainState } from "@freecorps/ember-email/cloudflare";
 
 const recordV = v.object({ type: v.string(), name: v.string(), value: v.string(), priority: v.optional(v.number()), ttl: v.optional(v.number()), purpose: v.string() });
@@ -58,15 +60,16 @@ export const sync = internalAction({
   args: { name: v.string(), enableRouting: v.optional(v.boolean()), sending: v.optional(v.boolean()), receiving: v.optional(v.boolean()) },
   handler: async (ctx, a) => {
     const name = a.name.toLowerCase();
-    const prev = (await ctx.runQuery("domains:get" as any, { name })) as DomainState | null;
-    const boxes = (await ctx.runQuery(components.email.lib.mailboxes, {})) as Array<{ address: string; catchAll?: boolean }>;
+    // `domains.status` is a plain string in the schema; only syncDomain writes it, as a DomainState status.
+    const prev = (await ctx.runQuery(internal.domains.get, { name })) as DomainState | null;
+    const boxes = await ctx.runQuery(components.email.lib.mailboxes, {});
     const mailboxes = boxes.map((b) => b.address);
     const state = await syncDomain(
       creds(ctx.env),
       { name, ...(a.enableRouting ? { enableRouting: true } : {}), ...(a.sending !== undefined ? { sending: a.sending } : {}), ...(a.receiving !== undefined ? { receiving: a.receiving } : {}) },
       { prev, mailboxes, worker: names(ctx.env).worker, queue: names(ctx.env).eventsQueue, catchAll: hasCatchAll(boxes, name) },
     );
-    await ctx.runMutation("domains:save" as any, state);
+    await ctx.runMutation(internal.domains.save, state);
     return { name, status: state.status, notes: state.notes };
   },
 });
@@ -75,10 +78,10 @@ export const sync = internalAction({
 export const destroy = internalAction({
   args: { name: v.string() },
   handler: async (ctx, a) => {
-    const d = (await ctx.runQuery("domains:get" as any, { name: a.name.toLowerCase() })) as DomainState | null;
+    const d = (await ctx.runQuery(internal.domains.get, { name: a.name.toLowerCase() })) as DomainState | null; // see `sync`
     if (!d) return { deleted: false, errors: [] };
     const errors = await destroyDomain(creds(ctx.env), d);
-    if (!errors.length) await ctx.runMutation("domains:remove" as any, { name: d.name });
+    if (!errors.length) await ctx.runMutation(internal.domains.remove, { name: d.name });
     return { deleted: !errors.length, errors };
   },
 });

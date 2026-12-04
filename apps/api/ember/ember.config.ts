@@ -8,6 +8,7 @@ import { createFunctionHandle, defineApp, v } from "@freecorps/ember-server";
 import { email } from "@freecorps/ember-email";
 import { pushComponent } from "@freecorps/ember-push";
 import { audit } from "@freecorps/ember-audit";
+import { internal } from "./_generated/api";
 
 // Declared env (Ember 0.10): `ember deploy` stops when a required one is neither a Worker secret nor a var in ember.json
 // (`--allow-missing-env` to go ahead anyway, e.g. the dev environment, which has no push keys), and `ember dev` warns
@@ -34,7 +35,7 @@ export default defineApp({
       rateLimit: { rate: 600, period: 60_000, capacity: 600 },
       // onScreen: the spam and phishing filter, before a message is stored (ember/spam.ts); onInbound: push and
       // webhooks; onEvent: delivery events → webhooks (ember/webhooks.ts).
-      hooks: { onScreen: createFunctionHandle("spam:screen"), onInbound: createFunctionHandle("support:onInbound"), onEvent: createFunctionHandle("support:onEvent") },
+      hooks: { onScreen: createFunctionHandle(internal.spam.screen), onInbound: createFunctionHandle(internal.support.onInbound), onEvent: createFunctionHandle(internal.support.onEvent) },
     },
   })
   .use(pushComponent, {

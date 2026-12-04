@@ -1,6 +1,7 @@
 // API keys: created by the HTTP API (token generated in the Worker with crypto.getRandomValues; only its hash
 // reaches the shard), looked up by hash on every request.
-import { internalMutationGeneric as internalMutation, internalQueryGeneric as internalQuery, v } from "@freecorps/ember-server";
+import { v } from "@freecorps/ember-server";
+import { internalMutation, internalQuery } from "./_generated/server";
 
 export const PERMISSIONS = ["full_access", "sending_access", "inbox"] as const;
 

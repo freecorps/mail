@@ -9,7 +9,9 @@
 // as ham (a conversation someone answered was wanted). Each message counts once; a change of mind moves its words.
 //
 // Env: SPAM_FILTER=off turns the filter off; SPAM_LOOKUPS=off keeps it local (no domain leaves the Worker).
-import { anyComponents as components, internalActionGeneric as internalAction, internalMutationGeneric as internalMutation, internalQueryGeneric as internalQuery, v } from "@freecorps/ember-server";
+import { v } from "@freecorps/ember-server";
+import { components, internalAction, internalMutation, internalQuery, type DatabaseReader, type DatabaseWriter, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
 import { MAX_TOKENS, spamProbability, tokensOf, type TokenCounts } from "../src/spam/bayes.ts";
 import { orgDomain, SHARED_DOMAINS } from "../src/spam/domain.ts";
 import { linkDomains, linksOf } from "../src/spam/extract.ts";
@@ -20,8 +22,8 @@ import type { DomainFacts, Reputation, ScreenContext, ScreenMessage, Verdict } f
 
 const email = components.email.lib;
 
-type Db = any;
-type MCtx = { db: Db; now?: number; runQuery: any };
+/** What training writes with: a mutation's db (and its clock). */
+type MCtx = { db: DatabaseWriter; now?: number };
 
 const DAY = 86_400_000;
 /** How long a lookup holds: a block list changes daily, a registration date never. */
@@ -36,13 +38,13 @@ const TOTAL = "#total";
 const repKey = (email: string) => email.toLowerCase();
 const domainKey = (domain: string) => `@${domain}`;
 
-function reputation(db: Db, key: string): Reputation & { _id?: string } {
-  const r = db.query("spamReputation").withIndex("by_key", (q: any) => q.eq("key", key)).first();
+function reputation(db: DatabaseReader, key: string): Reputation & { _id?: string } {
+  const r = db.query("spamReputation").withIndex("by_key", (q) => q.eq("key", key)).first();
   return r ? { _id: r._id, spam: r.spam, ham: r.ham } : { spam: 0, ham: 0 };
 }
 
-function bump(db: Db, key: string, d: { spam?: number; ham?: number }, now: number) {
-  const r = db.query("spamReputation").withIndex("by_key", (q: any) => q.eq("key", key)).first();
+function bump(db: DatabaseWriter, key: string, d: { spam?: number; ham?: number }, now: number) {
+  const r = db.query("spamReputation").withIndex("by_key", (q) => q.eq("key", key)).first();
   const spam = Math.max(0, (r?.spam ?? 0) + (d.spam ?? 0));
   const ham = Math.max(0, (r?.ham ?? 0) + (d.ham ?? 0));
   if (r) db.patch(r._id, { spam, ham, updatedAt: now });
@@ -50,8 +52,8 @@ function bump(db: Db, key: string, d: { spam?: number; ham?: number }, now: numb
 }
 
 /** Registrable domains of this instance's mailboxes. */
-function ownDomains(ctx: Pick<MCtx, "runQuery">): string[] {
-  return [...new Set((ctx.runQuery(email.mailboxes, {}) as Array<{ address: string }>).map((b) => orgDomain(b.address)))];
+function ownDomains(ctx: Pick<QueryCtx, "runQuery">): string[] {
+  return [...new Set(ctx.runQuery(email.mailboxes, {}).map((b) => orgDomain(b.address)))];
 }
 
 // ---------------------------------------------------------------------------------------------------- screening
@@ -60,20 +62,20 @@ function ownDomains(ctx: Pick<MCtx, "runQuery">): string[] {
 export const context = internalQuery({
   args: { from: v.string(), tokens: v.array(v.string()), domains: v.array(v.string()), now: v.number() },
   handler: (ctx, a) => {
-    const db = (ctx as any).db as Db;
+    const db = ctx.db;
     const counts: Array<[string, number, number]> = [];
     for (const t of a.tokens.slice(0, MAX_TOKENS)) {
-      const r = db.query("spamTokens").withIndex("by_token", (q: any) => q.eq("token", t)).first();
+      const r = db.query("spamTokens").withIndex("by_token", (q) => q.eq("token", t)).first();
       if (r) counts.push([t, r.spam, r.ham]);
     }
     const facts: Record<string, DomainFacts & { checkedAt: number; ageCheckedAt?: number }> = {};
     for (const d of a.domains) {
-      const r = db.query("spamDomains").withIndex("by_domain", (q: any) => q.eq("domain", d)).first();
+      const r = db.query("spamDomains").withIndex("by_domain", (q) => q.eq("domain", d)).first();
       if (r) facts[d] = { domain: d, checkedAt: r.checkedAt, ...(r.ageCheckedAt ? { ageCheckedAt: r.ageCheckedAt } : {}), ...(r.blocked ? { blocked: true } : {}), ...(r.nx ? { nx: true } : {}), ...(r.registeredAt ? { registeredAt: r.registeredAt } : {}) };
     }
     const total = reputation(db, TOTAL);
     return {
-      ownDomains: ownDomains(ctx as any),
+      ownDomains: ownDomains(ctx),
       address: reputation(db, repKey(a.from)),
       domain: reputation(db, domainKey(orgDomain(a.from))),
       counts,
@@ -87,9 +89,9 @@ export const context = internalQuery({
 export const saveFacts = internalMutation({
   args: { facts: v.array(v.object({ domain: v.string(), blocked: v.optional(v.boolean()), nx: v.optional(v.boolean()), registeredAt: v.optional(v.number()), age: v.boolean() })), now: v.number() },
   handler: (ctx, a) => {
-    const db = (ctx as any).db as Db;
+    const db = ctx.db;
     for (const f of a.facts) {
-      const r = db.query("spamDomains").withIndex("by_domain", (q: any) => q.eq("domain", f.domain)).first();
+      const r = db.query("spamDomains").withIndex("by_domain", (q) => q.eq("domain", f.domain)).first();
       const doc = {
         domain: f.domain,
         checkedAt: a.now,
@@ -125,7 +127,7 @@ export function lookupTargets(m: ScreenMessage, own: string[]): string[] {
 export const screen = internalAction({
   args: { message: v.any() },
   handler: async (ctx, a): Promise<Verdict> => {
-    const env = ((ctx as any).env ?? {}) as Record<string, unknown>;
+    const env: Record<string, unknown> = ctx.env ?? {};
     if (env.SPAM_FILTER === "off") return null;
     const m = a.message as ScreenMessage;
     const now = Date.now();
@@ -133,14 +135,7 @@ export const screen = internalAction({
     const tokens = tokensOf({ subject: m.subject, text: m.text, fromEmail: m.from.email, ...(m.replyTo ? { replyTo: m.replyTo.email } : {}), links });
     const fromDomain = orgDomain(m.from.email);
     const candidates = [...new Set([fromDomain, ...(m.replyTo ? [orgDomain(m.replyTo.email)] : []), ...linkDomains(links)])].slice(0, 20);
-    const c = (await ctx.runQuery("spam:context" as any, { from: m.from.email, tokens, domains: candidates, now })) as {
-      ownDomains: string[];
-      address: Reputation;
-      domain: Reputation;
-      counts: Array<[string, number, number]>;
-      totals: { spam: number; ham: number };
-      facts: Record<string, DomainFacts & { checkedAt: number; ageCheckedAt?: number }>;
-    };
+    const c = await ctx.runQuery(internal.spam.context, { from: m.from.email, tokens, domains: candidates, now });
     // Mail between our own mailboxes' domains that passed DMARC is ours.
     if (c.ownDomains.includes(fromDomain) && m.auth.dmarc === "pass") return null;
     const facts: Record<string, DomainFacts> = {};
@@ -156,7 +151,7 @@ export const screen = internalAction({
         const learned = await lookUp(ask, { fetch: (u, i) => fetchImpl(u, i), budgetMs: LOOKUP_BUDGET_MS, age });
         for (const [d, f] of Object.entries(learned)) facts[d] = { ...facts[d], ...f };
         const save = Object.values(learned).map((f) => ({ domain: f.domain, ...(f.blocked ? { blocked: true } : {}), ...(f.nx ? { nx: true } : {}), ...(f.registeredAt ? { registeredAt: f.registeredAt } : {}), age: age.has(f.domain) }));
-        if (save.length) await ctx.runMutation("spam:saveFacts" as any, { facts: save, now }).catch(() => null);
+        if (save.length) await ctx.runMutation(internal.spam.saveFacts, { facts: save, now }).catch(() => null);
       }
     }
     const counts = new Map<string, TokenCounts>(c.counts.map(([t, spam, ham]) => [t, { spam, ham }]));
@@ -184,14 +179,15 @@ export function train(ctx: MCtx, messages: ThreadMessage[], as: "spam" | "ham" |
   const db = ctx.db;
   const now = ctx.now ?? Date.now();
   for (const msg of messages) {
-    const prev = db.query("spamTrained").withIndex("by_message", (q: any) => q.eq("messageId", msg._id)).first();
+    const prev = db.query("spamTrained").withIndex("by_message", (q) => q.eq("messageId", msg._id)).first();
     if ((prev?.as ?? null) === as) continue;
     const fromEmail = msg.from?.email ?? msg.fromEmail;
     if (!fromEmail) continue;
     const tokens = tokensOf({ subject: msg.subject ?? "", text: msg.text ?? "", fromEmail, ...(msg.replyTo ? { replyTo: msg.replyTo.email } : {}), links: linksOf({ text: msg.text ?? "", ...(msg.html ? { html: msg.html } : {}) }) });
-    const change = { ...deltaOf(prev?.as ?? null, -1), ...deltaOf(as, +1) };
+    // `spamTrained.as` is a plain string in the schema, only ever written as "spam" or "ham" (below).
+    const change = { ...deltaOf((prev?.as ?? null) as "spam" | "ham" | null, -1), ...deltaOf(as, +1) };
     for (const t of tokens) {
-      const r = db.query("spamTokens").withIndex("by_token", (q: any) => q.eq("token", t)).first();
+      const r = db.query("spamTokens").withIndex("by_token", (q) => q.eq("token", t)).first();
       const spam = Math.max(0, (r?.spam ?? 0) + (change.spam ?? 0));
       const ham = Math.max(0, (r?.ham ?? 0) + (change.ham ?? 0));
       if (r) {

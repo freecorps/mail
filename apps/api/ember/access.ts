@@ -1,21 +1,20 @@
 // Who may see a mailbox. A shared mailbox (support@, a team's address) is seen by the members granted it and by
 // admins. A personal mailbox (`personal` table: one owner) is seen only by its owner: not by admins, not by any API
 // key, and its pushes go only to the owner. Personal mail is read in the owner's app or web inbox, nowhere else.
-import { internalMutationGeneric as internalMutation, internalQueryGeneric as internalQuery, v } from "@freecorps/ember-server";
+import { v } from "@freecorps/ember-server";
+import { internalMutation, internalQuery, type DatabaseReader } from "./_generated/server";
 
 export type Member = { userId: string; mailboxes: string[]; admin?: boolean; name?: string };
 
-type Db = { query(table: string): any };
-
 /** The owner of a personal mailbox; null for a shared one. */
-export function ownerOf(db: Db, mailbox: string): string | null {
-  const row = db.query("personal").withIndex("by_mailbox", (q: any) => q.eq("mailbox", mailbox)).first() as { userId: string } | null;
+export function ownerOf(db: DatabaseReader, mailbox: string): string | null {
+  const row = db.query("personal").withIndex("by_mailbox", (q) => q.eq("mailbox", mailbox)).first();
   return row?.userId ?? null;
 }
 
 /** Every personal mailbox and its owner (a handful per instance: one per person). */
-export function owners(db: Db): Map<string, string> {
-  return new Map((db.query("personal").collect() as Array<{ mailbox: string; userId: string }>).map((r) => [r.mailbox, r.userId]));
+export function owners(db: DatabaseReader): Map<string, string> {
+  return new Map(db.query("personal").collect().map((r) => [r.mailbox, r.userId]));
 }
 
 /** Whether member `m` may see `mailbox`, given the personal mailboxes' owners. */
@@ -25,7 +24,7 @@ export function canSeeWith(personal: Map<string, string>, m: Member, mailbox: st
   return !!m.admin || m.mailboxes.includes(mailbox);
 }
 
-export function canSee(db: Db, m: Member, mailbox: string): boolean {
+export function canSee(db: DatabaseReader, m: Member, mailbox: string): boolean {
   const owner = ownerOf(db, mailbox);
   if (owner !== null) return owner === m.userId;
   return !!m.admin || m.mailboxes.includes(mailbox);
