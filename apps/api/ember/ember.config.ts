@@ -1,4 +1,5 @@
-// The mail service = the email component + push (the mobile inbox gets a push per new message).
+// The mail service = the email component + push (the mobile inbox gets a push per new message) + the audit log of
+// who changed access, keys, domains and webhooks (ember/triggers.ts).
 //
 // Push: Expo tokens go through Expo; native APNs/FCM tokens go straight from the Worker, sealed end to end to the
 // device's key (`encryption: "required"`): subject and sender never reach Apple or Google in clear, only the fallback
@@ -6,6 +7,7 @@
 import { createFunctionHandle, defineApp, v } from "@freecorps/ember-server";
 import { email } from "@freecorps/ember-email";
 import { pushComponent } from "@freecorps/ember-push";
+import { audit } from "@freecorps/ember-audit";
 
 // Declared env (Ember 0.10): `ember deploy` stops when a required one is neither a Worker secret nor a var in ember.json
 // (`--allow-missing-env` to go ahead anyway, e.g. the dev environment, which has no push keys), and `ember dev` warns
@@ -40,4 +42,6 @@ export default defineApp({
       encryption: "required",
       fallback: { title: "Novo email", body: "Abra o Ember Mail para ler." },
     },
-  });
+  })
+  // Audit rows are kept 90 days in the shard, then archived to the files bucket (R2) by the component's daily cron.
+  .use(audit, { config: { retainDays: 90 } });

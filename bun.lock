@@ -15,6 +15,7 @@
       "name": "@freecorps/mail-api",
       "version": "0.0.0",
       "dependencies": {
+        "@freecorps/ember-audit": "^0.10.0",
         "@freecorps/ember-auth": "^0.10.0",
         "@freecorps/ember-email": "^0.10.0",
         "@freecorps/ember-push": "^0.10.0",
@@ -474,6 +475,8 @@
     "@fontsource-variable/geist": ["@fontsource-variable/geist@5.3.0", "", {}, "sha512-j0m+vLQuG5XAYoHtGCVu0spvlGreR3EzpECUVzkFmI1mTVnAO38l/NEPDCFgZ177JxzYJCLSmTQibIiYPilGrA=="],
 
     "@fontsource-variable/geist-mono": ["@fontsource-variable/geist-mono@5.3.0", "", {}, "sha512-vBbuwDEo9AkrqADMXOrlAR3DFcJi4/JxeuU43FoiQERnNwsfXNnvxvReZG02cQKmyk4DZkZdBZX3oTDvy2zBAw=="],
+
+    "@freecorps/ember-audit": ["@freecorps/ember-audit@0.10.0", "", { "dependencies": { "@freecorps/ember-server": "0.10.0", "@freecorps/ember-values": "0.10.0" } }, "sha512-qz5Jwt+/MkOTl43CL4NNepMmfOPcakne3dTRu+Khhhx3YqW5mIa8TfJJY1x1wyK7Oqd8c51vBwOmEN5CJf85XQ=="],
 
     "@freecorps/ember-auth": ["@freecorps/ember-auth@0.10.0", "", { "dependencies": { "@better-auth/api-key": "~1.7.28", "@better-auth/core": "~1.7.28", "@better-auth/utils": "0.5.1", "better-auth": "~1.7.28", "jose": "^6.2.3" } }, "sha512-q+vYyC3ZnVGga3I9DRBc6yWbHgHncrvGsHDDCVJatqtjt7d5b7I2SNwAmqLeR4rDV8X+P0096apk5BryrmlFFw=="],
 

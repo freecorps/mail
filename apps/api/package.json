@@ -14,6 +14,7 @@
     "domains": "bun scripts/domains.ts"
   },
   "dependencies": {
+    "@freecorps/ember-audit": "^0.10.0",
     "@freecorps/ember-auth": "^0.10.0",
     "@freecorps/ember-email": "^0.10.0",
     "@freecorps/ember-push": "^0.10.0",

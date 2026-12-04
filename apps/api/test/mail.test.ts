@@ -794,6 +794,52 @@ describe("mail app", () => {
     expect((await as("mutation", "unsuppress", { project: "acme", email: "block@user.test" })).value).toBe(true);
   });
 
+  it("audit log: who changed members, keys and webhooks, in the same transaction; secrets never recorded", async () => {
+    const as = (kind: "query" | "mutation" | "action", fn: string, args: unknown = {}) => call(kind, `console:${fn}`, args, "user:root-1");
+    const log = async (table: string) => (await call("query", "testing:audit", { table })).value as any[];
+
+    // A signed-in admin grants access: the row names them, with only what changed.
+    const id = (await as("mutation", "saveMember", { userId: "audited-1", name: "Audited", mailboxes: ["support"] })).value;
+    expect((await as("mutation", "saveMember", { userId: "audited-1", mailboxes: ["support", "privacy"] })).error ?? null).toBeNull();
+    const rows = (await log("members")).filter((r) => r.docId === id);
+    expect(rows.map((r) => [r.op, r.actor])).toEqual([["update", "root-1"], ["insert", "root-1"]]);
+    expect(rows[0].diff).toEqual({ mailboxes: { from: ["support"], to: ["support", "privacy"] } });
+    // A refused change leaves no row.
+    expect((await as("mutation", "saveMember", { userId: "audited-1", mailboxes: ["nope"] })).error.message).toMatch(/not found/);
+    expect((await log("members")).filter((r) => r.docId === id)).toHaveLength(2);
+
+    // An API key: its hash is redacted; the HTTP API (admin token) acts as "system".
+    const k = await admin.apiKeys.create({ name: "audited", permission: "sending_access", project: "acme" });
+    const keyRow = (await log("apiKeys")).find((r) => r.op === "insert" && r.diff?.name?.to === "audited")!;
+    expect(keyRow.actor).toBe("system");
+    expect(keyRow.diff.hash).toEqual({ to: "[redacted]" });
+    expect(JSON.stringify(await log("apiKeys"))).not.toContain(k.data!.token.slice(12));
+
+    // A webhook: the secret is redacted, and its delivery counters are not audited.
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      return url.startsWith("https://hooks.test/") ? new Response("nope", { status: 500 }) : real(input, init);
+    }) as typeof fetch;
+    try {
+      const w = await admin.webhooks.create({ endpoint: "https://hooks.test/audited", events: ["email.received"] });
+      const hookRows = () => log("webhooks").then((rs) => rs.filter((r) => r.docId === w.data!.id));
+      expect((await hookRows()).map((r) => r.op)).toEqual(["insert"]);
+      expect((await hookRows())[0].diff.secret).toEqual({ to: "[redacted]" });
+      expect(JSON.stringify(await hookRows())).not.toContain(w.data!.signing_secret);
+      await admin.webhooks.test(w.data!.id);
+      await until(async () => (await admin.webhooks.deliveries(w.data!.id)).data!.data[0], (d) => d?.attempts === 1);
+      expect((await admin.webhooks.list()).data!.data.find((x) => x.id === w.data!.id)!.failures).toBe(1);
+      expect((await hookRows()).map((r) => r.op)).toEqual(["insert"]);
+      expect((await admin.webhooks.remove(w.data!.id)).error).toBeNull();
+      expect((await hookRows()).map((r) => r.op)).toEqual(["delete", "insert"]);
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect((await as("mutation", "removeMember", { userId: "audited-1" })).error ?? null).toBeNull();
+    expect((await log("members")).find((r) => r.docId === id && r.op === "delete")).toMatchObject({ actor: "root-1" });
+  });
+
   it("webhooks: signed email.received and email.delivered, retries, test, rotate, filters; personal mailboxes never", async () => {
     // Tests and the Worker share an isolate: requests to hooks.test land here.
     const got: Array<{ url: string; headers: Headers; body: string }> = [];
