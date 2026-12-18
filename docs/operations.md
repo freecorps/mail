@@ -7,7 +7,7 @@ no repositório.
 
 | Recurso | Nome | Criado por |
 |---|---|---|
-| Worker | `ember-mail-prod` (projeto Ember `mail`, env `prod`; Durable Objects `Shard`, `System` e `Auth`; cron `* * * * *`) | `ember deploy` |
+| Worker | `ember-mail-prod` (projeto Ember `mail`, env `prod`; Durable Objects `Shard`, `System` e `Auth`; desde o Ember 0.11 os Cron Triggers só cobrem os minutos em que um cron do app ou de componente vence, hoje `0,10,15,20,30,40,45,50 3-6 * * *` UTC) | `ember deploy` |
 | Segredos do Worker | `EMBER_ADMIN_TOKEN`, `EMBER_STORAGE_SECRET`, `EMBER_AUTH_SECRET`, `EMBER_AUTH_JWKS` | `ember deploy` |
 | Segredos de arquivos | `EMBER_R2_ACCESS_KEY_ID`, `EMBER_R2_SECRET_ACCESS_KEY`: token do R2 com "Object Read & Write" só no bucket `ember-mail-prod`. Com eles, os anexos sobem direto para o R2 por URL pré-assinada (multipart acima de 32 MiB), sem passar pelo Worker | `ops deploy` com as duas variáveis no ambiente, uma vez (o deploy mantém os segredos depois) |
 | Segredos de push | `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` (a chave de APNs da equipe FreeCorps, a mesma do relay do Brigade) e `FCM_SERVICE_ACCOUNT` (projeto Firebase `freecorps-brigade`); `APNS_TOPIC` = `app.freecorps.mail` é variável em `ember.json` | `ember env set … --env prod` (valores por stdin) |
@@ -28,6 +28,7 @@ no repositório.
 | GroceryOps | `groceryops.app` (envio e recebimento no apex); regras `support@`, `privacy@`, `security@`, `postmaster@`, `abuse@` e o catch-all da zona → Worker `ember-mail-prod`; mailboxes compartilhadas `grocery-support` ("GroceryOps Support", catch-all do domínio: recebe também `postmaster@` e `abuse@`), `grocery-privacy`, `grocery-security`; chave `groceryops` (`sending_access`, só `groceryops.app`) no Keychain (`ember-mail-groceryops-key`) e no Convex do GroceryOps (`MAIL_API_URL`, `MAIL_API_KEY`). A caixa de suporte do painel do GroceryOps foi aposentada em 2026-11-10 (freecorps/groceryops#1226) | `bun run domains add groceryops.app`, `POST /inbox/mailboxes`, regras movidas de `groceryops-prod` |
 | Retenção | as três caixas do GroceryOps guardam conversas fechadas 730 dias e spam 30 dias (Política de Privacidade do GroceryOps); o cron diário `purge` (04:00 UTC) apaga o que passou, com mensagens, `.eml` e anexos. As outras caixas guardam tudo | `POST /inbox/mailboxes` com `retention` (Ember 0.5.8) |
 | Token admin | Keychain do macOS: serviço `ember-mail-prod-admin`, conta `ember` | `ops deploy` (primeiro) |
+| Dashboard do Ember | Worker `ember-dashboard` (Cloudflare Access, time `freecorps`), bindings para `ember-mail-prod` e `ember-prunae-prod`; segredo `EMBER_ADMIN_TOKEN__EMBER_MAIL_PROD` só da mail | `ember dashboard deploy` (atualizada com o CLI 0.11.0 em 2026-12-18; mantém segredos, token e Access) |
 
 Medido em 2026-11-05, com envios entre `support@` e `privacy@`:
 
@@ -159,7 +160,7 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   - O filtro decide antes de guardar a mensagem: uma mensagem que ele pontua como spam nasce no Spam, sem auto-resposta
     nem push, e o aviso da conversa diz o porquê. Para desligar sem deploy de código: `SPAM_FILTER=off` (ou
     `SPAM_LOOKUPS=off` para não consultar o resolvedor de segurança da Cloudflare nem o RDAP) nas variáveis do Worker.
-- **Ember 0.10.0** (do 0.9.0; Better Auth 1.7.29; ainda não publicado). O que muda para quem opera:
+- **Ember 0.10.0** (do 0.9.0; Better Auth 1.7.29; publicado junto com o 0.11.0 em 2026-12-18, abaixo). O que muda para quem opera:
   - O componente de email passa a gravar o email uma vez só (com o job) e torna esparsos os índices de campos
     opcionais (chave de idempotência, id do provedor, thread, adiamento): eles são refeitos com backfill depois do
     deploy. Até o backfill acabar, o componente responde pelos outros índices, mas a lista de adiados fica incompleta.
@@ -184,6 +185,32 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   - Web: as abas compartilham um socket (`multiTab`), frames grandes vêm comprimidos (`zframe`, um pouco de CPU do
     shard) e cada sessão manda latência real (RUM) para `/api/_ember/rum`. O runtime grava só no Analytics Engine,
     sem dado pessoal. `EMBER_RUM=0` no Worker desliga.
+- **Deploy de 2026-12-18** (Ember 0.11.0, do 0.9.0 em produção: inclui as mudanças do 0.10.0 acima; #65 e #68).
+  - Ensaio com `ember deploy --preflight --env prod` (runtime no ar 0.9.0): `global:main` aceitaria, 19 passos e
+    8 backfills de índice em etapas (índices esparsos do email, `rateLimits.by_expires`, índices de `push$devices`),
+    tabelas novas do `audit` e do rate limit do email, nenhuma recusa.
+  - `ops deploy` do commit da PR, antes do merge: 42 s, shard `global:main` pronto no schema novo, backfills já
+    concluídos (`staged` vazio), sem `migrationError`. Inventário antes e depois: só adição. `ops e2e` passou:
+    entregas em 2–4 s, SPF, DKIM e DMARC `pass`, respostas nas threads certas.
+  - Os Cron Triggers do Worker deixaram de ser `* * * * *`: o CLI 0.11 calcula os minutos em que algum cron vence
+    (`cronTriggers`), e o `lib:sweep` do email virou job, sem cron. O único cron do componente é o `maintain` diário.
+  - Web: `ember-mail-web` republicado do mesmo commit com a config de produção (`web-wrangler.json`, fora do
+    repositório), conferida antes contra o Worker no ar (var, binding `API`, data de compatibilidade iguais).
+  - `ember-dashboard` republicado com o CLI 0.11.0 (`ember dashboard deploy`), que ligou também `ember-prunae-prod`
+    (sem token admin: só métricas dela).
+- **Ember 0.11.0** (do 0.10.0). Se partir do 0.9.0, valem também os passos do 0.10.0 acima.
+  - O Worker pode responder a `/api/auth/token` e `/api/auth/get-session` com uma autorização temporária
+    vinculada à sessão (grant). A web a recebe num cookie HttpOnly e o app a mantém em memória.
+    O Worker aceita dados de revogação com até 2 s de idade (`feedMaxAge`). Com a margem de relógio de 1 s
+    do Ember, ainda pode renovar uma sessão por até 3 s após a revogação. O JWT continua com validade de
+    5 minutos. O Mail continua conferindo o acesso às caixas na tabela `members`.
+  - Se o shard recusar um JWT por revogação, o cliente pede outro diretamente ao Durable Object de Auth
+    (`x-ember-grant: none`). Para voltar a consultar o Auth em toda renovação, troque o modo de `refresh`
+    para `"do"` em `apps/api/ember/auth.config.ts` e publique a API.
+  - O Ember aplica os limites de requisições do Better Auth em produção. Tentativas repetidas de login
+    podem receber HTTP 429. As rotas de renovação acima ficam fora do limite padrão.
+  - A versão fixa de `@freecorps/ember-expo-push` agora é 0.11.0. A mudança do fingerprint exige novo
+    build nativo pelo workflow `Mobile`.
 - **Ember 0.8.0** (em produção desde o deploy de 2026-11-17, acima). O que muda para quem opera:
   - **O primeiro boot do shard na 0.8.0 atualiza as tabelas internas do runtime** (versão 4 → 5: `_jobs.scheduled_at`,
     e jobs encerrados passam a ficar guardados). O bookmark `deploy:<versão>` desse deploy é tirado antes dessa

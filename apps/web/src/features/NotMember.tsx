@@ -52,7 +52,6 @@ export function NotMember({ userId, error }: { userId: string | null; error: str
         <div className="flex gap-2">
           <Button
             onClick={() => {
-              emberToken.reset();
               ember.setAuth(emberToken);
               if (id) requestAccess({}).catch(() => {});
             }}

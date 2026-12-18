@@ -50,7 +50,6 @@ function Gate() {
   const userId = session.data?.user.id ?? null;
   // A new identity (sign-in, sign-out, another account): drop a token request in flight and re-authenticate the socket.
   useEffect(() => {
-    emberToken.reset();
     ember.setAuth(userId ? emberToken : undefined);
   }, [ember, userId]);
   if (session.isPending && !session.data) return <Splash />;

@@ -494,6 +494,16 @@ describe("delivery checks the session after every await (deliverCalls)", () => {
     expect(b.log).toEqual(["token", "http:reply:tok-A", "queue:reply"]);
   });
 
+  it("a revoked JWT on HTTP 400 queues the reply before marking read, other 400s stay final", async () => {
+    const { deliverCalls, httpOutcome } = await import("../src/push/deliver");
+    const { fx, log } = rig({ http: async () => httpOutcome(400, { code: "unauthenticated", revoked: true }) });
+    const delivery = await deliverCalls(replyCalls, () => true, fx);
+    await delivery.settled;
+    expect(log).toEqual(["token", "http:reply:tok-A", "queue:reply", "queue:markRead", "flush", "badge"]);
+    expect(httpOutcome(400, { code: "unauthenticated" })).toBe("refused");
+    expect(httpOutcome(400, { code: "invalid_args" })).toBe("refused");
+  });
+
   it("normal paths: a failed HTTPS attempt queues it and what follows (in order); no token queues; refused stops", async () => {
     const { deliverCalls } = await import("../src/push/deliver");
     const failed = rig({ http: async () => "failed" });

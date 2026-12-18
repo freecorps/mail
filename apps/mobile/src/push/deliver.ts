@@ -8,6 +8,19 @@ import type { Delivery } from "./respond";
 
 export type HttpOutcome = "sent" | "failed" | "refused";
 
+export interface MutationError {
+  code?: string;
+  revoked?: boolean;
+  message?: string;
+}
+
+/** Ember can report a revoked JWT on a 400 mutation. Let the authenticated queue renew it and retry in order. */
+export function httpOutcome(status: number, error?: MutationError): HttpOutcome {
+  if (status === 400 && error?.code === "unauthenticated" && error.revoked === true) return "failed";
+  if (status >= 500 || [401, 403, 408, 429].includes(status)) return "failed";
+  return error || status >= 400 ? "refused" : "sent";
+}
+
 export interface DeliverEffects {
   /** The member's token now (null: none; then the calls go to the queue, which authenticates by itself). */
   token(): Promise<string | null>;

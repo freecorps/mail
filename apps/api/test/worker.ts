@@ -1,4 +1,6 @@
 // Test-only Worker: the mail app on workerd (Miniflare): send_email is simulated, the events queue and R2 are local.
+import { emberAuth } from "@freecorps/ember-auth/worker";
+import authConfig from "../ember/auth.config.ts";
 import { createEmberWorker } from "@freecorps/ember-runtime";
 import { anyComponents, mutationGeneric, queryGeneric, v } from "@freecorps/ember-server";
 import { app, functions, http, schema, triggers } from "../src/app.ts";
@@ -7,6 +9,10 @@ import { emit } from "../ember/webhooks.ts";
 import { Audit } from "@freecorps/ember-audit";
 
 export { Shard, System } from "@freecorps/ember-runtime";
+
+// Real Better Auth for the session tests. The inbox fixtures below still use synthetic subjects.
+export const mailAuth = emberAuth(authConfig, { project: "mail" });
+export const Auth = mailAuth.Auth;
 
 export default createEmberWorker({
   schema,
