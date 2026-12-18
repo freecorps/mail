@@ -184,6 +184,19 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   - Web: as abas compartilham um socket (`multiTab`), frames grandes vêm comprimidos (`zframe`, um pouco de CPU do
     shard) e cada sessão manda latência real (RUM) para `/api/_ember/rum`. O runtime grava só no Analytics Engine,
     sem dado pessoal. `EMBER_RUM=0` no Worker desliga.
+- **Ember 0.11.0** (do 0.10.0, pendente de deploy). Se partir do 0.9.0, valem também os passos do 0.10.0 acima.
+  - O Worker pode responder a `/api/auth/token` e `/api/auth/get-session` com uma autorização temporária
+    vinculada à sessão (grant). A web a recebe num cookie HttpOnly e o app a mantém em memória.
+    O Worker aceita dados de revogação com até 2 s de idade (`feedMaxAge`). Com a margem de relógio de 1 s
+    do Ember, ainda pode renovar uma sessão por até 3 s após a revogação. O JWT continua com validade de
+    5 minutos. O Mail continua conferindo o acesso às caixas na tabela `members`.
+  - Se o shard recusar um JWT por revogação, o cliente pede outro diretamente ao Durable Object de Auth
+    (`x-ember-grant: none`). Para voltar a consultar o Auth em toda renovação, troque o modo de `refresh`
+    para `"do"` em `apps/api/ember/auth.config.ts` e publique a API.
+  - O Ember aplica os limites de requisições do Better Auth em produção. Tentativas repetidas de login
+    podem receber HTTP 429. As rotas de renovação acima ficam fora do limite padrão.
+  - A versão fixa de `@freecorps/ember-expo-push` agora é 0.11.0. A mudança do fingerprint exige novo
+    build nativo pelo workflow `Mobile`.
 - **Ember 0.8.0** (em produção desde o deploy de 2026-11-17, acima). O que muda para quem opera:
   - **O primeiro boot do shard na 0.8.0 atualiza as tabelas internas do runtime** (versão 4 → 5: `_jobs.scheduled_at`,
     e jobs encerrados passam a ficar guardados). O bookmark `deploy:<versão>` desse deploy é tirado antes dessa

@@ -31,7 +31,7 @@ import {
   type ActionCall,
   type PushAction,
 } from "./mail-push";
-import { deliverCalls, type HttpOutcome } from "./deliver";
+import { deliverCalls, httpOutcome, type HttpOutcome, type MutationError } from "./deliver";
 import { processResponse, resetPushStateWith, type Delivery, type ResponseEffects } from "./respond";
 import { clearNotificationTarget, routeToThread } from "./routing";
 import { targetOf } from "./transport";
@@ -99,15 +99,10 @@ async function sendOverHttp(call: ActionCall, token: string): Promise<HttpOutcom
       body: JSON.stringify({ fn: `inbox:${call.fn}`, args: call.args, shard: SHARD }),
       signal: abort.signal,
     });
-    const body = (await r.json().catch(() => null)) as { error?: { message?: string } } | null;
-    // Auth, rate limit and server trouble: the client's queue retries it (and re-authenticates).
-    if (r.status >= 500 || [401, 403, 408, 429].includes(r.status)) return "failed";
-    // Any other refusal (an error in the answer, another 4xx) would be refused again: not sent, and not retried.
-    if (body?.error || r.status >= 400) {
-      console.warn(`[push] ${call.fn} refused`, body?.error?.message ?? r.status);
-      return "refused";
-    }
-    return "sent";
+    const body = (await r.json().catch(() => null)) as { error?: MutationError } | null;
+    const outcome = httpOutcome(r.status, body?.error);
+    if (outcome === "refused") console.warn(`[push] ${call.fn} refused`, body?.error?.message ?? r.status);
+    return outcome;
   } catch {
     return "failed";
   } finally {

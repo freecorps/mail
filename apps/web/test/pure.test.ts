@@ -1,13 +1,12 @@
-// Pure helpers: safe email HTML, formatting, i18n, keyboard shortcuts, compose validation, the URL route, the JWT
-// cache, theme resolution and the optimistic updates.
+// Pure helpers: safe email HTML, formatting, i18n, keyboard shortcuts, compose validation, the URL route, theme
+// resolution and the optimistic updates.
 import { composerMode, isPersonal, ownFirst, sentRow } from "@/model/threads";
 import { deliveryState } from "@/model/thread";
 import { forwardedFiles, forwardSubject, forwardText, MAX_CC, replyAllCc } from "@/model/forward";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import type { OptimisticLocalStore, PendingMutationRecord } from "@freecorps/ember-client";
 import { pickLocale, translate } from "@/i18n/strings";
 import { VIEWS, type Mailbox, type Message, type Page, type Thread, type ThreadDetail } from "@/lib/api";
-import { jwtSource } from "@/lib/auth";
 import {
   buildEmailDocument,
   contentSecurityPolicy,
@@ -260,34 +259,6 @@ describe("route", () => {
     expect(parseRoute("?a=keys")).toMatchObject({ admin: "keys" });
     expect(formatRoute({ ...parseRoute(""), admin: "members" })).toBe("?a=members");
     expect(parseRoute("?a=bogus").admin).toBeNull();
-  });
-});
-
-describe("auth token source", () => {
-  it("shares a request in flight, keeps nothing after it (the Ember client renews), and reset drops the one in flight", async () => {
-    let n = 0;
-    const mint = vi.fn(async () => `jwt-${++n}`);
-    const get = jwtSource(mint);
-    expect(await Promise.all([get(), get()])).toEqual(["jwt-1", "jwt-1"]);
-    expect(mint).toHaveBeenCalledTimes(1);
-    // Asked again (a 401, a reconnect): a fresh token, so the client's one retry has something new to send.
-    expect(await get()).toBe("jwt-2");
-    let release!: (t: string) => void;
-    mint.mockImplementationOnce(() => new Promise<string>((r) => (release = r)));
-    const stale = get();
-    get.reset();
-    expect(await get()).toBe("jwt-3");
-    release("old");
-    expect(await stale).toBe("old");
-    expect(mint).toHaveBeenCalledTimes(4);
-  });
-
-  it("signed out: null, not cached", async () => {
-    const mint = vi.fn(async () => null);
-    const get = jwtSource(mint);
-    expect(await get()).toBeNull();
-    expect(await get()).toBeNull();
-    expect(mint).toHaveBeenCalledTimes(2);
   });
 });
 

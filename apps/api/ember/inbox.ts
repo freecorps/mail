@@ -8,7 +8,7 @@ import { components, internalMutation, internalQuery, mutation, query, type Muta
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { toFileId, toThreadId } from "./ids.ts";
-import { escapeHtml } from "@freecorps/ember-email";
+import { escapeHtml, type EmailComponentApi } from "@freecorps/ember-email";
 import { PushNotifications } from "@freecorps/ember-push";
 import { canSee, canSeeWith, ownerOf, owners, type Member } from "./access.ts";
 import {
@@ -191,6 +191,11 @@ export const mailboxes = query({
   },
 });
 
+// The generated reference infers `any` across the component's pagination branches.
+// Use the public email client contract for both the inbox query and the merged views.
+type ThreadPage = FunctionReturnType<EmailComponentApi["lib"]["threads"]>;
+type ThreadRow = ThreadPage["page"][number];
+
 export const threads = query({
   args: {
     mailbox: v.string(),
@@ -201,7 +206,7 @@ export const threads = query({
     snoozed: v.optional(v.boolean()),
     paginationOpts: v.optional(v.object({ numItems: v.number(), cursor: v.union(v.string(), v.null()) })),
   },
-  handler: (ctx, a) => {
+  handler: (ctx, a): ThreadPage => {
     allowed(ctx, a.mailbox);
     return ctx.runQuery(email.threads, a);
   },
@@ -232,8 +237,6 @@ const RANGE_READS = 10;
 const ACTIVE = ["open", "waiting"] as const;
 
 const statusArg = v.optional(v.union(v.literal("open"), v.literal("waiting"), v.literal("closed"), v.literal("spam")));
-type ThreadRow = { _id: string; mailbox: string; status: string; lastMessageAt: number; unreadCount: number; assignee?: string; snoozedUntil?: number };
-type Page = { page: ThreadRow[]; isDone: boolean; continueCursor: string };
 
 /** The component filters a view reads each mailbox with, one entry per range (status). */
 function rangesOf(view: View, status: string | undefined, m: Member, personal: boolean): Array<Record<string, unknown>> {
@@ -260,7 +263,7 @@ function rangeOf(ctx: QueryCtx, filters: Record<string, unknown>, want: number) 
   const rows: ThreadRow[] = [];
   let cursor: string | null = null;
   for (let reads = 0; reads < RANGE_READS; reads++) {
-    const r = ctx.runQuery(email.threads, { ...args, paginationOpts: { numItems: want - rows.length, cursor } }) as Page;
+    const r: ThreadPage = ctx.runQuery(email.threads, { ...args, paginationOpts: { numItems: want - rows.length, cursor } });
     rows.push(...r.page);
     if (r.isDone) return { rows, done: true, partial: false };
     if (rows.length >= want) return { rows, done: false, partial: false };

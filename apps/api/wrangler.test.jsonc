@@ -6,11 +6,12 @@
   "compatibility_flags": ["nodejs_compat"],
   "durable_objects": {
     "bindings": [
+      { "name": "AUTH", "class_name": "Auth" },
       { "name": "SHARD", "class_name": "Shard" },
       { "name": "SYSTEM", "class_name": "System" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Shard", "System"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Shard", "System", "Auth"] }],
   "r2_buckets": [{ "binding": "EMBER_FILES", "bucket_name": "ember-mail-test-files" }],
   "send_email": [{ "name": "EMAIL" }],
   "queues": {
