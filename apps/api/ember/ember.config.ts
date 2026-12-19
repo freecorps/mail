@@ -7,6 +7,7 @@
 import { createFunctionHandle, defineApp, v } from "@freecorps/ember-server";
 import { email } from "@freecorps/ember-email";
 import { pushComponent } from "@freecorps/ember-push";
+import { rateLimit } from "@freecorps/ember-rate-limit";
 import { audit } from "@freecorps/ember-audit";
 import { internal } from "./_generated/api";
 
@@ -29,6 +30,7 @@ export default defineApp({
     SPAM_LOOKUPS: v.optional(v.string()),
   },
 })
+  .use(rateLimit)
   .use(email, {
     config: {
       // Per sending project (API key tenant). Mailbox replies use the project "mailbox:<name>".
