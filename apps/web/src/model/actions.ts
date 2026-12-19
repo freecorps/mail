@@ -71,6 +71,7 @@ export function useThreadActions() {
       const status: ThreadStatus = reopen ? "open" : "closed";
       // Read first (the cache before the optimistic patch, the server read before the write), never waited on here.
       const before = targets.map((x) => statusBefore(client, x));
+      const statuses = Promise.all(before.map((value) => Promise.resolve(value)));
       if (targets.length > 1) report(bulkStatus({ threadIds: targets.map((x) => x.threadId), status }));
       else for (const x of targets) report(setStatus({ threadId: x.threadId, status }));
       const restore = (was: ReadonlyArray<ThreadStatus | null>) =>
@@ -87,14 +88,14 @@ export function useThreadActions() {
         action: {
           label: t("common.undo"),
           onClick: () => {
-            void Promise.all(before).then((was) => {
+            void statuses.then((was) => {
               for (const x of restore(was)) report(setStatus(x));
             });
           },
         },
       });
       if (before.some((b) => b instanceof Promise)) {
-        void Promise.all(before).then((was) => {
+        void statuses.then((was) => {
           if (!restore(was).length) toast(message, { id, duration: UNDO_MS, action: undefined });
         });
       }

@@ -184,17 +184,18 @@ export function ThreadView({
       setRoomy(null);
       return;
     }
-    setRoomy(el.clientWidth >= SIDE_PANEL_MIN);
-    const ro = new ResizeObserver(() => setRoomy(el.clientWidth >= SIDE_PANEL_MIN));
+    const measure = () => {
+      const wide = el.clientWidth >= SIDE_PANEL_MIN;
+      setRoomy(wide);
+      // The overlay belongs only to the narrow layout. Widening dismisses it permanently.
+      if (wide) setOverlay(false);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
     // The pane exists once the thread has loaded (the skeleton has none).
   }, [loaded]);
-  // The overlay is for a narrow pane only: widening past the side column closes it, so narrowing again does not bring
-  // it back on its own.
-  useEffect(() => {
-    if (roomy) setOverlay(false);
-  }, [roomy]);
   const contextShown = roomy === null ? false : roomy ? prefs.contextPanel : overlay;
   const { contextPanel, setContextPanel } = prefs;
   const toggleContext = useCallback(() => {
