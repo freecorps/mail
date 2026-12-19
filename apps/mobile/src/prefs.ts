@@ -108,10 +108,12 @@ let imagesLoaded = false;
 let imagesGeneration = 0;
 export async function clearImageSenders() {
   imagesGeneration++;
-  imagesLoaded = false;
+  // Do not let a subscription during logout race the removal and re-adopt the old account's list.
+  imagesLoaded = true;
   imageSenders = new Set();
   emitImages();
   await AsyncStorage.removeItem(IMAGES_KEY);
+  imagesLoaded = false;
 }
 const imageListeners = new Set<() => void>();
 const emitImages = () => imageListeners.forEach((l) => l());

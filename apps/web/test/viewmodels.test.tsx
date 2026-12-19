@@ -64,6 +64,19 @@ describe("view models", () => {
     );
   });
 
+  it("uses the operator page for a mailbox and resets to ordinary search", async () => {
+    const { wrapper } = setup();
+    const { result, rerender } = renderHook((query: string) => useThreadList({ mailbox: "support", filter: "all", query }), {
+      wrapper,
+      initialProps: "from:ana@user.test",
+    });
+    await waitFor(() => expect(result.current.rows.map((r) => r.title)).toEqual(["Ana"]));
+    rerender("from:ana@user.test status:closed");
+    await waitFor(() => expect(result.current.rows).toEqual([]));
+    rerender("fatura");
+    await waitFor(() => expect(result.current.rows.map((r) => r.title)).toEqual(["Ana"]));
+  });
+
   it("thread: read on open, unread, archive, assign, reply and note", async () => {
     const { wrapper, srv, a } = setup();
     const { result } = renderHook(() => ({ t: useThread(a.threadId), m: useMembers("support") }), { wrapper });

@@ -79,7 +79,7 @@ function threadOf(ctx: QueryCtx, threadId: string) {
 // reaches the customer. The thread's message keeps every file either way.
 
 /** Bytes sent as MIME attachments per email (the rest become links): well under providers' ~25 MB messages. */
-import { foldSearch, searchFilters, type SearchPage, ATTACH_LIMIT, LINK_SEND_AHEAD_MS, LINK_TTL_S, type ContactData, type FolderResult, type FolderRow } from "@freecorps/mail-core";
+import { foldSearch, searchFilters, type SearchPage, ATTACH_LIMIT, LINK_SEND_AHEAD_MS, LINK_TTL_S, type ContactData, type FolderStream, type FolderResult, type FolderRow } from "@freecorps/mail-core";
 export { ATTACH_LIMIT };
 /** The largest file a member may upload. */
 export const MAX_UPLOAD = 2 * 1024 ** 3;
@@ -1705,25 +1705,31 @@ export const folder = query({
   args: {
     kind: v.union(markKind, v.literal("scheduled"), v.literal("sent"), v.literal("spam"), v.literal("unassigned")),
     limit: v.optional(v.number()),
-    after: v.optional(v.object({ mailbox: v.string(), cursor: v.union(v.string(), v.null()) })),
+    after: v.optional(v.object({ mailbox: v.string(), cursor: v.union(v.string(), v.null()),
+      streams: v.optional(v.array(v.object({ mailbox: v.string(), status: v.string(), cursor: v.union(v.string(), v.null()) }))),
+    })),
   },
   handler: (ctx, a): FolderResult => {
     const viewer = member(ctx);
     const boxes = memberMailboxes(ctx, viewer).sort();
     const want = Math.max(1, Math.min(VIEW_MAX, Math.trunc(a.limit ?? 30)));
     const rows: FolderRow[] = [];
-    let more = false;
     if (a.kind === "starred" || a.kind === "pinned") {
       const kind = a.kind;
       const accessible = new Set(boxes);
-      const page = ctx.db.query("bookmarks").withIndex("by_user_kind", (q) => q.eq("userId", viewer.userId).eq("kind", kind))
-        .order("desc").paginate({ numItems: want, cursor: a.after?.cursor ?? null });
-      for (const b of page.page) {
-        if (b.userId === viewer.userId && b.kind === kind && accessible.has(b.mailbox)) {
-          rows.push({ id: b.threadId, threadId: b.threadId, mailbox: b.mailbox, subject: b.subject, at: b.at });
+      let cursor = a.after?.cursor ?? null;
+      for (let n = 0; n < 8 && rows.length < want; n++) {
+        const page = ctx.db.query("bookmarks").withIndex("by_user_kind", (q) => q.eq("userId", viewer.userId).eq("kind", kind))
+          .order("desc").paginate({ numItems: want - rows.length, cursor });
+        for (const b of page.page) {
+          if (b.userId === viewer.userId && b.kind === kind && accessible.has(b.mailbox)) {
+            rows.push({ id: b.threadId, threadId: b.threadId, mailbox: b.mailbox, subject: b.subject, at: b.at });
+          }
         }
+        if (page.isDone) return { rows, more: false };
+        cursor = page.continueCursor;
       }
-      return { rows, more: !page.isDone, ...(page.isDone ? {} : { after: { mailbox: "", cursor: page.continueCursor } }) };
+      return { rows, more: true, after: { mailbox: "", cursor } };
     }
     if (a.kind === "scheduled") {
       // Includes sends created before this view existed. Scan bounded windows of the component's project index.
@@ -1744,23 +1750,56 @@ export const folder = query({
       const mailbox = boxes[index];
       return { rows: rows.sort((x, y) => x.at - y.at), more: !!mailbox, ...(mailbox ? { after: { mailbox, cursor } } : {}) };
     }
-    for (const mailbox of boxes) {
-      if (a.kind === "sent") {
-        const result = ctx.runQuery(api.inbox.sent, { mailbox, limit: want });
-        for (const t of result.page as Array<{ _id: string; subject: string; lastSentAt: number }>) {
-          rows.push({ id: t._id, threadId: t._id, mailbox, subject: t.subject, at: t.lastSentAt });
-        }
-        more ||= !result.isDone;
-        continue;
+    // Merge the independently indexed ranges. Only advance past rows actually shown. A cursor can narrow
+    // the caller's current set of ranges, never select another mailbox or change the folder's filters.
+    const kind = a.kind;
+    const pageSize = Math.min(100, want);
+    const key = (mailbox: string, status: string) => JSON.stringify([mailbox, status]);
+    const positions = a.after?.streams && new Map(a.after.streams.map((s) => [key(s.mailbox,s.status), s.cursor]));
+    function read({ mailbox, status, cursor }: FolderStream, count: number) {
+      if (kind === "sent") {
+        const result = ctx.runQuery(email.sent, { mailbox, limit: count, ...(cursor ? { before: cursor } : {}) });
+        return {
+          items: result.page.map((t) => ({ id: t._id, threadId: t._id, mailbox, subject: t.subject, at: t.lastSentAt })),
+          next: result.next,
+        };
       }
-      if (a.kind === "unassigned" && ownerOf(ctx.db, mailbox) !== null) continue;
-      for (const status of a.kind === "spam" ? ["spam"] : ACTIVE) {
-        const result = rangeOf(ctx, { mailbox, status, ...(a.kind === "unassigned" ? { assignee: null } : {}) }, want);
-        more ||= !result.done;
-        for (const t of result.rows) rows.push({ id: t._id, threadId: t._id, mailbox, subject: t.subject, at: t.lastMessageAt });
+      const result: ThreadPage = ctx.runQuery(email.threads, {
+        mailbox, status, ...(kind === "unassigned" ? { assignee: null } : {}),
+        paginationOpts: { numItems: count, cursor },
+      });
+      return {
+        items: result.page.map((t) => ({ id: t._id, threadId: t._id, mailbox, subject: t.subject, at: t.lastMessageAt })),
+        next: result.isDone ? null : result.continueCursor,
+      };
+    }
+    const sources = [];
+    for (const mailbox of boxes) {
+      if (kind === "unassigned" && ownerOf(ctx.db, mailbox) !== null) continue;
+      for (const status of kind === "unassigned" ? ACTIVE : [kind]) {
+        const id = key(mailbox,status);
+        if (positions && !positions.has(id)) continue;
+        const stream = { mailbox, status, cursor: positions?.get(id) ?? null };
+        const result = read(stream, pageSize);
+        sources.push({ stream, ...result, used: 0 });
       }
     }
-    rows.sort((x, y) => y.at - x.at || y.id.localeCompare(x.id));
-    return { rows: rows.slice(0, want), more: want < VIEW_MAX && (more || rows.length > want) };
+    const merged = sources.flatMap((source) => source.items.map((item) => ({ item, source })));
+    // A stable sort keeps equal timestamps in component order inside each stream.
+    for (const { item, source } of merged.sort((x,y) => y.item.at - x.item.at).slice(0,pageSize)) {
+      source.used++;
+      rows.push(item);
+    }
+    const streams: FolderStream[] = [];
+    for (const { stream, items, next, used } of sources) {
+      if (used === items.length) {
+        if (next) streams.push({ ...stream, cursor: next });
+      } else if (!used) streams.push(stream);
+      else {
+        const partial = read(stream, used);
+        if (partial.next) streams.push({ ...stream, cursor: partial.next });
+      }
+    }
+    return { rows, more: streams.length > 0, ...(streams.length ? { after: { mailbox: "", cursor: null, streams } } : {}) };
   },
 });

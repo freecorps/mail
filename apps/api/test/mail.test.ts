@@ -1490,6 +1490,20 @@ describe("mail app", () => {
     await mu("inbox:deleteTag", { tagId:tag }, "eva");
   });
 
+  it("continues a merged global folder across mailboxes without losing the tail of a partially consumed range", async () => {
+    await stateSetup();
+    const a = await threadIn("ea", "Folder older");
+    const b = await threadIn("eb", "Folder middle");
+    const c = await threadIn("ea", "Folder newer");
+    const first = await q("inbox:folder", {kind:"unassigned",limit:2}, "eva");
+    expect(first.rows.map((r: {id:string})=>r.id)).toEqual([c,b]);
+    expect(first.more).toBe(true);
+    const second = await q("inbox:folder", {kind:"unassigned",limit:2,after:first.after}, "eva");
+    expect(second.rows[0].id).toBe(a);
+    const forged = { ...first.after, streams:[{mailbox:"eb",status:"open",cursor:null}] };
+    expect((await q("inbox:folder", {kind:"unassigned",after:forged}, "edu")).rows).toEqual([]);
+  });
+
   it("lib:maintain: the email component's own cron (hasUnread backfill, overdue snoozes) runs with the app's", async () => {
     const crons = composeApp({ schema, functions, app, http }).crons;
     expect(JSON.stringify(crons)).toContain("lib:maintain");

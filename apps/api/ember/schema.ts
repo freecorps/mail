@@ -180,13 +180,13 @@ export default defineSchema({
       .index("by_at", ["at"]),
 
     // ---- spam filter (ember/spam.ts)
-    /** Learned words: how many messages trained as spam and as ham had each token. */
     // Coalesce repeated relabels of the same message before its vocabulary is updated.
     trainingQueue: defineTable({
       messageId: v.string(),
       previous: v.union(v.literal("spam"), v.literal("ham"), v.null()),
       next: v.union(v.literal("spam"), v.literal("ham"), v.null()),
     }).index("by_message", ["messageId"]),
+    /** Learned words: how many messages trained as spam and as ham had each token. */
     spamTokens: defineTable({ token: v.string(), spam: v.number(), ham: v.number() }).index("by_token", ["token"]),
     /** What a message was trained as (`spam` | `ham`), so it counts once and a change of mind moves it. */
     spamTrained: defineTable({ messageId: v.string(), as: v.string(), at: v.number() }).index("by_message", ["messageId"]),
