@@ -57,6 +57,7 @@ export interface SidebarProps {
   onSelect: (name: string) => void;
   onFolder: (name: string, folder: Folder) => void;
   onCompose: () => void;
+  onAccount: () => void;
   onShortcuts: () => void;
   onGlobal: (kind: MailFolder) => void;
   onPalette: () => void;
@@ -216,7 +217,7 @@ function Full(p: SidebarProps) {
         </div>
       )}
       <div className="shrink-0 border-t p-2">
-        <AccountMenu me={p.me} onShortcuts={p.onShortcuts} onAdmin={p.onAdmin} />
+        <AccountMenu onAccount={p.onAccount} me={p.me} onShortcuts={p.onShortcuts} onAdmin={p.onAdmin} />
       </div>
     </aside>
   );
@@ -439,7 +440,7 @@ function Rail(p: SidebarProps) {
         </Hint>
       )}
       <div className="mt-1 border-t pt-2">
-        <AccountMenu me={p.me} onShortcuts={p.onShortcuts} onAdmin={p.onAdmin} compact />
+        <AccountMenu onAccount={p.onAccount} me={p.me} onShortcuts={p.onShortcuts} onAdmin={p.onAdmin} compact />
       </div>
     </aside>
   );

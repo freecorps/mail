@@ -1,4 +1,5 @@
 import {
+  UserRound,
   ChevronsUpDown,
   Keyboard,
   Languages,
@@ -35,11 +36,13 @@ import type { Locale } from "@/i18n/strings";
 
 export function AccountMenu({
   me,
+  onAccount,
   onShortcuts,
   onAdmin,
   compact = false,
 }: {
   me: Extract<Me, { member: true }>;
+  onAccount: () => void;
   onShortcuts: () => void;
   onAdmin?: () => void;
   /** Just the avatar (the sidebar's icon rail). */
@@ -149,6 +152,10 @@ export function AccountMenu({
             {t("admin.open")}
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem onSelect={onAccount}>
+          <UserRound aria-hidden="true" />
+          {t("account.profile")}
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={onShortcuts}>
           <Keyboard aria-hidden="true" />
           {t("account.shortcuts")}

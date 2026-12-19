@@ -1438,6 +1438,17 @@ describe("mail app", () => {
   const refused = async (kind: "query" | "mutation", fn: string, args: unknown, who: string) => (await call(kind, fn, args, `user:${who}`)).error?.message as string | undefined;
   const subjects = (v: { page: any[] }) => v.page.map((t) => t.subject);
 
+  it("changes only the signed-in member's inbox name", async () => {
+    await stateSetup();
+    expect((await admin.inbox.addMember({ user_id: "profile-user", name: "Original", mailboxes: [] })).error).toBeNull();
+    const before = await q("inbox:me", {}, "edu");
+    await mu("inbox:setDisplayName", { name: "  Eva Silva  " }, "profile-user");
+    expect((await q("inbox:me", {}, "profile-user")).name).toBe("Eva Silva");
+    expect(await q("inbox:me", {}, "edu")).toEqual(before);
+    expect(await refused("mutation", "inbox:setDisplayName", { name: "A\nB" }, "profile-user")).toMatch(/invalid display/);
+    expect(await refused("mutation", "inbox:setDisplayName", { name: "A" }, "stranger")).toMatch(/not a member/);
+  });
+
   it("lib:maintain: the email component's own cron (hasUnread backfill, overdue snoozes) runs with the app's", async () => {
     const crons = composeApp({ schema, functions, app, http }).crons;
     expect(JSON.stringify(crons)).toContain("lib:maintain");
