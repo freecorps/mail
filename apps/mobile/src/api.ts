@@ -342,6 +342,7 @@ export const api = {
     view: q<"query", ViewArgs, ViewPage>("inbox:view"),
     views: q<"query", Record<string, never>, ViewCounts>("inbox:views"),
     thread: q<"query", { threadId: string }, ThreadDetail>("inbox:thread"),
+    searchPage: q<"query", import("@freecorps/mail-core").SearchPageArgs, import("@freecorps/mail-core").SearchPage<SearchHit>>("inbox:searchPage"),
     search: q<"query", { query: string; mailbox?: string }, SearchHit[]>("inbox:search"),
     folder: q<"query", FolderArgs, FolderResult>("inbox:folder"),
     contacts: q<"query", Record<string, never>, ContactData>("inbox:contacts"),

@@ -346,6 +346,9 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
   const header = (
     <View>
       <ConnectionBanner />
+      {searchOnly && !vm.searching ? <View style={styles.note}><ThemedText variant="footnote" tone="secondary">{t("threads.operators")}</ThemedText></View> : null}
+      {vm.searchPrev ? <NativeButton label={t("folders.previous")} onPress={vm.searchPrev} /> : null}
+      {vm.searchNext ? <NativeButton label={t("folders.scan")} onPress={vm.searchNext} /> : null}
       {!vm.searching && !editing ? <ListFilters<ThreadFilter> {...filterProps} /> : null}
       {vm.searching && vm.source !== "server" && (
         <View style={styles.note}>

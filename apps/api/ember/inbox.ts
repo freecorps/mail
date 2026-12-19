@@ -79,7 +79,7 @@ function threadOf(ctx: QueryCtx, threadId: string) {
 // reaches the customer. The thread's message keeps every file either way.
 
 /** Bytes sent as MIME attachments per email (the rest become links): well under providers' ~25 MB messages. */
-import { ATTACH_LIMIT, LINK_SEND_AHEAD_MS, LINK_TTL_S, type ContactData, type FolderResult, type FolderRow } from "@freecorps/mail-core";
+import { foldSearch, searchFilters, type SearchPage, ATTACH_LIMIT, LINK_SEND_AHEAD_MS, LINK_TTL_S, type ContactData, type FolderResult, type FolderRow } from "@freecorps/mail-core";
 export { ATTACH_LIMIT };
 /** The largest file a member may upload. */
 export const MAX_UPLOAD = 2 * 1024 ** 3;
@@ -457,6 +457,67 @@ export const original = query({
     const message = t.messages.find((msg) => msg._id === a.messageId);
     if (!message?.raw || message.direction !== "inbound") throw new Error("original not available");
     return ctx.storage.getUrl(message.raw, { download: "message.eml", expiresIn: 300 });
+  },
+});
+
+/** Walk a bounded page of authorized conversations for operators the component's full text index cannot express.
+ * Use mailbox and thread indexes first. The continuation is always checked against the current membership. */
+export const searchPage = query({
+  args: { query: v.string(), mailbox: v.optional(v.string()), after: v.optional(v.object({
+    mailbox: v.string(), cursor: v.union(v.string(), v.null()), snoozed: v.boolean(),
+  })) },
+  handler: (ctx, a): SearchPage<FunctionReturnType<EmailComponentApi["lib"]["search"]>[number]> => {
+    const viewer = member(ctx);
+    const boxes = memberMailboxes(ctx, viewer).filter((b) => !a.mailbox || b === a.mailbox).sort();
+    if (a.query.length > 1000) throw new EmberError("ValidationError", "query too long");
+    const f = searchFilters(a.query);
+    if (!f || !boxes.length) return { page: [] };
+    let index = a.after ? boxes.indexOf(a.after.mailbox) : 0;
+    if (index < 0) throw new EmberError("NotFound", "mailbox not found");
+    let cursor = a.after?.cursor ?? null;
+    let snoozed = a.after?.snoozed ?? false;
+    const page: FunctionReturnType<EmailComponentApi["lib"]["search"]> = [];
+    const assignee = f.assignee === "me" ? viewer.userId : f.assignee === "none" ? null : f.assignee;
+    let budget = 16;
+    for (let i = 0; i < 6 && budget > 0 && index < boxes.length; i++) {
+      const mailbox = boxes[index]!;
+      const tag = f.tag && tagsOf(ctx,[mailbox]).find((t) => t._id === f.tag || foldSearch(t.name) === foldSearch(f.tag!))?._id;
+      if (f.tag && !tag) { index++; cursor = null; snoozed = false; continue; }
+      const result: ThreadPage = ctx.runQuery(email.threads, {
+        mailbox, snoozed, ...(f.status ? { status: f.status } : {}),
+        ...(f.unread !== undefined ? { unread: f.unread } : {}),
+        ...(assignee !== undefined ? { assignee } : {}), ...(tag ? { tag } : {}),
+        paginationOpts: { numItems: budget, cursor },
+      });
+      budget -= result.page.length;
+      for (const row of result.page) {
+        if (row.mailbox !== mailbox) continue;
+        const detail = ctx.runQuery(email.thread, { threadId: toThreadId(row._id) });
+        if (!detail || detail.thread.mailbox !== mailbox) continue;
+        const message = detail.messages.findLast((msg) => {
+          if (!(msg.at >= f.after && msg.at < f.before) || (f.direction && msg.direction !== f.direction)) return false;
+          if (f.from && msg.from.email.toLowerCase() !== f.from) return false;
+          if (f.to && ![...msg.to,...msg.cc].some((addr) => addr.email.toLowerCase() === f.to)) return false;
+          if (f.attachment && !msg.attachments.some((file) => !file.inline || !file.contentId)) return false;
+          if (!f.terms.length) return true;
+          const text = foldSearch([msg.subject, msg.from.email, msg.from.name, msg.text, ...msg.attachments.map((file) => file.filename)].join(" "));
+          return f.terms.every((term) => text.includes(term));
+        });
+        if (!message) continue;
+        page.push({
+          threadId: row._id, messageId: message._id, mailbox, from: message.from, direction:message.direction,
+          subject:message.subject, snippet:message.snippet, at:message.at, status:row.status, unreadCount:row.unreadCount,
+          ...(row.assignee ? {assignee:row.assignee,assigneeName:row.assigneeName} : {}), tags:row.tags ?? [],
+          ...(row.snoozedUntil ? {snoozedUntil:row.snoozedUntil} : {}),
+        });
+      }
+      if (!result.isDone) {cursor = result.continueCursor;break;}
+      cursor=null;
+      if (snoozed) index++;
+      snoozed = !snoozed;
+    }
+    const mailbox = boxes[index];
+    return { page:page.sort((x,y) => y.at-x.at), ...(mailbox ? { after:{ mailbox, cursor, snoozed } } : {}) };
   },
 });
 

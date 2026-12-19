@@ -89,6 +89,7 @@ function RootStack() {
         <Stack.Protected guard={phase === "member"}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="saved-replies" options={{ ...list, headerShown: true }} />
+          <Stack.Screen name="contact" options={{ ...list, headerShown: true }} />
           <Stack.Screen name="folder" options={{ ...list, headerShown: true }} />
           <Stack.Screen name="thread/[threadId]" options={{ ...list, headerShown: true, headerLargeTitleEnabled: false, title: "" }} />
           {/* The full composer: a form sheet with detents on iOS (pull down to half to read the conversation), the

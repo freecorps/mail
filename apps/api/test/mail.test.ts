@@ -1473,6 +1473,23 @@ describe("mail app", () => {
     expect(await list("eva")).toEqual([]);
   });
 
+  it("search operators restrict both the matching message and the visible mailboxes", async () => {
+    await stateSetup();
+    const threadId = await threadIn("ea", "Teste Operador");
+    const tag = await mu("inbox:createTag", { mailbox:"ea", name:"Com ação" }, "eva");
+    await mu("inbox:addTag", {threadId, tag}, "eva");
+    await mu("inbox:assign", {threadId, userId:"eva"}, "eva");
+    const query = 'operador tag:"com acao" status:open assignee:me is:unread from:rita@user.test to:ea@acme.test has:attachment direction:inbound after:2020-01-01';
+    const rows = async (query:string, who = "eva") => (await q("inbox:searchPage", { query, mailbox:"ea" }, who)).page;
+    expect(await rows(query)).toMatchObject([{threadId}]);
+    expect(await rows(query, "eli")).toEqual([]);
+    expect(await rows(query, "edu")).toEqual([]);
+    expect(await rows(query+" before:2020-02-01")).toEqual([]);
+    expect(await rows(query.replace("direction:inbound","direction:outbound"))).toEqual([]);
+    expect(await refused("query","inbox:searchPage",{query,after:{mailbox:"eb",cursor:null,snoozed:false}},"edu")).toMatch(/not found/);
+    await mu("inbox:deleteTag", { tagId:tag }, "eva");
+  });
+
   it("lib:maintain: the email component's own cron (hasUnread backfill, overdue snoozes) runs with the app's", async () => {
     const crons = composeApp({ schema, functions, app, http }).crons;
     expect(JSON.stringify(crons)).toContain("lib:maintain");
