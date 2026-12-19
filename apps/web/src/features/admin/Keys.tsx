@@ -91,7 +91,7 @@ function CreateKey({ onClose }: { onClose: () => void }) {
   const ids = { name: useId(), permission: useId(), project: useId(), domain: useId(), token: useId() };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent closeLabel={t("common.close")} className="sm:max-w-md">
         {token ? (
           <div className="grid gap-4">
             <DialogHeader>

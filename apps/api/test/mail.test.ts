@@ -428,6 +428,9 @@ describe("mail app", () => {
 
     const scheduled = await call("mutation", "inbox:reply", { threadId: t._id, text: "Private", sendAt: Date.now() + 3600000 }, "user:wolf");
     const id = scheduled.value.emailId;
+    const scheduledIds = async (user: string) => (await call("query", "inbox:folder", { kind: "scheduled" }, "user:" + user)).value.rows.map((row: { id: string }) => row.id);
+    expect(await scheduledIds("wolf")).toContain(id);
+    expect(await scheduledIds("heitor")).not.toContain(id);
     expect((await admin.emails.list({ project: "mailbox:wolf" })).error?.statusCode).toBe(403);
     expect((await admin.emails.get(id)).error?.statusCode).toBe(403);
     expect((await admin.emails.events(id)).error?.statusCode).toBe(403);
@@ -435,6 +438,7 @@ describe("mail app", () => {
     expect((await admin.apiKeys.create({ name: "private", project: "mailbox:wolf" })).error?.statusCode).toBe(422);
     expect((await call("mutation", "inbox:cancelScheduled", { emailId: id }, "user:wolf")).value.ok).toBe(true);
 
+    expect(await scheduledIds("wolf")).not.toContain(id);
     // Shared again (owner: null): back to admins and its members (none), and the admin sees it.
     expect((await admin.inbox.upsertMailbox({ name: "wolf", address: "wolf@acme.test", owner: null })).error).toBeNull();
     expect(await names("heitor")).toEqual(["heitor*", "privacy", "support", "wolf"]);
@@ -754,6 +758,10 @@ describe("mail app", () => {
     expect((await call("action", "console:server", {}, "user:wolf")).error.message).toMatch(/admins only/);
     expect((await admin.inbox.addMember({ user_id: "root-1", name: "Root", admin: true })).error).toBeNull();
 
+    expect((await call("query", "console:auditLog", { cursor: null }, "user:wolf")).error.message).toMatch(/admins only/);
+    const log = (await as("query", "auditLog", { cursor: null })).value;
+    expect(log.page.length).toBeGreaterThan(0);
+    expect(log.page.every((row: any) => !("diff" in row || "data" in row))).toBe(true);
     const server = (await as("action", "server")).value;
     expect(server).toMatchObject({ project: "mail", env: "test", manageDomains: true });
     expect((await as("query", "overview")).value).toMatchObject({ domains: expect.any(Number), mailboxes: expect.any(Number), personalMailboxes: expect.any(Number) });
@@ -1061,6 +1069,8 @@ describe("mail app", () => {
     const view = async (who: string, args: Record<string, unknown>) => (await call("query", "inbox:view", args, `user:${who}`)).value as { page: any[]; isDone: boolean; partial: boolean };
     const keys = (v: { page: any[] }) => v.page.map((t) => t.subject.slice(5));
 
+    const unassigned = (await call("query", "inbox:folder", { kind: "unassigned" }, "user:lia")).value;
+    expect(unassigned.rows.map((r: { id: string }) => r.id).sort()).toEqual([ids.a1, ids.a2, ids.b1, ids.a3, ids.b2].sort());
     const batch = (threadIds: string[], read: boolean) => call("mutation", "inbox:bulkMarkRead", { threadIds, read }, "user:lia");
     expect((await batch([ids.a1!, ids.p2!], true)).error.message).toMatch(/no access/);
     expect((await view("lia", { view: "unread" })).page.some((t) => t._id === ids.a1)).toBe(true);

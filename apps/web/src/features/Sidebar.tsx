@@ -2,7 +2,21 @@
 // mailboxes, with Sent and Spam (when it has any) under the current one; admin and the account menu at the bottom.
 // "Search or go to…" opens the ⌘K palette. Collapsed, it is an icon rail (52px) with the same destinations behind
 // tooltips. Collapsing is instant: `[` toggles it, and keyboard actions are never animated.
-import { PanelLeftClose, PanelLeftOpen, PenSquare, Search, Send, Settings, Settings2, ShieldAlert, type LucideIcon } from "lucide-react";
+import { FOLDERS, type MailFolder } from "@freecorps/mail-core";
+import {
+  FilePen,
+  CalendarClock,
+  UserRoundMinus,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PenSquare,
+  Search,
+  Send,
+  Settings,
+  Settings2,
+  ShieldAlert,
+  type LucideIcon,
+} from "lucide-react";
 import { TagDot } from "@/components/TagChip";
 import { Kbd } from "@/components/Kbd";
 import { Logo } from "@/components/Logo";
@@ -44,12 +58,14 @@ export interface SidebarProps {
   onFolder: (name: string, folder: Folder) => void;
   onCompose: () => void;
   onShortcuts: () => void;
+  onGlobal: (kind: MailFolder) => void;
   onPalette: () => void;
   /** Shown as the icon rail. */
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
 }
 
+const folderIcons = { drafts: FilePen, scheduled: CalendarClock, unassigned: UserRoundMinus, sent: Send, spam: ShieldAlert };
 export function Sidebar(p: SidebarProps) {
   return p.collapsed ? <Rail {...p} /> : <Full {...p} />;
 }
@@ -127,6 +143,11 @@ function Full(p: SidebarProps) {
                 active={cur.view(v)}
                 onClick={() => p.onView(v)}
               />
+            </li>
+          ))}
+          {FOLDERS.map((kind) => (
+            <li key={kind}>
+              <NavItem icon={folderIcons[kind]} label={t(`folders.${kind}`)} active={false} onClick={() => p.onGlobal(kind)} />
             </li>
           ))}
         </ul>
@@ -364,6 +385,17 @@ function Rail(p: SidebarProps) {
           return (
             <Hint key={v} label={count ? `${label} (${count})` : label}>
               <RailButton active={cur.view(v)} label={count ? `${label}, ${count}` : label} dot={false} onClick={() => p.onView(v)}>
+                <Icon aria-hidden="true" className="size-4" />
+              </RailButton>
+            </Hint>
+          );
+        })}
+        {FOLDERS.map((kind) => {
+          const Icon = folderIcons[kind];
+          const label = t(`folders.${kind}`);
+          return (
+            <Hint key={kind} label={label}>
+              <RailButton active={false} label={label} dot={false} onClick={() => p.onGlobal(kind)}>
                 <Icon aria-hidden="true" className="size-4" />
               </RailButton>
             </Hint>

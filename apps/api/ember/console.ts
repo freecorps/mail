@@ -3,6 +3,7 @@
 // keys, mailboxes, members, sent emails, suppressions, webhooks), with one rule the HTTP API also keeps: a personal mailbox
 // (ember/access.ts) stays its owner's business. Admins see that it exists and who owns it, never its counts, its
 // sent emails or its suppressions.
+import { Audit } from "@freecorps/ember-audit";
 import { PushNotifications } from "@freecorps/ember-push";
 import { v } from "@freecorps/ember-server";
 import { action, components, internalQuery, mutation, query, type DatabaseReader, type QueryCtx } from "./_generated/server";
@@ -496,5 +497,20 @@ export const redeliverWebhook = mutation({
   handler: (ctx, a) => {
     adminOf(ctx);
     return ctx.runMutation(internal.webhooks.redeliver, a);
+  },
+});
+
+// Only metadata leaves the service. Audit diffs can include identities and operational configuration.
+export const auditLog = query({
+  args: { cursor: v.union(v.string(), v.null()) },
+  handler: (ctx, { cursor }) => {
+    adminOf(ctx);
+    const result = new Audit(components.audit).list(ctx, { paginationOpts: { numItems: 50, cursor } });
+    return {
+      page: result.page.map(({ _id, actor, at, table, op, docId, diff }) => ({
+        _id, actor, at, table, op, docId, fields: Object.keys(diff ?? {}),
+      })),
+      next: result.isDone ? null : result.continueCursor,
+    };
   },
 });
