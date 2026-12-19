@@ -88,6 +88,7 @@ function RootStack() {
       <Stack screenOptions={{ headerShown: false, ...header }}>
         <Stack.Protected guard={phase === "member"}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="access-requests" options={{ ...list, headerShown: true }} />
           <Stack.Screen name="saved-replies" options={{ ...list, headerShown: true }} />
           <Stack.Screen name="contact" options={{ ...list, headerShown: true }} />
           <Stack.Screen name="folder" options={{ ...list, headerShown: true }} />

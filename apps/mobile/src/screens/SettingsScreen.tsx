@@ -3,7 +3,8 @@
 // destructive native button behind the system confirmation alert.
 import { Button, FieldGroup, ListItem, Picker, Switch, Text } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
-import { useConnectionState } from "@freecorps/ember-react-native";
+import { api } from "../api";
+import { useConnectionState, useQuery } from "@freecorps/ember-react-native";
 import { router } from "expo-router";
 import { Alert } from "react-native";
 import { Icons } from "../components/icons";
@@ -21,6 +22,7 @@ export function SettingsScreen() {
   const colors = useColors();
   const { t } = useI18n();
   const c = useConnectionState();
+  const me = useQuery(api.inbox.me, {});
   const session = useSession();
   const lock = useDeviceLock();
   const user = session.auth.user;
@@ -88,6 +90,9 @@ export function SettingsScreen() {
     <BrandHost style={{ flex: 1 }}>
       <FieldGroup>
         <FieldGroup.Section title={t("settings.account")}>
+          {me?.admin ? <ListItem trailing={disclosure(colors.tertiaryText)} onPress={() => router.push("/access-requests")}>
+            <Text>{t("requests.title")}</Text>
+          </ListItem> : null}
           <Switch label={t("lock.enable")} value={lock.enabled} onValueChange={lock.change} />
           <ListItem leading={<NativeIcon icon={Icons.account} color={colors.tint} />} supportingText={user?.name ? user.email : undefined}>
             <Text>{user?.name ?? user?.email ?? "—"}</Text>

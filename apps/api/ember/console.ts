@@ -7,7 +7,7 @@ import { Audit } from "@freecorps/ember-audit";
 import { PushNotifications } from "@freecorps/ember-push";
 import { v } from "@freecorps/ember-server";
 import { action, components, internalQuery, mutation, query, type DatabaseReader, type QueryCtx } from "./_generated/server";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { isDomainName } from "@freecorps/ember-email/cloudflare";
 import { newToken, sha256Hex } from "../src/api.ts";
 import { newSecret } from "../src/webhooks.ts";
@@ -253,6 +253,34 @@ export const members = query({
       members: r.data.map((m) => ({ userId: m.user_id, name: m.name, mailboxes: m.mailboxes, admin: m.admin, personalMailbox: m.personal_mailbox })),
       requests: r.requests.map((q) => ({ userId: q.user_id, email: q.email, name: q.name, requestedAt: Date.parse(q.requested_at) })),
     };
+  },
+});
+
+/** Only pending requests, without the full member directory. */
+export const pendingAccess = query({
+  args: {},
+  handler: (ctx) => {
+    adminOf(ctx);
+    return ctx.db.query("accessRequests").collect().sort((a, b) => b.at - a.at)
+      .map(({ _id, userId, email, name }) => ({ id: _id, userId, email: email ?? null, name: name ?? null }));
+  },
+});
+
+/** Bind the decision to the request and identity shown, even across dismissals and reapplications. */
+export const decideAccess = mutation({
+  args: { id: v.id("accessRequests"), email: v.union(v.string(), v.null()), mailboxes: v.union(v.array(v.string()), v.null()) },
+  handler: (ctx, a): boolean => {
+    adminOf(ctx);
+    const request = ctx.db.get(a.id);
+    if (!request || (request.email ?? null) !== a.email) throw new Error("request changed");
+    if (a.mailboxes === null) ctx.db.delete(request._id);
+    else {
+      if (!a.mailboxes.length) throw new Error("select a shared mailbox");
+      const userId = request.userId;
+      if (ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", userId)).first()) throw new Error("already a member");
+      ctx.runMutation(api.console.saveMember, { userId, mailboxes: a.mailboxes });
+    }
+    return true;
   },
 });
 

@@ -791,6 +791,22 @@ describe("mail app", () => {
     expect((await as("mutation", "saveMailbox", { name: "sales", address: "sales@acme.test", retention: null, displayName: null })).ok).toBe(true);
     expect((await as("query", "mailboxes")).value.find((b: any) => b.name === "sales")).toMatchObject({ displayName: null, retention: null });
 
+    const applicant = "user:pending-1|applicant@acme.test|Applicant";
+    await call("mutation", "inbox:requestAccess", {}, applicant);
+    const pending = (await as("query", "pendingAccess")).value.find((r: any) => r.userId === "pending-1");
+    const decision = { id: pending.id, email: pending.email, mailboxes: ["sales"] };
+    expect((await call("mutation", "console:decideAccess", decision, applicant)).error).toBeTruthy();
+    expect((await as("mutation", "decideAccess", { ...decision, email: null })).error.message).toMatch(/changed/);
+    expect((await as("mutation", "decideAccess", { ...decision, mailboxes: ["wolf"] })).error.message).toMatch(/personal mailbox/);
+    expect((await as("mutation", "decideAccess", { ...decision, mailboxes: null })).value).toBe(true);
+    await call("mutation", "inbox:requestAccess", {}, applicant);
+    expect((await as("mutation", "decideAccess", decision)).error.message).toMatch(/changed/);
+    const next = (await as("query", "pendingAccess")).value.find((r: any) => r.userId === "pending-1");
+    expect((await as("mutation", "decideAccess", { ...decision, id: next.id })).value).toBe(true);
+    expect((await as("mutation", "decideAccess", { ...decision, id: next.id })).error.message).toMatch(/changed/);
+    expect((await as("query", "members")).value.members.find((m: any) => m.userId === "pending-1")).toMatchObject({ mailboxes: ["sales"], admin: false });
+    await as("mutation", "removeMember", { userId: "pending-1" });
+
     // Members: grant shared mailboxes only; no self-demotion or self-removal; an owner of a personal mailbox stays.
     expect((await as("mutation", "saveMember", { userId: "new-1", mailboxes: ["sales"] })).ok).toBe(true);
     expect((await as("query", "members")).value.members.find((m: any) => m.userId === "new-1")).toMatchObject({ mailboxes: ["sales"], admin: false });
