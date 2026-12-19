@@ -7,6 +7,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -99,6 +100,7 @@ export function ThreadView({
   onNext,
   showBack = false,
   composerRef,
+  actionRef,
   onOpenThread,
   admin = false,
 }: {
@@ -112,6 +114,7 @@ export function ThreadView({
   /** The signed-in member is an admin: they may delete a shared mailbox's conversation. */
   admin?: boolean;
   composerRef: RefObject<ComposerHandle | null>;
+  actionRef?: RefObject<((action: "assign" | "forward") => void) | null>;
   /** Opens another thread (a forwarded message's new conversation, an earlier conversation of the contact). */
   onOpenThread?: (threadId: string) => void;
 }) {
@@ -243,6 +246,17 @@ export function ThreadView({
     });
     if (!opened) toast(t("compose.tooMany"));
   };
+
+  const [assignOpen, setAssignOpen] = useState(false);
+  useImperativeHandle(actionRef, () => (action) => {
+    if (!loaded) return;
+    if (action === "assign") {
+      if (shared) setAssignOpen(true);
+      return;
+    }
+    const last = vm.items.findLast((item) => !item.pending && item.message.direction !== "note");
+    if (last) forward(last.message);
+  });
 
   // Opens at the top of the latest message (a long email starts where it starts), and keeps it there while frames
   // above load and grow, until the reader scrolls. After that, new messages follow only while the reader is at the
@@ -456,7 +470,14 @@ export function ThreadView({
               </span>
               <StatusMenu status={th.status} onPick={(s) => actions.setStatus(target, s)} />
               {!personal && (
-                <AssigneeMenu mailbox={th.mailbox} assignee={th.assignee ?? null} name={th.assigneeName ?? null} onAssign={vm.assign} />
+                <AssigneeMenu
+                  open={assignOpen}
+                  onOpenChange={setAssignOpen}
+                  mailbox={th.mailbox}
+                  assignee={th.assignee ?? null}
+                  name={th.assigneeName ?? null}
+                  onAssign={vm.assign}
+                />
               )}
               {(allTags ? tags : tags.slice(0, HEADER_TAGS)).map((x) => (
                 <TagChip key={x._id} tag={x} className="h-6" onRemove={() => tagActions.toggle([{ threadId, tags: th.tags ?? [] }], x)} />
@@ -689,6 +710,8 @@ function StatusMenu({ status, onPick }: { status: ThreadStatus; onPick: (s: Thre
 
 /** The assignee as a pill (mini monogram and name, or "Sem responsável") that opens the members of the mailbox. */
 function AssigneeMenu({
+  open,
+  onOpenChange,
   mailbox,
   assignee,
   name,
@@ -697,12 +720,15 @@ function AssigneeMenu({
   mailbox: string;
   assignee: string | null;
   name: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   onAssign: (userId: string | null) => void;
 }) {
   const { t } = useI18n();
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
+        aria-keyshortcuts="a"
         aria-label={`${t("thread.assign")}: ${name ?? t("thread.unassigned")}`}
         className="pressable inline-flex h-6 max-w-48 min-w-0 items-center gap-1.5 rounded-full border pr-2 pl-1 text-xs font-medium text-foreground hover:bg-accent data-[state=open]:bg-accent"
       >

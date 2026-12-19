@@ -45,6 +45,9 @@ describe("mobile formatting", () => {
     expect(editableFormat(raw, html)).toBe(true);
     expect(editableFormat(raw, "<p>Original da web</p>")).toBe(false);
   });
+  it("does not swallow a following link after a literal underscore", () => {
+    expect(formattedBody("ticket_id [doc](https://example.org/a_b) _ok_")).toBe('<p>ticket_id <a href="https://example.org/a_b">doc</a> <em>ok</em></p>');
+  });
   it("escapes HTML and introduces links only for absolute HTTPS addresses without credentials", () => {
     expect(formattedBody("[A&B](https://example.org/?x=1&y=2)")).toContain('<a href="https://example.org/?x=1&amp;y=2">A&amp;B</a>');
     const html = formattedBody('**<img src=x>** [a](javascript:test) [b](https://aa@host.test) [c](http://host.test) a_b_c');
