@@ -38,6 +38,8 @@ export const Icons = {
   assign: icon("person.badge.plus", "person_add"),
   unassign: icon("person.badge.minus", "person_remove"),
   archive: icon("archivebox", "archive"),
+  starred: icon("star", "star"),
+  pinned: icon("pin", "push_pin"),
   spam: icon("xmark.bin", "report"),
   notSpam: icon("tray.and.arrow.up", "move_to_inbox"),
   block: icon("hand.raised", "block"),

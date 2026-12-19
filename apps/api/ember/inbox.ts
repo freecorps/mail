@@ -417,7 +417,31 @@ function withDelivery(ctx: QueryCtx, t: NonNullable<FunctionReturnType<typeof em
   return { ...t, messages };
 }
 
-export const thread = query({ args: { threadId: v.string() }, handler: (ctx, a) => withDelivery(ctx, threadOf(ctx, a.threadId).t) });
+function marksOf(ctx: QueryCtx, userId: string, threadId: string) {
+  return ctx.db.query("bookmarks").withIndex("by_thread_user", (q) => q.eq("threadId", threadId).eq("userId", userId)).collect();
+}
+
+const markKind = v.union(v.literal("starred"), v.literal("pinned"));
+export const setMark = mutation({
+  args: { threadId: v.string(), kind: markKind, enabled: v.boolean() },
+  handler: (ctx, a) => {
+    const { t, m } = threadOf(ctx, a.threadId);
+    const found = marksOf(ctx, m.userId, a.threadId).find((b) => b.kind === a.kind);
+    if (!a.enabled && found) ctx.db.delete(found._id);
+    if (a.enabled && !found) ctx.db.insert("bookmarks", {
+      threadId: a.threadId, userId: m.userId, kind: a.kind, mailbox: t.thread.mailbox, subject: t.thread.subject, at: ctx.now,
+    });
+    return null;
+  },
+});
+
+export const thread = query({
+  args: { threadId: v.string() },
+  handler: (ctx, a) => {
+    const { t, m } = threadOf(ctx, a.threadId);
+    return { ...withDelivery(ctx, t), marks: marksOf(ctx, m.userId, a.threadId).map((b) => b.kind) };
+  },
+});
 
 /** Issue one short-lived download only after resolving the message inside an accessible conversation. */
 export const original = query({
@@ -670,8 +694,13 @@ export const keyStatus = internalMutation({
   handler: (ctx, a) => updateStatus(ctx, sharedThread(ctx, a.threadId), a.status, a.author),
 });
 
-function removeThread(ctx: MutationCtx, threadId: string) {
+function clearThreadState(ctx: MutationCtx, threadId: string) {
+  for (const b of ctx.db.query("bookmarks").withIndex("by_thread_user", (q) => q.eq("threadId", threadId)).collect()) ctx.db.delete(b._id);
   for (const d of ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", threadId)).collect()) ctx.db.delete(d._id);
+}
+
+function removeThread(ctx: MutationCtx, threadId: string) {
+  clearThreadState(ctx, threadId);
   return ctx.runMutation(email.deleteThread, { threadId }) as { deleted: boolean; canceled?: number };
 }
 
@@ -1379,7 +1408,7 @@ function cancelPending(ctx: MutationCtx, emailId: string, mailbox?: string) {
   // Only a thread's mail, of a mailbox the member sees (an API key's email, or another mailbox's, is not theirs).
   if (!t || (mailbox !== undefined && t.thread.mailbox !== mailbox) || !canSee(ctx.db, m, t.thread.mailbox)) throw new Error("email not found");
   const r = ctx.runMutation(email.cancelScheduled, { emailId, author: m.userId }) as { ok: boolean; status: string; messageId?: string; threadDeleted?: boolean };
-  if (r.threadDeleted) for (const d of ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", e!.threadId!)).collect()) ctx.db.delete(d._id);
+  if (r.threadDeleted && e?.threadId) clearThreadState(ctx, e.threadId);
   return r;
 }
 
@@ -1602,15 +1631,28 @@ export const bulkDelete = mutation({
 /** Global folders, projected for both clients. A cursor never grants access to a mailbox. */
 export const folder = query({
   args: {
-    kind: v.union(v.literal("scheduled"), v.literal("sent"), v.literal("spam"), v.literal("unassigned")),
+    kind: v.union(markKind, v.literal("scheduled"), v.literal("sent"), v.literal("spam"), v.literal("unassigned")),
     limit: v.optional(v.number()),
     after: v.optional(v.object({ mailbox: v.string(), cursor: v.union(v.string(), v.null()) })),
   },
   handler: (ctx, a): FolderResult => {
-    const boxes = memberMailboxes(ctx, member(ctx)).sort();
+    const viewer = member(ctx);
+    const boxes = memberMailboxes(ctx, viewer).sort();
     const want = Math.max(1, Math.min(VIEW_MAX, Math.trunc(a.limit ?? 30)));
     const rows: FolderRow[] = [];
     let more = false;
+    if (a.kind === "starred" || a.kind === "pinned") {
+      const kind = a.kind;
+      const accessible = new Set(boxes);
+      const page = ctx.db.query("bookmarks").withIndex("by_user_kind", (q) => q.eq("userId", viewer.userId).eq("kind", kind))
+        .order("desc").paginate({ numItems: want, cursor: a.after?.cursor ?? null });
+      for (const b of page.page) {
+        if (b.userId === viewer.userId && b.kind === kind && accessible.has(b.mailbox)) {
+          rows.push({ id: b.threadId, threadId: b.threadId, mailbox: b.mailbox, subject: b.subject, at: b.at });
+        }
+      }
+      return { rows, more: !page.isDone, ...(page.isDone ? {} : { after: { mailbox: "", cursor: page.continueCursor } }) };
+    }
     if (a.kind === "scheduled") {
       // Includes sends created before this view existed. Scan bounded windows of the component's project index.
       let index = a.after ? boxes.indexOf(a.after.mailbox) : 0;

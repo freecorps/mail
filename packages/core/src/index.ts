@@ -11,7 +11,9 @@ export const ATTACH_LIMIT = 10 * 1024 * 1024;
 export const LINK_TTL_S = 7 * 86_400;
 export const LINK_SEND_AHEAD_MS = (LINK_TTL_S - 86_400) * 1000;
 
-export const FOLDERS = ["drafts", "scheduled", "unassigned", "sent", "spam"] as const;
+export type Mark = "starred" | "pinned";
+export type MarkArgs = { threadId: string; kind: Mark; enabled: boolean };
+export const FOLDERS = ["starred", "pinned", "drafts", "scheduled", "unassigned", "sent", "spam"] as const;
 export type MailFolder = (typeof FOLDERS)[number];
 export type FolderCursor = { mailbox: string; cursor: string | null };
 export type FolderArgs = { kind: Exclude<MailFolder, "drafts">; limit?: number; after?: FolderCursor };

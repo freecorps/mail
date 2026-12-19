@@ -128,6 +128,7 @@ export function useThread(threadId: string, { markOnOpen = true }: { markOnOpen?
     gone: s.status === "success" && s.value === null,
     source: (s.source ?? "server") as Source,
     thread,
+    marks: s.value?.marks ?? [],
     items,
     attachmentUrls: urls ?? {},
     online,

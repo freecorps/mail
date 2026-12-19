@@ -1453,6 +1453,26 @@ describe("mail app", () => {
     expect(await refused("mutation", "inbox:setDisplayName", { name: "A" }, "stranger")).toMatch(/not a member/);
   });
 
+  it("stars and pins are private, idempotent, scoped to visible mailboxes and removed with the conversation", async () => {
+    await stateSetup();
+    const threadId = await threadIn("ea", "private bookmarks");
+    const personal = await threadIn("eia", "personal bookmarks");
+    const args = { threadId, kind: "starred", enabled: true };
+    await mu("inbox:setMark", args, "eva");
+    await mu("inbox:setMark", args, "eva");
+    await mu("inbox:setMark", { ...args, kind: "pinned" }, "eva");
+    const list = async (who: string) => (await q("inbox:folder", { kind: "starred" }, who)).rows;
+    expect(await list("eva")).toMatchObject([{ threadId }]);
+    expect(await list("edu")).toEqual([]);
+    expect((await q("inbox:thread", { threadId }, "edu")).marks).toEqual([]);
+    expect(await refused("mutation", "inbox:setMark", { ...args, threadId: personal }, "edu")).toMatch(/no access/);
+    await mu("inbox:setMark", { ...args, enabled: false }, "eva");
+    expect((await q("inbox:thread", { threadId }, "eva")).marks).toEqual(["pinned"]);
+    await mu("inbox:setMark", { ...args, threadId: personal }, "eva");
+    await mu("inbox:deleteThread", { threadId: personal }, "eva");
+    expect(await list("eva")).toEqual([]);
+  });
+
   it("lib:maintain: the email component's own cron (hasUnread backfill, overdue snoozes) runs with the app's", async () => {
     const crons = composeApp({ schema, functions, app, http }).crons;
     expect(JSON.stringify(crons)).toContain("lib:maintain");
