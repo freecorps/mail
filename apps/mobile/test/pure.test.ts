@@ -7,7 +7,7 @@ import type { PendingMutationRecord } from "@freecorps/ember-client";
 import type { Mailbox, Page, Thread, ThreadDetail } from "../src/api";
 import { pickLocale, translate } from "../src/i18n/strings";
 import { bodyOf, HOSTILE_LEFTOVER, HOSTILE_SAMPLES, SAFE_SAMPLES } from "@freecorps/mail-email-html/test-samples";
-import { buildEmailDocument, contentSecurityPolicy, hasRemoteImages, HEIGHT_PROBE, isExternalLink, isInitialLoad, resolveCid, sanitizeEmailHtml } from "../src/lib/emailHtml";
+import { mailRecipient, buildEmailDocument, contentSecurityPolicy, hasRemoteImages, HEIGHT_PROBE, isExternalLink, isInitialLoad, resolveCid, sanitizeEmailHtml } from "../src/lib/emailHtml";
 import { fileSize, formatWhen, initials, parseRecipients } from "../src/lib/format";
 import { inboxOptimisticUpdates, isOptimisticId } from "../src/offline/optimistic";
 import { setReplicaUser } from "../src/offline/replica";
@@ -73,6 +73,10 @@ describe("email HTML", () => {
   });
 
   it("only the initial document loads in the WebView; taps on http(s)/mailto/tel go to the OS", () => {
+    expect(mailRecipient("mailto:a%2Bsupport@b.test?bcc=other@b.test")).toBe("a+support@b.test");
+    expect(mailRecipient("MAILTO:a@b.test%0d%0aBcc:other@b.test")).toBeNull();
+    expect(mailRecipient("mailto:x%zz@y.test")).toBeNull();
+    expect(mailRecipient("mailto:a@b.test,b@c.test")).toBeNull();
     expect(isInitialLoad("about:blank")).toBe(true);
     expect(isInitialLoad("https://evil.test")).toBe(false);
     expect(isExternalLink("https://acme.test")).toBe(true);

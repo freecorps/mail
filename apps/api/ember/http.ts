@@ -666,6 +666,7 @@ http.route({
   handler: route(async (ctx, request, p, url) => {
     need(p, "inbox");
     const [id, action] = tail(url, "/inbox/threads/");
+    if (!id) throw new ApiError(404, "not_found", "Thread not found");
     const b = await body<{ text?: string; status?: string; author?: string }>(request);
     const t = await ctx.runQuery(email.thread, { threadId: toThreadId(id ?? "") });
     if (!t) throw new ApiError(404, "not_found", "Thread not found");
@@ -674,7 +675,7 @@ http.route({
     if (action === "status") {
       const status = b.status;
       if (!isThreadStatus(status)) throw new ApiError(422, "validation_error", `status must be one of ${THREAD_STATUSES.join(", ")}`);
-      return json({ status: await ctx.runMutation(internal.inbox.keyStatus, { threadId: id!, status, author: `key:${p.keyId ?? "admin"}` }) });
+      return json({ status: await ctx.runMutation(internal.inbox.keyStatus, { threadId: id, status, author: `key:${p.keyId ?? "admin"}` }) });
     }
     if (action === "read") return json({ ok: await ctx.runMutation(email.markRead, { threadId: toThreadId(id ?? "") }) });
     throw new ApiError(404, "not_found", "Not found");
@@ -686,11 +687,11 @@ http.route({
   handler: route(async (ctx, _r, p, url) => {
     need(p);
     const [id, sub] = tail(url, "/inbox/threads/");
-    if (sub) throw new ApiError(404, "not_found", "Not found");
+    if (!id || sub) throw new ApiError(404, "not_found", "Not found");
     const t = await ctx.runQuery(email.thread, { threadId: toThreadId(id ?? "") });
     if (!t) throw new ApiError(404, "not_found", "Thread not found");
     notPersonal(await personalMailboxes(ctx), t.thread.mailbox);
-    return json({ object: "thread", id, ...(await ctx.runMutation(internal.inbox.keyDelete, { threadId: id! })) });
+    return json({ object: "thread", id, ...(await ctx.runMutation(internal.inbox.keyDelete, { threadId: id })) });
   }),
 });
 http.route({

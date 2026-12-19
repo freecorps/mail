@@ -2,6 +2,11 @@ import { defineSchema, defineTable, v } from "@freecorps/ember-server";
 
 export default defineSchema({
   tables: {
+    // Bounded projection of provider events. No message bodies or recipient lists.
+    deliveryMarkers: defineTable({
+      threadId: v.string(),
+      markers: v.array(v.object({ emailId: v.string(), status: v.string(), reason: v.union(v.string(), v.null()) })),
+    }).index("by_thread", ["threadId"]),
     // A private shortcut, per member. The mailbox permission is rechecked when listing.
     bookmarks: defineTable({
       userId: v.string(), threadId: v.string(), mailbox: v.string(), subject: v.string(),
@@ -176,6 +181,12 @@ export default defineSchema({
 
     // ---- spam filter (ember/spam.ts)
     /** Learned words: how many messages trained as spam and as ham had each token. */
+    // Coalesce repeated relabels of the same message before its vocabulary is updated.
+    trainingQueue: defineTable({
+      messageId: v.string(),
+      previous: v.union(v.literal("spam"), v.literal("ham"), v.null()),
+      next: v.union(v.literal("spam"), v.literal("ham"), v.null()),
+    }).index("by_message", ["messageId"]),
     spamTokens: defineTable({ token: v.string(), spam: v.number(), ham: v.number() }).index("by_token", ["token"]),
     /** What a message was trained as (`spam` | `ham`), so it counts once and a change of mind moves it. */
     spamTrained: defineTable({ messageId: v.string(), as: v.string(), at: v.number() }).index("by_message", ["messageId"]),

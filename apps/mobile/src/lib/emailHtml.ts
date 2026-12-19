@@ -58,6 +58,15 @@ export const HEIGHT_PROBE = `(function(){
 })(); true;`;
 
 /** Navigation requests the WebView may perform itself: only the initial string document. */
+/** Only one plain address. Never prefill blind recipients, headers or the message from untrusted mail. */
+export function mailRecipient(url: string): string | null {
+  if (!/^mailto:/i.test(url)) return null;
+  try {
+    const address = decodeURIComponent(url.slice(7).split(/[?#]/, 1)[0] ?? "");
+    return /^[^\s@<>,;:?\x00-\x1f]+@[^\s@<>,;:?\x00-\x1f]+\.[^\s@<>,;:?\x00-\x1f]+$/.test(address) ? address : null;
+  } catch { return null; }
+}
+
 export function isInitialLoad(url: string): boolean {
   return url === "about:blank" || url.startsWith("data:") || url === "" || url.startsWith("about:srcdoc");
 }

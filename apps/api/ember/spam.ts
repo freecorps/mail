@@ -10,7 +10,7 @@
 //
 // Env: SPAM_FILTER=off turns the filter off; SPAM_LOOKUPS=off keeps it local (no domain leaves the Worker).
 import { v } from "@freecorps/ember-server";
-import { components, internalAction, internalMutation, internalQuery, type DatabaseReader, type DatabaseWriter, type QueryCtx } from "./_generated/server";
+import { components, internalAction, internalMutation, internalQuery, type DatabaseReader, type DatabaseWriter, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { MAX_TOKENS, spamProbability, tokensOf, type TokenCounts } from "../src/spam/bayes.ts";
 import { orgDomain, SHARED_DOMAINS } from "../src/spam/domain.ts";
@@ -175,7 +175,7 @@ export function inboundOf(t: { messages?: ThreadMessage[] }, max = 3): ThreadMes
  * Trains `messages` as `as` (spam or ham), or forgets them (`null`): their words, the totals, and their sender's
  * address and domain history. A message already trained the same way is skipped; one trained the other way moves.
  */
-export function train(ctx: MCtx, messages: ThreadMessage[], as: "spam" | "ham" | null) {
+export function train(ctx: MutationCtx, messages: ThreadMessage[], as: "spam" | "ham" | null) {
   const db = ctx.db;
   const now = ctx.now ?? Date.now();
   for (const msg of messages) {
@@ -183,19 +183,18 @@ export function train(ctx: MCtx, messages: ThreadMessage[], as: "spam" | "ham" |
     if ((prev?.as ?? null) === as) continue;
     const fromEmail = msg.from?.email ?? msg.fromEmail;
     if (!fromEmail) continue;
-    const tokens = tokensOf({ subject: msg.subject ?? "", text: visibleText({ text: msg.text ?? "", ...(msg.html ? { html: msg.html } : {}) }), fromEmail, ...(msg.replyTo ? { replyTo: msg.replyTo.email } : {}), links: linksOf({ text: msg.text ?? "", ...(msg.html ? { html: msg.html } : {}) }) });
     // `spamTrained.as` is a plain string in the schema, written only as "spam" or "ham" (below): anything else counts
     // as never trained, so it is not taken back from the counts.
     const was = prev?.as === "spam" || prev?.as === "ham" ? prev.as : null;
     const change = { ...deltaOf(was, -1), ...deltaOf(as, +1) };
-    for (const t of tokens) {
-      const r = db.query("spamTokens").withIndex("by_token", (q) => q.eq("token", t)).first();
-      const spam = Math.max(0, (r?.spam ?? 0) + (change.spam ?? 0));
-      const ham = Math.max(0, (r?.ham ?? 0) + (change.ham ?? 0));
-      if (r) {
-        if (spam + ham === 0) db.delete(r._id);
-        else db.patch(r._id, { spam, ham });
-      } else if (spam + ham > 0) db.insert("spamTokens", { token: t, spam, ham });
+    // Reputation stays synchronous so the next inbound message sees the report. Word counts run outside
+    // the user mutation. An immediate undo updates the desired label of the same job, even for spam → ham.
+    const pending = db.query("trainingQueue").withIndex("by_message", (q) => q.eq("messageId", msg._id)).first();
+    if (pending) db.patch(pending._id, { next: as });
+    else {
+      const tokens = tokensOf({ subject: msg.subject ?? "", text: visibleText({ text: msg.text ?? "", ...(msg.html ? { html: msg.html } : {}) }), fromEmail, ...(msg.replyTo ? { replyTo: msg.replyTo.email } : {}), links: linksOf({ text: msg.text ?? "", ...(msg.html ? { html: msg.html } : {}) }) });
+      const id = db.insert("trainingQueue", { messageId: msg._id, previous: was, next: as });
+      ctx.scheduler.runAfter(0, internal.spam.learnWords, { id, tokens });
     }
     bump(db, TOTAL, change, now);
     bump(db, repKey(fromEmail), change, now);
@@ -206,6 +205,29 @@ export function train(ctx: MCtx, messages: ThreadMessage[], as: "spam" | "ham" |
     else db.insert("spamTrained", { messageId: msg._id, as, at: now });
   }
 }
+
+/** One atomic application per job. Replaying the job after commit is a no-op. */
+export const learnWords = internalMutation({
+  args: { id: v.id("trainingQueue"), tokens: v.array(v.string()) },
+  handler: (ctx, a): null => {
+    const db = ctx.db;
+    const pending = db.get(a.id);
+    if (!pending) return null;
+    db.delete(a.id);
+    if (pending.previous === pending.next) return null;
+    const change = { ...deltaOf(pending.previous, -1), ...deltaOf(pending.next, +1) };
+    for (const t of a.tokens) {
+      const r = db.query("spamTokens").withIndex("by_token", (q) => q.eq("token", t)).first();
+      const spam = Math.max(0, (r?.spam ?? 0) + (change.spam ?? 0));
+      const ham = Math.max(0, (r?.ham ?? 0) + (change.ham ?? 0));
+      if (r) {
+        if (spam + ham === 0) db.delete(r._id);
+        else db.patch(r._id, { spam, ham });
+      } else if (spam + ham > 0) db.insert("spamTokens", { token: t, spam, ham });
+    }
+    return null;
+  },
+});
 
 /** {spam: -1}, {ham: +1}... for a kind and a sign; nothing for null. */
 function deltaOf(kind: "spam" | "ham" | null, sign: number): { spam?: number; ham?: number } {
