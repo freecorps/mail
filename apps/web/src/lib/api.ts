@@ -268,7 +268,7 @@ export interface PresenceRow {
 }
 
 /** What a send takes on top of the composer's: when it goes (`sendAt`, ms, ≤ 366 days) and its blind copies. */
-export type SendExtras = { requestId?: string; sendAt?: number; bcc?: string[] };
+export type SendExtras = { replaceEmailId?: string; requestId?: string; sendAt?: number; bcc?: string[] };
 
 // ---------------------------------------------------------------------------------------------- composer (#38)
 
@@ -533,6 +533,7 @@ export const api = {
     contacts: q<"query", Record<string, never>, ContactData>("inbox:contacts"),
     recent: q<"query", { threads?: number }, { threads: Thread[]; messages: Message[] }>("inbox:recent"),
     members: q<"query", { mailbox: string }, Member[]>("inbox:members"),
+    original: q<"query", { threadId: string; messageId: string }, string | null>("inbox:original"),
     attachments: q<"query", { threadId: string }, Record<string, string | null>>("inbox:attachments"),
     reply: q<"mutation", { threadId: string; text: string; cc?: string[]; quoteHeader?: string } & ComposerArgs & SendExtras, SendResult>(
       "inbox:reply",
