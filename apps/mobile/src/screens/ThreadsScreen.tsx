@@ -125,6 +125,8 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
   const vm = useThreadList({ ...source, filter, query: debounced, searchOnly } as ListSource & { filter: ThreadFilter; query: string; searchOnly: boolean });
   const markRead = useMutation(api.inbox.markRead);
   const markUnread = useMutation(api.inbox.markUnread);
+  const bulkStatus = useMutation(api.inbox.bulkSetStatus);
+  const bulkRead = useMutation(api.inbox.bulkMarkRead);
   const setStatus = useMutation(api.inbox.setStatus);
   const reportSpam = useMutation(api.inbox.reportSpam);
   const notSpam = useMutation(api.inbox.notSpam);
@@ -167,7 +169,8 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
       archive: (rows) => {
         const records = archivable(rows);
         mark(records.map((r) => r.threadId));
-        for (const r of records) quiet(setStatus({ threadId: r.threadId, status: "closed" }));
+        if (records.length > 1) quiet(bulkStatus({ threadIds: records.map(r => r.threadId), status: "closed" }));
+        else for (const r of records) quiet(setStatus({ threadId: r.threadId, status: "closed" }));
         offerUndoArchive(t("undo.archived", { count: records.length }), records, (threadId, status) => quiet(setStatus({ threadId, status })));
       },
       unarchive: (row) => (mark([row.threadId]), quiet(setStatus({ threadId: row.threadId, status: "open" }))),
@@ -212,7 +215,7 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
         router.push({ pathname: "/assign", params: { threadId: first.threadId, threadIds: rows.map((r) => r.threadId).join(","), mailbox: first.mailbox, current } });
       },
     };
-  }, [t, c, prefs, keeps, personal, markRead, markUnread, setStatus, reportSpam, notSpam, removeRule, setRule, source, filter, tagIndex, snoozer]);
+  }, [t, c, prefs, keeps, personal, markRead, markUnread, bulkStatus, setStatus, reportSpam, notSpam, removeRule, setRule, source, filter, tagIndex, snoozer]);
 
   // ---- Edit mode -------------------------------------------------------------------------------------------------
   const [editing, setEditing] = useState(false);
@@ -468,7 +471,9 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
           onDone={stopEditing}
           onArchive={bulk(() => ops.archive(selectedRows))}
           onRead={bulk(() => {
-            for (const r of selectedRows) if (r.unread === (readTarget === "read")) ops.toggleRead(r);
+            const read = readTarget === "read";
+            const threadIds = selectedRows.filter(r => r.unread === read).map(r => r.threadId);
+            if (threadIds.length) void bulkRead({ threadIds, read }).catch(() => notify(t("common.error")));
           })}
           onAssign={() => {
             ops.assign(selectedRows);

@@ -33,6 +33,7 @@ const report = (p: Promise<unknown>) => void p.catch((e: unknown) => toast.error
 
 export function useSnooze() {
   const { t, locale } = useI18n();
+  const bulk = useMutation(api.inbox.bulkSnooze);
   const snoozeM = useMutation(api.inbox.snooze);
   const unsnoozeM = useMutation(api.inbox.unsnooze);
 
@@ -40,7 +41,8 @@ export function useSnooze() {
     (targets: readonly SnoozeTarget[], until: number) => {
       if (!targets.length) return;
       const before = targets.map((x) => ({ threadId: x.threadId, until: x.snoozedUntil ?? null }));
-      for (const x of targets) report(snoozeM({ threadId: x.threadId, until }));
+      if (targets.length > 1) report(bulk({ threadIds: targets.map((x) => x.threadId), until }));
+      else for (const x of targets) report(snoozeM({ threadId: x.threadId, until }));
       const when = formatAt(until, Date.now(), locale);
       const n = targets.length;
       toast(n === 1 ? t("snooze.done", { when }) : t(plural(locale, "snooze.doneMany", n), { count: n, when }), {
@@ -55,7 +57,7 @@ export function useSnooze() {
         },
       });
     },
-    [snoozeM, t, locale],
+    [bulk, snoozeM, t, locale],
   );
 
   const unsnooze = useCallback(

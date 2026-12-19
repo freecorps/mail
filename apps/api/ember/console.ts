@@ -3,6 +3,7 @@
 // keys, mailboxes, members, sent emails, suppressions, webhooks), with one rule the HTTP API also keeps: a personal mailbox
 // (ember/access.ts) stays its owner's business. Admins see that it exists and who owns it, never its counts, its
 // sent emails or its suppressions.
+import { PushNotifications } from "@freecorps/ember-push";
 import { v } from "@freecorps/ember-server";
 import { action, components, internalQuery, mutation, query, type DatabaseReader, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -290,6 +291,9 @@ export const removeMember = mutation({
     if (own) throw new Error(`they own the personal mailbox ${own.mailbox}`);
     const m = ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", a.userId)).first();
     if (m) ctx.db.delete(m._id);
+    for (const pref of ctx.db.query("notificationPrefs").withIndex("by_user", (q) => q.eq("userId", a.userId)).collect()) ctx.db.delete(pref._id);
+    const push = new PushNotifications(components.push);
+    for (const device of push.devices(ctx, a.userId)) push.unregister(ctx, device.token);
     for (const d of ctx.db.query("drafts").withIndex("by_user", (q) => q.eq("userId", a.userId)).collect()) ctx.db.delete(d._id);
     for (const d of ctx.db.query("signatures").withIndex("by_user", (q) => q.eq("userId", a.userId)).collect()) ctx.db.delete(d._id);
     return !!m;

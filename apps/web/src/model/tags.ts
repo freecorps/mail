@@ -150,6 +150,14 @@ export function useTagActions() {
   const add = useMutation(api.inbox.addTag);
   const remove = useMutation(api.inbox.removeTag);
   const create = useMutation(api.inbox.createTag);
+  const bulk = useMutation(api.inbox.bulkTag);
+  const apply = useCallback(
+    (threads: ReadonlyArray<{ threadId: string }>, tag: string, attach: boolean) => {
+      if (threads.length > 1) quiet(bulk({ threadIds: threads.map((x) => x.threadId), tag, add: attach }));
+      else if (threads[0]) quiet((attach ? add : remove)({ threadId: threads[0].threadId, tag }));
+    },
+    [bulk, add, remove],
+  );
 
   /**
    * Puts the tag on every thread that lacks it, or takes it off the ones that have it (`tagToggle`: every one has it,
@@ -160,22 +168,26 @@ export function useTagActions() {
       const mode = tagToggle(threads, tag._id);
       if (mode === "remove") {
         const had = threads.filter((x) => x.tags?.includes(tag._id));
-        for (const x of had) quiet(remove({ threadId: x.threadId, tag: tag._id }));
+        apply(had, tag._id, false);
         toast(t("tags.removed", { name: tag.name }), {
           duration: UNDO_MS,
           action: {
             label: t("common.undo"),
             onClick: () => {
-              for (const x of had) quiet(add({ threadId: x.threadId, tag: tag._id }));
+              apply(had, tag._id, true);
             },
           },
         });
       } else if (mode === "add") {
-        for (const x of threads) if (!x.tags?.includes(tag._id)) quiet(add({ threadId: x.threadId, tag: tag._id }));
+        apply(
+          threads.filter((x) => !x.tags?.includes(tag._id)),
+          tag._id,
+          true,
+        );
       }
       return mode;
     },
-    [add, remove, t],
+    [apply, t],
   );
 
   /** Creates a tag in `mailbox` and puts it on the threads (once the server gave its id). */
@@ -183,7 +195,7 @@ export function useTagActions() {
     (mailbox: string, name: string, color: TagColor, threads: ReadonlyArray<{ threadId: string }>) =>
       create({ mailbox, name: name.trim(), color })
         .then((id) => {
-          for (const x of threads) quiet(add({ threadId: x.threadId, tag: id }));
+          apply(threads, id, true);
           toast(t("tags.added", { name: name.trim() }));
           return id;
         })
@@ -191,7 +203,7 @@ export function useTagActions() {
           toast.error(e instanceof Error ? e.message : String(e));
           return null;
         }),
-    [add, create, t],
+    [apply, create, t],
   );
 
   return { toggle, createAndAdd };

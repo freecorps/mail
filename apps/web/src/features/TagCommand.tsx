@@ -82,7 +82,7 @@ export function TagCommand({ targets, onClose }: { targets: TagTarget[]; onClose
                   onSelect={() => toggle(tag._id)}
                   disabled={tagToggle(live, tag._id) === "blocked"}
                   aria-checked={state === "on" ? true : state === "some" ? "mixed" : false}
-                  role="menuitemcheckbox"
+                  role="option"
                 >
                   <span
                     aria-hidden="true"

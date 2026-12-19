@@ -620,8 +620,15 @@ http.route({
     // Snoozed threads are out of the default list (Ember 0.7); `snoozed=true` lists only them, soonest to wake first.
     const snoozed = url.searchParams.get("snoozed");
     if (snoozed !== null && snoozed !== "true" && snoozed !== "false") throw new ApiError(422, "validation_error", "snoozed must be true or false");
+    const unread = url.searchParams.get("unread");
+    if (unread !== null && unread !== "true" && unread !== "false") throw new ApiError(422, "validation_error", "unread must be true or false");
+    const assignee = url.searchParams.get("assignee");
+    const tag = url.searchParams.get("tag");
     const r = await ctx.runQuery(email.threads, {
       mailbox,
+      ...(unread !== null ? { unread: unread === "true" } : {}),
+      ...(assignee !== null ? { assignee: assignee || null } : {}),
+      ...(tag ? { tag } : {}),
       ...(status ? { status } : {}),
       ...(snoozed === "true" ? { snoozed: true } : {}),
       paginationOpts: { numItems: pageLimit(url, 30), cursor: url.searchParams.get("cursor") },
@@ -667,7 +674,7 @@ http.route({
     if (action === "status") {
       const status = b.status;
       if (!isThreadStatus(status)) throw new ApiError(422, "validation_error", `status must be one of ${THREAD_STATUSES.join(", ")}`);
-      return json({ status: await ctx.runMutation(email.setStatus, { threadId: toThreadId(id ?? ""), status }) });
+      return json({ status: await ctx.runMutation(internal.inbox.keyStatus, { threadId: id!, status, author: `key:${p.keyId ?? "admin"}` }) });
     }
     if (action === "read") return json({ ok: await ctx.runMutation(email.markRead, { threadId: toThreadId(id ?? "") }) });
     throw new ApiError(404, "not_found", "Not found");
@@ -683,7 +690,7 @@ http.route({
     const t = await ctx.runQuery(email.thread, { threadId: toThreadId(id ?? "") });
     if (!t) throw new ApiError(404, "not_found", "Thread not found");
     notPersonal(await personalMailboxes(ctx), t.thread.mailbox);
-    return json({ object: "thread", id, ...(await ctx.runMutation(email.deleteThread, { threadId: toThreadId(id ?? "") })) });
+    return json({ object: "thread", id, ...(await ctx.runMutation(internal.inbox.keyDelete, { threadId: id! })) });
   }),
 });
 http.route({

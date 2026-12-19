@@ -42,6 +42,8 @@ describe("EmberMail", () => {
     await mail.inbox.threads({ mailbox: "support", snoozed: true });
     await mail.inbox.reply("t1", "thanks");
     await mail.apiKeys.remove("k1");
+    await mail.inbox.threads({ mailbox: "support", assignee: null, unread: false, tag: "order" });
+    await mail.inbox.deleteThread("t/1", { timeoutMs: 1000 });
     expect(calls[0]!.headers.get("idempotency-key")).toMatch(/^[0-9a-f-]{32,36}$/); // made up for the batch
     expect(calls.map((c) => `${c.method} ${c.url.slice("https://mail.test".length)}`)).toEqual([
       "POST /emails/batch",
@@ -50,6 +52,8 @@ describe("EmberMail", () => {
       "GET /inbox/threads?mailbox=support&snoozed=true",
       "POST /inbox/threads/t1/reply",
       "DELETE /api-keys/k1",
+      "GET /inbox/threads?mailbox=support&assignee=&unread=false&tag=order",
+      "DELETE /inbox/threads/t%2F1",
     ]);
   });
 
