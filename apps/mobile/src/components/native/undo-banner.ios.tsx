@@ -46,7 +46,7 @@ export function UndoBanner({ reduced }: UndoBannerProps) {
             hitSlop={spacing.sm}
             onPress={() => {
               haptics.light();
-              undoStore.undo();
+              undoStore.undo(entry.id);
             }}
             style={({ pressed }) => [styles.action, pressed && styles.pressed]}
           >

@@ -725,6 +725,30 @@ export const forward = mutation({
   },
 });
 
+/** Mention alerts never include the note or offer actions that could send a reply to the customer. */
+export function mentionPushesFor(ctx: MutationCtx, mailbox: string, threadId: string, text: string, author: string) {
+  if (!text.includes("@[")) return [];
+  const personal = owners(ctx.db);
+  if (personal.has(mailbox)) return [];
+  const team = ctx.db.query("members").collect()
+    .filter((m) => canSeeWith(personal, m, mailbox))
+    .map((m) => ({ ...m, name: displayName(m) }));
+  const recipients = new Set(noteMentions(text, team, author).map((m) => m.userId));
+  const targets = team.filter((m) => recipients.has(m.userId) && !prefsOf(ctx.db, m.userId).muted.includes(mailbox));
+  if (!targets.length) return [];
+  const boxes = ctx.runQuery(email.mailboxes, {}).map((b) => b.name)
+    .filter((box) => targets.some((m) => canSeeWith(personal, m, box)));
+  const counts = mailboxCountsOf(ctx, boxes);
+  return targets.map((m) => {
+    const badge = boxes.reduce((n, box) => n + (canSeeWith(personal, m, box) ? counts[box]!.unread : 0), 0);
+    return { userId: m.userId, message: {
+      title: "Você recebeu uma menção em uma nota",
+      data: { threadId, mailbox, at: ctx.now, mention: true, badge },
+      sound: "default" as const, threadId, channelId: MAIL_CHANNEL, badge,
+    } };
+  });
+}
+
 /** An internal note on the thread (never sent); `draftId`: the note's draft, deleted with it. */
 export const note = mutation({
   args: { threadId: v.string(), text: v.string(), draftId: v.optional(v.string()) },
@@ -733,18 +757,8 @@ export const note = mutation({
     const draft = draftOf(ctx, m, a.draftId);
     const r = ctx.runMutation(email.note, { threadId: toThreadId(a.threadId), text: a.text, author: displayName(m) });
     const mailbox = t.thread.mailbox;
-    if (a.text.includes("@[") && ownerOf(ctx.db, mailbox) === null) {
-      const team = ctx.runQuery(api.inbox.members, { mailbox });
-      const targets = noteMentions(a.text, team, m.userId)
-        .filter(({ userId }) => !prefsOf(ctx.db, userId).muted.includes(mailbox));
-      if (targets.length) {
-        // One generic push per recipient, without the note body or actions that could send an external reply.
-        push.send(ctx, targets.map(({ userId }) => userId), {
-          title: "Você recebeu uma menção em uma nota",
-          data: { threadId: a.threadId, mailbox, at: ctx.now, mention: true },
-          sound: "default", threadId: a.threadId, channelId: MAIL_CHANNEL,
-        });
-      }
+    for (const { userId, message } of mentionPushesFor(ctx, mailbox, a.threadId, a.text, m.userId)) {
+      push.send(ctx, [userId], message);
     }
     if (draft) ctx.db.delete(draft);
     return r;
@@ -1794,10 +1808,10 @@ export const folder = query({
       let index = a.after ? boxes.indexOf(a.after.mailbox) : 0;
       if (index < 0) throw new EmberError("NotFound", "mailbox not found");
       let cursor = a.after?.cursor ?? null;
-      for (let n = 0; n < 6 && index < boxes.length; n++) {
+      for (let n = 0; n < 6 && rows.length < want && index < boxes.length; n++) {
         const mailbox = boxes[index]!;
         const project = "mailbox:" + mailbox;
-        const page = ctx.runQuery(email.list, { project, paginationOpts: { numItems: 50, cursor } });
+        const page = ctx.runQuery(email.list, { project, paginationOpts: { numItems: Math.min(50, want - rows.length), cursor } });
         for (const e of page.page) {
           if (e.project !== project || !e.threadId || e.status !== "scheduled" || !e.sendAt) continue;
           rows.push({ id: e._id, threadId: e.threadId, mailbox, subject: e.subject, at: e.sendAt });

@@ -68,7 +68,8 @@ function Gate() {
   useLayoutEffect(() => {
     if (changed) {
       cancelAll();
-      window.location.replace(window.location.pathname);
+      window.history.replaceState(null, "", window.location.pathname);
+      window.location.reload();
     }
   }, [changed]);
   if (changed) return <Splash />;
