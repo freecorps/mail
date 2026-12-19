@@ -32,8 +32,8 @@ export function signaturesOf(db: DatabaseReader, userId: string): SignatureDoc[]
  * mailbox), else none. `from` says which one it was (the mailbox, or null for the default).
  */
 export function effectiveSignature(db: DatabaseReader, userId: string, mailbox: string): (Signature & { from: string | null }) | null {
-  const rows = signaturesOf(db, userId);
-  const row = rows.find((r) => r.mailbox === mailbox) ?? rows.find((r) => r.mailbox === undefined);
+  const lookup = (box: string | undefined) => db.query("signatures").withIndex("by_user", (q) => q.eq("userId", userId).eq("mailbox", box)).first();
+  const row = lookup(mailbox) ?? lookup(undefined);
   if (!row) return null;
   return { text: row.text, ...(row.html !== undefined ? { html: row.html } : {}), from: row.mailbox ?? null };
 }

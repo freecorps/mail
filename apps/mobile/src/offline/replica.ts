@@ -135,6 +135,13 @@ export const localQueries = {
       return { thread, messages };
     },
   }),
+  "inbox:contacts": query({
+    args: {},
+    handler: (ctx: any) => ({
+      threads: (ctx.db.query(THREADS).collect() as Thread[]).map(({ contact, contactName, lastMessageAt }) => ({ contact, lastMessageAt, ...(contactName ? { contactName } : {}) })),
+      messages: (ctx.db.query(MESSAGES).collect() as Message[]).map(({ from, to, cc, at }) => ({ from, to, cc, at })),
+    }),
+  }),
   "inbox:search": query({
     args: { query: v.string(), mailbox: v.optional(v.string()) },
     handler: (ctx: any, a: { query: string; mailbox?: string }): SearchHit[] => {

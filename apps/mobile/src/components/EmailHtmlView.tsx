@@ -1,12 +1,14 @@
 // One message's HTML in a locked-down WebView, sized to its content (see lib/emailHtml.ts for the layers).
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Linking, PixelRatio, StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
 import { buildEmailDocument, HEIGHT_PROBE, isExternalLink, isInitialLoad } from "../lib/emailHtml";
 import { paper, type } from "../theme";
 
-export function EmailHtmlView({ html, loadImages, cid }: { html: string; loadImages: boolean; cid: Record<string, string> }) {
-  const [height, setHeight] = useState(80);
+const heights = new Map<string, number>();
+export const EmailHtmlView = memo(function EmailHtmlView({ messageId, html, loadImages, cid }: { messageId: string; html: string; loadImages: boolean; cid: Record<string, string> }) {
+  const key = messageId + "/" + html.length + "/" + loadImages;
+  const [height, setHeight] = useState(() => heights.get(key) ?? 80);
   // The body text size of the ramp, scaled with Dynamic Type (up to 2×) like native text.
   const fontSize = Math.round((type.callout.fontSize ?? 16) * Math.min(PixelRatio.getFontScale(), 2));
   const source = useMemo(() => ({ html: buildEmailDocument(html, { loadImages, cid, fontSize }), baseUrl: "about:blank" }), [html, loadImages, cid, fontSize]);
@@ -21,7 +23,12 @@ export function EmailHtmlView({ html, loadImages, cid }: { html: string; loadIma
   };
   const onMessage = (e: WebViewMessageEvent) => {
     const h = Number(e.nativeEvent.data);
-    if (Number.isFinite(h) && h > 0) setHeight(Math.min(h, 20_000));
+    if (Number.isFinite(h) && h > 0) {
+      const measured = Math.min(h, 20_000);
+      if (heights.size >= 200) heights.delete(heights.keys().next().value!);
+      heights.set(key, measured);
+      setHeight(measured);
+    }
   };
 
   return (
@@ -49,15 +56,15 @@ export function EmailHtmlView({ html, loadImages, cid }: { html: string; loadIma
         dataDetectorTypes={NO_DATA_DETECTORS}
         mixedContentMode="never"
         geolocationEnabled={false}
-        scrollEnabled={false}
-        nestedScrollEnabled={false}
+        scrollEnabled={height >= 20_000}
+        nestedScrollEnabled={height >= 20_000}
         showsVerticalScrollIndicator={false}
         automaticallyAdjustContentInsets={false}
         style={styles.web}
       />
     </View>
   );
-}
+});
 
 // An array (Android passes the prop to native as is; a bare string aborts the debug build in RNCWebViewProps), and a
 // constant (iOS warns when the prop's identity changes after the first render).

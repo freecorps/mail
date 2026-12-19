@@ -3,7 +3,7 @@ import { v } from "@freecorps/ember-server";
 import { components, internalMutation, type QueryCtx } from "./_generated/server";
 import { PushNotifications } from "@freecorps/ember-push";
 import { eventTypeOf } from "../src/webhooks.ts";
-import { owners, type Member } from "./access.ts";
+import { canSeeWith, owners, type Member } from "./access.ts";
 import { mailboxCountsOf } from "./inbox.ts";
 import { inboundPushes, prefsOf, type InboundEvent } from "./notifications.ts";
 import { emailEventData, emit } from "./webhooks.ts";
@@ -17,12 +17,19 @@ const email = components.email.lib;
  */
 export function pushesFor(ctx: Pick<QueryCtx, "db" | "runQuery"> & { now?: number }, e: InboundEvent) {
   const personal = owners(ctx.db);
-  const members: Member[] = ctx.db.query("members").collect();
-  const boxes = ctx.runQuery(email.mailboxes, {}).map((b) => b.name);
+  const prefs = new Map<string, ReturnType<typeof prefsOf>>();
+  const members: Member[] = ctx.db.query("members").collect().filter((m) => {
+    if (!canSeeWith(personal, m, e.mailbox)) return false;
+    const p = prefsOf(ctx.db, m.userId);
+    prefs.set(m.userId, p);
+    return !p.muted.includes(e.mailbox);
+  });
+  if (!members.length) return [];
+  const boxes = ctx.runQuery(email.mailboxes, {}).map((b) => b.name).filter((b) => members.some((m) => canSeeWith(personal, m, b)));
   // The same counts as `inbox:mailboxes` (snoozed threads left out), so the badge a push sets is the one the app
   // shows once it opens.
   const unread = mailboxCountsOf(ctx, boxes);
-  return inboundPushes({ e, members, personal, prefs: (u) => prefsOf(ctx.db, u), boxes, unread, at: ctx.now ?? Date.now() });
+  return inboundPushes({ e, members, personal, prefs: (u) => prefs.get(u)!, boxes, unread, at: ctx.now ?? Date.now() });
 }
 
 /**

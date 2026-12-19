@@ -66,6 +66,12 @@ function read(): Prefs {
 }
 
 let current = read();
+if (typeof window !== "undefined")
+  window.addEventListener("storage", (event) => {
+    if (event.key !== KEY && event.key !== null) return;
+    current = read();
+    for (const listener of listeners) listener();
+  });
 
 function write(next: Prefs) {
   current = next;

@@ -23,6 +23,7 @@
     "@freecorps/ember-runtime": "^0.11.0",
     "@freecorps/ember-server": "^0.11.0",
     "@freecorps/ember-values": "^0.11.0",
+    "@freecorps/mail-core": "workspace:*",
     "@freecorps/mail-email-html": "workspace:*",
     "tldts": "^7.5.6"
   },
