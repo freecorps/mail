@@ -12,7 +12,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useI18n } from "@/i18n/context";
 import { api, type AttachmentArg, type SaveDraftArgs } from "@/lib/api";
 import { keepUndone, restoreSend, subscribeUndone, takeUndone, type UndoneSend } from "@/model/undone";
-import { htmlIsEmpty, textToHtml } from "@/lib/editorText";
+import { mentionChoices } from "@freecorps/mail-core";
+import { escapeHtml, htmlIsEmpty, textToHtml } from "@/lib/editorText";
 import { undoSendMs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { openComposerDialog } from "@/model/dock";
@@ -67,6 +68,10 @@ export function Composer({
   const saveDraft = useMutation(api.inbox.saveDraft);
   const [picked, setMode] = useState<ComposerMode>("reply");
   const mode = composerMode(picked, p.notes);
+  const isNote = mode === "note";
+  const team = useQuerySnapshot(api.inbox.members, isNote ? { mailbox: p.mailbox } : "skip");
+  const viewer = useQuerySnapshot(api.inbox.me, isNote ? {} : "skip");
+  const mentions = viewer.value ? mentionChoices(team.value ?? [], viewer.value.userId) : [];
   const editor = useRef<RichEditorHandle>(null);
   const [body, setBody] = useState<Body>(EMPTY);
   const bodyNow = useRef(body);
@@ -88,7 +93,7 @@ export function Composer({
   const bccTyped = useRef("");
   // Cco addresses that are not a recipient: named under the field (which is marked invalid), and nothing is sent.
   const [bccError, setBccError] = useState<string | null>(null);
-  const recent = useQuerySnapshot(api.inbox.recent, showBcc ? { threads: 100 } : "skip");
+  const recent = useQuerySnapshot(api.inbox.contacts, showBcc ? {} : "skip");
   const contacts = useMemo(() => contactsFrom(recent.value, [p.mailbox]), [recent.value, p.mailbox]);
   const [focused, setFocused] = useState(false);
   // Focus anywhere in the box (editor, Cco, buttons) counts as replying, for presence.
@@ -478,7 +483,6 @@ export function Composer({
       });
   };
 
-  const isNote = mode === "note";
   const later = () =>
     !isNote &&
     !body.empty &&
@@ -598,6 +602,27 @@ export function Composer({
                   <Kbd className="ml-0.5 h-4 min-w-4">n</Kbd>
                 </ToggleGroupItem>
               </ToggleGroup>
+            )}
+            {isNote && mentions.length > 0 && (
+              <select
+                aria-label={t("thread.mention")}
+                title={t("thread.mention")}
+                className="h-8 max-w-24 rounded-md border bg-transparent px-1 text-xs"
+                value=""
+                onChange={(e) => {
+                  const target = mentions.find((person) => person.userId === e.target.value);
+                  if (target) editor.current?.insertHtml(`@[${escapeHtml(target.name)}]&nbsp;`);
+                }}
+              >
+                <option value="" disabled>
+                  @
+                </option>
+                {mentions.map((person) => (
+                  <option key={person.userId} value={person.userId}>
+                    {person.name}
+                  </option>
+                ))}
+              </select>
             )}
             <SavedRepliesButton
               mailbox={p.mailbox}

@@ -5,6 +5,7 @@
 import { createExecutionContext, createMessageBatch, env, getQueueResult, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { composeApp } from "@freecorps/ember-server";
+import { noteMentions } from "@freecorps/mail-core";
 import { EmberMail, verifyWebhook } from "@freecorps/mail-sdk";
 import worker from "./worker.ts";
 import { addDomain, removeDomain, resolveAccountId } from "../src/operator.ts";
@@ -1141,6 +1142,11 @@ describe("mail app", () => {
     expect((await call("query", "inbox:view", { view: "starred" }, "user:lia")).error).toBeTruthy();
   });
 
+  it("mentions only distinct, unambiguous teammates, excluding the author", () => {
+    const team = ["Lia", "Ana", "Ana", "Bia Costa", "Carlos"].map((name, i) => ({ name, userId: String(i) }));
+    expect(noteMentions("@[Lia] @[Ana] @[Bia Costa] e @[Bia Costa] @Carlos @[Else]", team, "0")).toEqual([team[3]]);
+  });
+
   // ------------------------------------------------------------------------------------------- composer
   // A shared mailbox `cs` (Cia and Caio are members, Cris an admin) and Cia's personal `cia`.
   const composerSetup = async () => {
@@ -1305,7 +1311,7 @@ describe("mail app", () => {
     // A draft already gone (sent on another device) does not stop the send.
     expect((await mu("inbox:reply", { threadId: t._id, text: "De novo", draftId: d1.value.id }, "cia")).error ?? null).toBeNull();
     // The note, a forward and a new conversation consume theirs too.
-    expect((await mu("inbox:note", { threadId: t._id, text: "nota", draftId: note.value.id }, "cia")).error ?? null).toBeNull();
+    expect((await mu("inbox:note", { threadId: t._id, text: "@[Caio] nota", draftId: note.value.id }, "cia")).error ?? null).toBeNull();
     const inboundMsg = (await q("inbox:thread", { threadId: t._id }, "cia")).value.messages.find((m: any) => m.direction === "inbound");
     const fwd = await mu("inbox:saveDraft", { kind: "forward", threadId: t._id, messageId: inboundMsg._id, to: ["boss@user.test"], subject: "Fwd: Rascunhos", text: "Veja." }, "cia");
     expect(fwd.error ?? null).toBeNull();
