@@ -4,6 +4,7 @@ import { FieldGroup, ListItem, Text } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
 import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
 import { router, Stack, useLocalSearchParams } from "expo-router";
+import { notify } from "../model/undo";
 import { api } from "../api";
 import { Icons } from "../components/icons";
 import { Loading, NativeIcon } from "../components/ui";
@@ -20,11 +21,11 @@ export function AssignScreen() {
   const { t } = useI18n();
   const { members, status } = useMembers(params.mailbox);
   const { online } = useConnectionState();
-  const assign = useMutation(api.inbox.assign);
+  const assign = useMutation(api.inbox.bulkAssign);
 
   const pick = (userId: string | null) => {
     haptics.selection();
-    for (const threadId of ids) void assign({ threadId, userId }).catch(() => {});
+    void assign({ threadIds: ids, userId }).catch(() => notify(t("common.error")));
     router.back();
   };
 

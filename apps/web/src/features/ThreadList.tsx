@@ -3,6 +3,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import {
+  Ellipsis,
   AlarmClock,
   Archive,
   ArchiveRestore,
@@ -24,14 +25,16 @@ import { Avatar } from "@/components/Avatar";
 import { Kbd } from "@/components/Kbd";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useI18n } from "@/i18n/context";
 import { plural } from "@/i18n/strings";
-import type { ThreadStatus } from "@/lib/api";
+import { useQuerySnapshot } from "@freecorps/ember-react";
+import { toast } from "sonner";
+import { api, type ThreadStatus } from "@/lib/api";
 import { formatRowTime, formatWhen } from "@/lib/format";
 import { useNow } from "@/lib/now";
 import { usePrefs } from "@/lib/prefs";
@@ -595,6 +598,8 @@ function BulkBar({
 }) {
   const { t, locale } = useI18n();
   const targets = rows.map(toTarget);
+  const admin = useQuerySnapshot(api.inbox.me, {}).value?.admin;
+  const deletable = rows.every((r) => !r.pending && (admin || personal.has(r.mailbox)));
   const archived = rows.every((r) => r.status === "closed");
   const unread = rows.some((r) => r.unread);
   const assignable = rows.every((r) => !personal.has(r.mailbox) && !r.pending);
@@ -628,6 +633,34 @@ function BulkBar({
       >
         {archived ? <ArchiveRestore /> : <Archive />}
       </BarAction>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="icon-sm" variant="ghost" aria-label={t("thread.status")}>
+            <Ellipsis />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          {(["open", "waiting"] as const).map((status) => (
+            <DropdownMenuItem key={status} onSelect={() => actions.setStatus(targets, status)}>
+              {t(`status.${status}`)}
+            </DropdownMenuItem>
+          ))}
+          {deletable && (
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={() => {
+                if (!window.confirm(t("list.confirmDelete", { count: rows.length }))) return;
+                void actions
+                  .bulkDelete({ threadIds: rows.map((r) => r.threadId) })
+                  .then(() => onSelectAll(false))
+                  .catch(() => toast.error(t("common.error")));
+              }}
+            >
+              {t("list.deleteSelected")}
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
       <BarAction label={unread ? t("thread.markRead") : t("thread.markUnread")} onClick={() => actions.toggleRead(targets)}>
         {unread ? <MailOpen /> : <Mail />}
       </BarAction>

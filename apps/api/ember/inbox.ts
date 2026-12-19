@@ -6,7 +6,7 @@
 import { EmberError, v, type FunctionArgs, type FunctionReturnType } from "@freecorps/ember-server";
 import { components, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { limiter } from "./limits.ts";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { toFileId, toThreadId } from "./ids.ts";
 import { escapeHtml, type EmailComponentApi } from "@freecorps/ember-email";
@@ -626,14 +626,44 @@ export const markRead = mutation({
   },
 });
 
+const threadStatus = v.union(v.literal("open"), v.literal("waiting"), v.literal("closed"), v.literal("spam"));
+type Status = "open" | "waiting" | "closed" | "spam";
+
+function updateStatus(ctx: MutationCtx, t: ReturnType<typeof threadOf>["t"], status: Status, author: string) {
+  if (status === "spam" && t.thread.status !== "spam") train(ctx, inboundOf(t), "spam");
+  else if (status !== "spam" && t.thread.status === "spam") untrainSpam(ctx, t);
+  return ctx.runMutation(email.setStatus, { threadId: toThreadId(t.thread._id), status, author });
+}
+
 export const setStatus = mutation({
-  args: { threadId: v.string(), status: v.union(v.literal("open"), v.literal("waiting"), v.literal("closed"), v.literal("spam")) },
+  args: { threadId: v.string(), status: threadStatus },
   handler: (ctx, a) => {
     const { t, m } = threadOf(ctx, a.threadId);
-    // Into Spam teaches the filter; out of it (Desfazer) forgets what that taught.
-    if (a.status === "spam" && t.thread.status !== "spam") train(ctx, inboundOf(t), "spam");
-    else if (a.status !== "spam" && t.thread.status === "spam") untrainSpam(ctx, t);
-    return ctx.runMutation(email.setStatus, { ...a, threadId: toThreadId(a.threadId), author: m.userId });
+    return updateStatus(ctx, t, a.status, m.userId);
+  },
+});
+
+function sharedThread(ctx: QueryCtx, threadId: string) {
+  const t = ctx.runQuery(email.thread, { threadId: toThreadId(threadId) });
+  if (!t || ownerOf(ctx.db, t.thread.mailbox) !== null) throw new EmberError("NotFound", "thread not found");
+  return t;
+}
+
+export const keyStatus = internalMutation({
+  args: { threadId: v.string(), status: threadStatus, author: v.string() },
+  handler: (ctx, a) => updateStatus(ctx, sharedThread(ctx, a.threadId), a.status, a.author),
+});
+
+function removeThread(ctx: MutationCtx, threadId: string) {
+  for (const d of ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", threadId)).collect()) ctx.db.delete(d._id);
+  return ctx.runMutation(email.deleteThread, { threadId }) as { deleted: boolean; canceled?: number };
+}
+
+export const keyDelete = internalMutation({
+  args: { threadId: v.string() },
+  handler: (ctx, a) => {
+    sharedThread(ctx, a.threadId);
+    return removeThread(ctx, a.threadId);
   },
 });
 
@@ -647,9 +677,7 @@ export const deleteThread = mutation({
     const { t, m } = threadOf(ctx, a.threadId);
     const owner = ownerOf(ctx.db, t.thread.mailbox);
     if (owner !== null ? owner !== m.userId : !m.admin) throw new Error("only an admin (or a personal mailbox's owner) deletes a conversation");
-    // Everyone's drafts on it go with it (they hold their uploads).
-    for (const d of ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", a.threadId)).collect()) ctx.db.delete(d._id);
-    return ctx.runMutation(email.deleteThread, a) as { deleted: boolean; canceled?: number };
+    return removeThread(ctx, a.threadId);
   },
 });
 
@@ -1465,5 +1493,65 @@ export const notSpam = mutation({
       }
     }
     return { status: t.thread.status === "spam" ? "open" : t.thread.status, removed: rules.length, rules };
+  },
+});
+
+// Nested mutations share the transaction and identity. Any denied thread rolls back the whole selection.
+function selection(ids: string[]) {
+  if (!ids.length || ids.length > VIEW_MAX) throw new EmberError("ValidationError", `select 1 to ${VIEW_MAX} conversations`);
+  return new Set(ids);
+}
+
+export const bulkSetStatus = mutation({
+  args: { threadIds: v.array(v.string()), status: threadStatus },
+  handler: (ctx, a): number => {
+    const ids = selection(a.threadIds);
+    for (const threadId of ids) ctx.runMutation(api.inbox.setStatus, { threadId, status: a.status });
+    return ids.size;
+  },
+});
+
+export const bulkAssign = mutation({
+  args: { threadIds: v.array(v.string()), userId: v.union(v.string(), v.null()) },
+  handler: (ctx, a): number => {
+    const ids = selection(a.threadIds);
+    for (const threadId of ids) ctx.runMutation(api.inbox.assign, { threadId, userId: a.userId });
+    return ids.size;
+  },
+});
+
+export const bulkMarkRead = mutation({
+  args: { threadIds: v.array(v.string()), read: v.boolean() },
+  handler: (ctx, a): number => {
+    const ids = selection(a.threadIds);
+    for (const threadId of ids) ctx.runMutation(a.read ? api.inbox.markRead : api.inbox.markUnread, { threadId });
+    return ids.size;
+  },
+});
+
+export const bulkTag = mutation({
+  args: { threadIds: v.array(v.string()), tag: v.string(), add: v.boolean() },
+  handler: (ctx, a): number => {
+    const ids = selection(a.threadIds);
+    for (const threadId of ids) ctx.runMutation(a.add ? api.inbox.addTag : api.inbox.removeTag, { threadId, tag: a.tag });
+    return ids.size;
+  },
+});
+
+export const bulkSnooze = mutation({
+  args: { threadIds: v.array(v.string()), until: v.union(v.number(), v.null()) },
+  handler: (ctx, a): number => {
+    const ids = selection(a.threadIds);
+    for (const threadId of ids) ctx.runMutation(api.inbox.snooze, { threadId, until: a.until });
+    return ids.size;
+  },
+});
+
+export const bulkDelete = mutation({
+  args: { threadIds: v.array(v.string()) },
+  handler: (ctx, a): number => {
+    const ids = selection(a.threadIds);
+    for (const threadId of ids) ctx.runMutation(api.inbox.deleteThread, { threadId });
+    return ids.size;
   },
 });

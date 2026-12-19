@@ -149,6 +149,23 @@ export interface ApiKey {
   created_at: string;
 }
 
+export type TransportOptions = Pick<RequestOptions, "signal" | "timeoutMs">;
+export interface InboxMessage {
+  _id: string;
+  threadId: string;
+  mailbox: string;
+  direction: "inbound" | "outbound" | "note";
+  from: { email: string; name?: string };
+  to: Array<{ email: string; name?: string }>;
+  cc: Array<{ email: string; name?: string }>;
+  bcc?: Array<{ email: string; name?: string }>;
+  subject: string;
+  text: string;
+  html?: string;
+  at: number;
+  attachments: Array<{ file: string; filename: string; contentType: string; size?: number; inline?: boolean; contentId?: string; link?: boolean }>;
+}
+
 export interface Thread {
   _id: string;
   mailbox: string;
@@ -341,7 +358,13 @@ export async function verifyWebhook<D = Record<string, unknown>>(o: {
     } catch {
       continue;
     }
-    if (await crypto.subtle.verify("HMAC", key, mac, data)) return JSON.parse(o.body) as WebhookEvent<D>;
+    if (await crypto.subtle.verify("HMAC", key, mac, data)) {
+      try {
+        return JSON.parse(o.body) as WebhookEvent<D>;
+      } catch {
+        throw new WebhookVerificationError("invalid JSON payload");
+      }
+    }
   }
   throw new WebhookVerificationError("no matching signature");
 }
@@ -481,10 +504,10 @@ export class EmberMail {
         o.signal?.removeEventListener("abort", onAbort);
       }
     },
-    cancel: (id: string) => this.request<{ object: "email"; id: string }>("POST", `/emails/${encodeURIComponent(id)}/cancel`),
+    cancel: (id: string, r: TransportOptions = {}) => this.request<{ object: "email"; id: string }>("POST", `/emails/${encodeURIComponent(id)}/cancel`, undefined, {}, r),
     /** Delivery events received for the email (Email Service via the events queue). */
-    events: (id: string) =>
-      this.request<{ data: Array<{ id: string; type: string; recipient: string | null; at: string; received_at: string; terminal: boolean; reason: string | null; bounce_type: string | null; smtp_status: string | null; duplicates: number }> }>("GET", `/emails/${encodeURIComponent(id)}/events`),
+    events: (id: string, r: TransportOptions = {}) =>
+      this.request<{ data: Array<{ id: string; type: string; recipient: string | null; at: string; received_at: string; terminal: boolean; reason: string | null; bounce_type: string | null; smtp_status: string | null; duplicates: number }> }>("GET", `/emails/${encodeURIComponent(id)}/events`, undefined, {}, r),
   };
 
   readonly batch = {
@@ -493,50 +516,50 @@ export class EmberMail {
   };
 
   readonly domains = {
-    create: (o: { name: string; sending?: boolean; receiving?: boolean; enable_routing?: boolean }) => this.request<Domain>("POST", "/domains", o),
-    list: () => this.request<{ data: Domain[] }>("GET", "/domains"),
-    get: (id: string) => this.request<Domain>("GET", `/domains/${encodeURIComponent(id)}`),
-    verify: (id: string, o: { enable_routing?: boolean } = {}) => this.request<Domain>("POST", `/domains/${encodeURIComponent(id)}/verify`, o),
-    remove: (id: string) => this.request<{ object: "domain"; id: string; deleted: true }>("DELETE", `/domains/${encodeURIComponent(id)}`),
+    create: (o: { name: string; sending?: boolean; receiving?: boolean; enable_routing?: boolean }, r: TransportOptions = {}) => this.request<Domain>("POST", "/domains", o, {}, r),
+    list: (r: TransportOptions = {}) => this.request<{ data: Domain[] }>("GET", "/domains", undefined, {}, r),
+    get: (id: string, r: TransportOptions = {}) => this.request<Domain>("GET", `/domains/${encodeURIComponent(id)}`, undefined, {}, r),
+    verify: (id: string, o: { enable_routing?: boolean } = {}, r: TransportOptions = {}) => this.request<Domain>("POST", `/domains/${encodeURIComponent(id)}/verify`, o, {}, r),
+    remove: (id: string, r: TransportOptions = {}) => this.request<{ object: "domain"; id: string; deleted: true }>("DELETE", `/domains/${encodeURIComponent(id)}`, undefined, {}, r),
   };
 
   readonly apiKeys = {
-    create: (o: { name: string; permission?: ApiKey["permission"]; project?: string; domain?: string }) => this.request<{ id: string; token: string }>("POST", "/api-keys", o),
-    list: () => this.request<{ data: ApiKey[] }>("GET", "/api-keys"),
-    remove: (id: string) => this.request<{ deleted: true }>("DELETE", `/api-keys/${encodeURIComponent(id)}`),
+    create: (o: { name: string; permission?: ApiKey["permission"]; project?: string; domain?: string }, r: TransportOptions = {}) => this.request<{ id: string; token: string }>("POST", "/api-keys", o, {}, r),
+    list: (r: TransportOptions = {}) => this.request<{ data: ApiKey[] }>("GET", "/api-keys", undefined, {}, r),
+    remove: (id: string, r: TransportOptions = {}) => this.request<{ deleted: true }>("DELETE", `/api-keys/${encodeURIComponent(id)}`, undefined, {}, r),
   };
 
   readonly templates = {
-    create: (o: { name: string; subject: string; html: string; text?: string; layout?: { brand?: string; color?: string; footer?: string; preheader?: string } }) =>
-      this.request<{ object: "template"; id: string; name: string }>("POST", "/templates", o),
-    list: () => this.request<{ data: Array<{ name: string; subject: string; html: string; text?: string }> }>("GET", "/templates"),
-    remove: (name: string) => this.request<{ deleted: boolean }>("DELETE", `/templates/${encodeURIComponent(name)}`),
+    create: (o: { name: string; subject: string; html: string; text?: string; layout?: { brand?: string; color?: string; footer?: string; preheader?: string } }, r: TransportOptions = {}) =>
+      this.request<{ object: "template"; id: string; name: string }>("POST", "/templates", o, {}, r),
+    list: (r: TransportOptions = {}) => this.request<{ data: Array<{ name: string; subject: string; html: string; text?: string }> }>("GET", "/templates", undefined, {}, r),
+    remove: (name: string, r: TransportOptions = {}) => this.request<{ deleted: boolean }>("DELETE", `/templates/${encodeURIComponent(name)}`, undefined, {}, r),
   };
 
   readonly suppressions = {
-    add: (email: string, reason?: string) => this.request<{ id: string }>("POST", "/suppressions", { email, ...(reason ? { reason } : {}) }),
-    remove: (email: string) => this.request<{ deleted: boolean }>("DELETE", `/suppressions/${encodeURIComponent(email)}`),
+    add: (email: string, reason?: string, r: TransportOptions = {}) => this.request<{ id: string }>("POST", "/suppressions", { email, ...(reason ? { reason } : {}) }, {}, r),
+    remove: (email: string, r: TransportOptions = {}) => this.request<{ deleted: boolean }>("DELETE", `/suppressions/${encodeURIComponent(email)}`, undefined, {}, r),
   };
 
   /** Webhooks (full_access keys): signed HTTPS callbacks for inbound mail and delivery events. Check them with `verifyWebhook`. */
   readonly webhooks = {
-    create: (o: { endpoint: string; events: WebhookEventType[]; project?: string | null; mailboxes?: string[] | null; description?: string | null }) =>
-      this.request<{ object: "webhook"; id: string; signing_secret: string }>("POST", "/webhooks", o),
-    list: () => this.request<{ object: "list"; data: Webhook[] }>("GET", "/webhooks"),
+    create: (o: { endpoint: string; events: WebhookEventType[]; project?: string | null; mailboxes?: string[] | null; description?: string | null }, r: TransportOptions = {}) =>
+      this.request<{ object: "webhook"; id: string; signing_secret: string }>("POST", "/webhooks", o, {}, r),
+    list: (r: TransportOptions = {}) => this.request<{ object: "list"; data: Webhook[] }>("GET", "/webhooks", undefined, {}, r),
     /** The webhook, without its secret (`create` and `rotateSecret` return that). */
-    get: (id: string) => this.request<Webhook & { object: "webhook" }>("GET", `/webhooks/${encodeURIComponent(id)}`),
+    get: (id: string, r: TransportOptions = {}) => this.request<Webhook & { object: "webhook" }>("GET", `/webhooks/${encodeURIComponent(id)}`, undefined, {}, r),
     /** Patch: absent fields keep their value; null clears `project`, `mailboxes`, `description`. */
-    update: (id: string, o: { endpoint?: string; events?: WebhookEventType[]; project?: string | null; mailboxes?: string[] | null; description?: string | null; enabled?: boolean }) =>
-      this.request<Webhook & { object: "webhook" }>("PATCH", `/webhooks/${encodeURIComponent(id)}`, o),
-    remove: (id: string) => this.request<{ object: "webhook"; id: string; deleted: true }>("DELETE", `/webhooks/${encodeURIComponent(id)}`),
+    update: (id: string, o: { endpoint?: string; events?: WebhookEventType[]; project?: string | null; mailboxes?: string[] | null; description?: string | null; enabled?: boolean }, r: TransportOptions = {}) =>
+      this.request<Webhook & { object: "webhook" }>("PATCH", `/webhooks/${encodeURIComponent(id)}`, o, {}, r),
+    remove: (id: string, r: TransportOptions = {}) => this.request<{ object: "webhook"; id: string; deleted: true }>("DELETE", `/webhooks/${encodeURIComponent(id)}`, undefined, {}, r),
     /** A new signing secret (the old one stops working at once). */
-    rotateSecret: (id: string) => this.request<{ object: "webhook"; id: string; signing_secret: string }>("POST", `/webhooks/${encodeURIComponent(id)}/rotate`, {}),
+    rotateSecret: (id: string, r: TransportOptions = {}) => this.request<{ object: "webhook"; id: string; signing_secret: string }>("POST", `/webhooks/${encodeURIComponent(id)}/rotate`, {}, {}, r),
     /** Sends a `webhook.test` event to this webhook. */
-    test: (id: string) => this.request<{ object: "delivery"; id: string }>("POST", `/webhooks/${encodeURIComponent(id)}/test`, {}),
-    deliveries: (id: string, o: { limit?: number } = {}) =>
-      this.request<{ object: "list"; data: WebhookDelivery[] }>("GET", `/webhooks/${encodeURIComponent(id)}/deliveries${o.limit ? `?limit=${o.limit}` : ""}`),
+    test: (id: string, r: TransportOptions = {}) => this.request<{ object: "delivery"; id: string }>("POST", `/webhooks/${encodeURIComponent(id)}/test`, {}, {}, r),
+    deliveries: (id: string, o: { limit?: number } = {}, r: TransportOptions = {}) =>
+      this.request<{ object: "list"; data: WebhookDelivery[] }>("GET", `/webhooks/${encodeURIComponent(id)}/deliveries${o.limit ? `?limit=${o.limit}` : ""}`, undefined, {}, r),
     /** Sends a delivery again (same id and body), from its first attempt. */
-    retry: (deliveryId: string) => this.request<{ ok: boolean }>("POST", `/webhooks/deliveries/${encodeURIComponent(deliveryId)}/retry`, {}),
+    retry: (deliveryId: string, r: TransportOptions = {}) => this.request<{ ok: boolean }>("POST", `/webhooks/deliveries/${encodeURIComponent(deliveryId)}/retry`, {}, {}, r),
   };
 
   readonly inbox = {
@@ -544,49 +567,55 @@ export class EmberMail {
      * Every mailbox; a personal one (`owner` set) without its counts: only its owner reads it, in their inbox. The
      * counts match `threads`: `threads` and `unread` (messages) leave the snoozed threads out, `snoozed` counts those.
      */
-    mailboxes: () =>
+    mailboxes: (r: TransportOptions = {}) =>
       this.request<{ data: Array<{ name: string; address: string; display_name: string | null; owner: string | null; catch_all: boolean; retention: MailboxRetention | null; unread?: number; threads?: number; snoozed?: number }> }>(
         "GET",
-        "/inbox/mailboxes",
+        "/inbox/mailboxes", undefined, {}, r
       ),
     /** `owner`: personal to that user (no admin or key reads it); null: shared again; absent: as it was. `catch_all`: takes every address of its domain no mailbox has. `retention`: days closed and spam conversations are kept (then deleted with their messages and files); null: kept forever; absent: as it was. */
-    upsertMailbox: (o: { name: string; address: string; display_name?: string | null; auto_reply?: { subject: string; text: string; html?: string } | null; owner?: string | null; catch_all?: boolean | null; retention?: MailboxRetention | null }) => this.request<{ id: string }>("POST", "/inbox/mailboxes", o),
+    upsertMailbox: (o: { name: string; address: string; display_name?: string | null; auto_reply?: { subject: string; text: string; html?: string } | null; owner?: string | null; catch_all?: boolean | null; retention?: MailboxRetention | null }, r: TransportOptions = {}) => this.request<{ id: string }>("POST", "/inbox/mailboxes", o, {}, r),
     /** A mailbox's threads, newest first; snoozed ones are left out, and `snoozed: true` lists only them (soonest to wake first). */
-    threads: (o: { mailbox: string; status?: Thread["status"]; snoozed?: boolean; cursor?: string; limit?: number }) => {
+    threads: (o: { mailbox: string; status?: Thread["status"]; assignee?: string | null; unread?: boolean; tag?: string; snoozed?: boolean; cursor?: string; limit?: number }, r: TransportOptions = {}) => {
       const q = new URLSearchParams({ mailbox: o.mailbox, ...(o.status ? { status: o.status } : {}), ...(o.snoozed ? { snoozed: "true" } : {}), ...(o.cursor ? { cursor: o.cursor } : {}), ...(o.limit ? { limit: String(o.limit) } : {}) });
-      return this.request<{ page: Thread[]; isDone: boolean; continueCursor: string }>("GET", `/inbox/threads?${q}`);
+      if (o.assignee !== undefined) q.set("assignee", o.assignee ?? "");
+      if (o.unread !== undefined) q.set("unread", String(o.unread));
+      if (o.tag) q.set("tag", o.tag);
+      return this.request<{ page: Thread[]; isDone: boolean; continueCursor: string }>("GET", `/inbox/threads?${q}`, undefined, {}, r);
     },
     /** Members, and who signed in asking for access (`requests`: their email and name, to grant by `user_id`). */
-    members: () =>
+    members: (r: TransportOptions = {}) =>
       this.request<{
         data: Array<{ user_id: string; name: string | null; mailboxes: string[]; admin: boolean; personal_mailbox: string | null }>;
         requests: Array<{ user_id: string; email: string | null; name: string | null; requested_at: string }>;
-      }>("GET", "/inbox/members"),
+      }>("GET", "/inbox/members", undefined, {}, r),
     /** The Sent view: conversations the mailbox wrote in, newest send first (`lastSentAt`); pass `next` as `before`. */
-    sent: (o: { mailbox: string; before?: string; limit?: number }) => {
+    sent: (o: { mailbox: string; before?: string; limit?: number }, r: TransportOptions = {}) => {
       const q = new URLSearchParams({ mailbox: o.mailbox, ...(o.before ? { before: o.before } : {}), ...(o.limit ? { limit: String(o.limit) } : {}) });
-      return this.request<{ page: Array<Thread & { lastSentAt: number }>; next: string | null }>("GET", `/inbox/sent?${q}`);
+      return this.request<{ page: Array<Thread & { lastSentAt: number }>; next: string | null }>("GET", `/inbox/sent?${q}`, undefined, {}, r);
     },
-    thread: (id: string) => this.request<{ thread: Thread; messages: Array<Record<string, unknown>> }>("GET", `/inbox/threads/${encodeURIComponent(id)}`),
-    reply: (id: string, text: string, author?: string) => this.request<{ emailId: string; messageId: string; status: string }>("POST", `/inbox/threads/${encodeURIComponent(id)}/reply`, { text, ...(author ? { author } : {}) }),
-    setStatus: (id: string, status: Thread["status"]) => this.request<{ status: string }>("POST", `/inbox/threads/${encodeURIComponent(id)}/status`, { status }),
-    markRead: (id: string) => this.request<{ ok: boolean }>("POST", `/inbox/threads/${encodeURIComponent(id)}/read`, {}),
-    search: (q: string, mailbox?: string) => this.request<{ data: Array<{ threadId: string; subject: string; snippet: string; mailbox: string }> }>("GET", `/inbox/search?${new URLSearchParams({ q, ...(mailbox ? { mailbox } : {}) })}`),
-    addMember: (o: { user_id: string; mailboxes?: string[]; name?: string | null; admin?: boolean }) => this.request<{ id: string }>("POST", "/inbox/members", o),
+    /** Permanently removes the conversation and its drafts. Requires full access. */
+    deleteThread: (id: string, r: TransportOptions = {}) =>
+      this.request<{ object: "thread"; id: string; deleted: boolean; canceled?: number }>("DELETE", `/inbox/threads/${encodeURIComponent(id)}`, undefined, {}, r),
+    thread: (id: string, r: TransportOptions = {}) => this.request<{ thread: Thread; messages: InboxMessage[] }>("GET", `/inbox/threads/${encodeURIComponent(id)}`, undefined, {}, r),
+    reply: (id: string, text: string, author?: string, r: TransportOptions = {}) => this.request<{ emailId: string; messageId: string; status: string }>("POST", `/inbox/threads/${encodeURIComponent(id)}/reply`, { text, ...(author ? { author } : {}) }, {}, r),
+    setStatus: (id: string, status: Thread["status"], r: TransportOptions = {}) => this.request<{ status: string }>("POST", `/inbox/threads/${encodeURIComponent(id)}/status`, { status }, {}, r),
+    markRead: (id: string, r: TransportOptions = {}) => this.request<{ ok: boolean }>("POST", `/inbox/threads/${encodeURIComponent(id)}/read`, {}, {}, r),
+    search: (q: string, mailbox?: string, r: TransportOptions = {}) => this.request<{ data: Array<{ threadId: string; subject: string; snippet: string; mailbox: string }> }>("GET", `/inbox/search?${new URLSearchParams({ q, ...(mailbox ? { mailbox } : {}) })}`, undefined, {}, r),
+    addMember: (o: { user_id: string; mailboxes?: string[]; name?: string | null; admin?: boolean }, r: TransportOptions = {}) => this.request<{ id: string }>("POST", "/inbox/members", o, {}, r),
     /**
      * Sender rules: `reject` (refused at SMTP), `spam` (filed in Spam) or `allow` (never spam, beats a broader rule),
      * on an address or a domain (covers its subdomains). `mailbox`: that mailbox's; absent: the rules for every
      * mailbox (full_access keys).
      */
     senderRules: {
-      list: (o: { mailbox?: string; action?: SenderRule["action"]; limit?: number; cursor?: string } = {}) => {
+      list: (o: { mailbox?: string; action?: SenderRule["action"]; limit?: number; cursor?: string } = {}, r: TransportOptions = {}) => {
         const q = new URLSearchParams({ ...(o.mailbox ? { mailbox: o.mailbox } : {}), ...(o.action ? { action: o.action } : {}), ...(o.limit ? { limit: String(o.limit) } : {}), ...(o.cursor ? { cursor: o.cursor } : {}) });
-        return this.request<{ object: "list"; data: SenderRule[]; has_more: boolean; cursor?: string }>("GET", `/inbox/sender-rules${q.size ? `?${q}` : ""}`);
+        return this.request<{ object: "list"; data: SenderRule[]; has_more: boolean; cursor?: string }>("GET", `/inbox/sender-rules${q.size ? `?${q}` : ""}`, undefined, {}, r);
       },
       /** Adds the rule, or changes the one on the same pattern and mailbox. */
-      set: (o: { pattern: string; action: SenderRule["action"]; mailbox?: string | null; note?: string | null }) => this.request<SenderRule>("POST", "/inbox/sender-rules", o),
-      remove: (o: { pattern: string; mailbox?: string }) =>
-        this.request<{ object: "sender_rule"; pattern: string; mailbox: string | null; deleted: boolean }>("DELETE", `/inbox/sender-rules?${new URLSearchParams({ pattern: o.pattern, ...(o.mailbox ? { mailbox: o.mailbox } : {}) })}`),
+      set: (o: { pattern: string; action: SenderRule["action"]; mailbox?: string | null; note?: string | null }, r: TransportOptions = {}) => this.request<SenderRule>("POST", "/inbox/sender-rules", o, {}, r),
+      remove: (o: { pattern: string; mailbox?: string }, r: TransportOptions = {}) =>
+        this.request<{ object: "sender_rule"; pattern: string; mailbox: string | null; deleted: boolean }>("DELETE", `/inbox/sender-rules?${new URLSearchParams({ pattern: o.pattern, ...(o.mailbox ? { mailbox: o.mailbox } : {}) })}`, undefined, {}, r),
     },
   };
 }

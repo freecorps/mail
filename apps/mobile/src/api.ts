@@ -356,6 +356,12 @@ export const api = {
       { threadId: string; emailId: string; messageId: string; status: string; number: number }
     >("inbox:forward"),
     note: q<"mutation", { threadId: string; text: string; draftId?: string }, string>("inbox:note"),
+    bulkMarkRead: q<"mutation", { threadIds: string[]; read: boolean }, number>("inbox:bulkMarkRead"),
+    bulkSetStatus: q<"mutation", { threadIds: string[]; status: ThreadStatus }, number>("inbox:bulkSetStatus"),
+    bulkAssign: q<"mutation", { threadIds: string[]; userId: string | null }, number>("inbox:bulkAssign"),
+    bulkTag: q<"mutation", { threadIds: string[]; tag: string; add: boolean }, number>("inbox:bulkTag"),
+    bulkSnooze: q<"mutation", { threadIds: string[]; until: number | null }, number>("inbox:bulkSnooze"),
+    bulkDelete: q<"mutation", { threadIds: string[] }, number>("inbox:bulkDelete"),
     markRead: q<"mutation", { threadId: string }, boolean>("inbox:markRead"),
     markUnread: q<"mutation", { threadId: string }, boolean>("inbox:markUnread"),
     setStatus: q<"mutation", { threadId: string; status: ThreadStatus }, ThreadStatus>("inbox:setStatus"),

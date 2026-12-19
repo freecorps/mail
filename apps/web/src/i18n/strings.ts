@@ -337,6 +337,9 @@ const ptBR = {
   "list.group.week": "Esta semana",
   "list.select": "Selecionar conversa de {name}",
   "list.selectAll": "Selecionar todas as carregadas",
+  "list.deleteSelected": "Excluir seleção",
+  "list.confirmDelete":
+    "Excluir permanentemente as conversas selecionadas ({count}), incluindo notas e anexos? Isso também cancela os envios pendentes.",
   "list.selected.one": "{count} selecionada",
   "list.selected.other": "{count} selecionadas",
   "list.clearSelection": "Limpar seleção",
@@ -694,6 +697,9 @@ const en: Record<CoreKey, string> = {
   "list.group.week": "This week",
   "list.select": "Select conversation from {name}",
   "list.selectAll": "Select all loaded",
+  "list.deleteSelected": "Delete selection",
+  "list.confirmDelete":
+    "Permanently delete selected conversations ({count}), including notes and attachments? This also cancels pending sends.",
   "list.selected.one": "{count} selected",
   "list.selected.other": "{count} selected",
   "list.clearSelection": "Clear selection",

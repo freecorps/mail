@@ -1,7 +1,4 @@
-// Actions on one or many threads (list hover actions, the bulk bar, keys, the thread header). The server has no bulk
-// mutations: the client runs one optimistic mutation per thread, so every row changes at once and the server's answers
-// replace the guesses. Archiving offers "Desfazer", which puts each thread back to the status it had; the optimistic
-// rules bring it back into the lists that dropped it (lib/optimistic.ts `rejoin`).
+// Multi-selection uses a single transaction. Undo restores each thread’s previous state.
 import { useCallback } from "react";
 import type { EmberClient } from "@freecorps/ember-client";
 import { useEmberClient, useMutation } from "@freecorps/ember-react";
@@ -49,6 +46,10 @@ export function useThreadActions() {
   const { t, locale } = useI18n();
   const client = useEmberClient();
   const report = useCallback((p: Promise<unknown>) => void p.catch(() => toast.error(t("common.error"), { id: "thread-error" })), [t]);
+  const bulkStatus = useMutation(api.inbox.bulkSetStatus);
+  const bulkRead = useMutation(api.inbox.bulkMarkRead);
+  const bulkAssign = useMutation(api.inbox.bulkAssign);
+  const bulkDelete = useMutation(api.inbox.bulkDelete);
   const setStatus = useMutation(api.inbox.setStatus);
   const markRead = useMutation(api.inbox.markRead);
   const markUnread = useMutation(api.inbox.markUnread);
@@ -70,7 +71,8 @@ export function useThreadActions() {
       const status: ThreadStatus = reopen ? "open" : "closed";
       // Read first (the cache before the optimistic patch, the server read before the write), never waited on here.
       const before = targets.map((x) => statusBefore(client, x));
-      for (const x of targets) report(setStatus({ threadId: x.threadId, status }));
+      if (targets.length > 1) report(bulkStatus({ threadIds: targets.map((x) => x.threadId), status }));
+      else for (const x of targets) report(setStatus({ threadId: x.threadId, status }));
       const restore = (was: ReadonlyArray<ThreadStatus | null>) =>
         targets.flatMap((x, i) => (was[i] && was[i] !== status ? [{ threadId: x.threadId, status: was[i]! }] : []));
       const n = targets.length;
@@ -97,7 +99,7 @@ export function useThreadActions() {
         });
       }
     },
-    [report, client, setStatus, t, locale],
+    [bulkStatus, report, client, setStatus, t, locale],
   );
 
   /**
@@ -111,7 +113,12 @@ export function useThreadActions() {
       const back = targets.every((x) => x.status === "spam");
       const n = targets.length;
       if (back) {
-        const done = targets.map((x) => notSpam({ threadId: x.threadId, unblock: true }).catch(() => null));
+        const done = targets.map((x) =>
+          notSpam({ threadId: x.threadId, unblock: true }).catch(() => {
+            toast.error(t("common.error"), { id: "thread-error" });
+            return null;
+          }),
+        );
         toast(n === 1 ? t("spam.unmarked") : t(plural(locale, "spam.unmarkedMany", n), { count: n }), {
           duration: UNDO_MS,
           action: {
@@ -151,29 +158,32 @@ export function useThreadActions() {
   const toggleRead = useCallback(
     (targets: readonly ActionTarget[]) => {
       const read = targets.some((x) => x.unread);
+      if (targets.length > 1) return report(bulkRead({ threadIds: targets.filter((x) => x.unread === read).map((x) => x.threadId), read }));
       for (const x of targets) {
         if (read && x.unread) report(markRead({ threadId: x.threadId }));
         else if (!read) report(markUnread({ threadId: x.threadId }));
       }
     },
-    [report, markRead, markUnread],
+    [bulkRead, report, markRead, markUnread],
   );
 
   const assign = useCallback(
     (targets: readonly ActionTarget[], userId: string | null) => {
+      if (targets.length > 1) return report(bulkAssign({ threadIds: targets.map((x) => x.threadId), userId }));
       for (const x of targets) report(assignTo({ threadId: x.threadId, userId }));
     },
-    [report, assignTo],
+    [bulkAssign, report, assignTo],
   );
 
   /** Any status; archiving goes through `archive` (it offers Desfazer). */
   const setStatusOf = useCallback(
     (targets: readonly ActionTarget[], status: ThreadStatus) => {
       if (status === "closed") return archive(targets);
-      for (const x of targets) report(setStatus({ threadId: x.threadId, status }));
+      if (targets.length > 1) report(bulkStatus({ threadIds: targets.map((x) => x.threadId), status }));
+      else for (const x of targets) report(setStatus({ threadId: x.threadId, status }));
     },
-    [report, archive, setStatus],
+    [bulkStatus, report, archive, setStatus],
   );
 
-  return { archive, toggleRead, assign, spam, setStatus: setStatusOf };
+  return { bulkDelete, archive, toggleRead, assign, spam, setStatus: setStatusOf };
 }

@@ -1061,6 +1061,14 @@ describe("mail app", () => {
     const view = async (who: string, args: Record<string, unknown>) => (await call("query", "inbox:view", args, `user:${who}`)).value as { page: any[]; isDone: boolean; partial: boolean };
     const keys = (v: { page: any[] }) => v.page.map((t) => t.subject.slice(5));
 
+    const batch = (threadIds: string[], read: boolean) => call("mutation", "inbox:bulkMarkRead", { threadIds, read }, "user:lia");
+    expect((await batch([ids.a1!, ids.p2!], true)).error.message).toMatch(/no access/);
+    expect((await view("lia", { view: "unread" })).page.some((t) => t._id === ids.a1)).toBe(true);
+    expect((await batch([ids.a1!, ids.a1!, ids.b1!], true)).value).toBe(2);
+    expect((await batch([ids.a1!, ids.b1!], false)).value).toBe(2);
+    const contacts = (await call("query", "inbox:contacts", {}, "user:lia")).value;
+    expect(contacts.messages).toHaveLength(6);
+    expect(contacts.messages.every((m: any) => !("html" in m || "text" in m || "searchText" in m))).toBe(true);
     // All: merged newest first across va, vb and her own mailbox; never Rui's.
     expect(keys(await view("lia", { view: "all" }))).toEqual(["p1", "b2", "a3", "b1", "a2", "a1"]);
     expect(await view("lia", { view: "all", limit: 2 })).toMatchObject({ isDone: false, partial: false });
