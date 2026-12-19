@@ -9,7 +9,7 @@ import { api, type DraftDoc } from "@/lib/api";
 import { openWindow } from "@/model/dock";
 import { useHeldDrafts } from "@/model/drafts";
 
-export default function FolderDialog({ kind, close, open }: { kind: MailFolder; close(): void; open(id: string): void }) {
+export default function FolderDialog({ kind, close, open }: { kind: MailFolder; close: () => void; open: (id: string) => void }) {
   const { t, locale } = useI18n();
   const [limit, setLimit] = useState(30);
   const [pages, setPages] = useState<FolderCursor[]>([]);
@@ -46,7 +46,7 @@ export default function FolderDialog({ kind, close, open }: { kind: MailFolder; 
           {result.status === "error" ? (
             <p role="alert">{t("common.error")}</p>
           ) : !result.value ? (
-            <p role="status">{t("common.loading")}</p>
+            <output>{t("common.loading")}</output>
           ) : !rows.length && !next ? (
             <p>{t("folders.empty")}</p>
           ) : (

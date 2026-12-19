@@ -43,7 +43,7 @@ export function useUploads() {
     current.current = f(current.current);
     setItems(current.current);
   }, []);
-  const patch = (id: string, p: Partial<Upload>) => apply((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x)));
+  const patch = useCallback((id: string, p: Partial<Upload>) => apply((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x))), [apply]);
   /** Uploads still running whose tile goes away stop (nothing would show their result). */
   const abortAll = useCallback(() => {
     for (const c of aborts.current.values()) c.abort();
@@ -85,7 +85,7 @@ export function useUploads() {
           })
           .finally(() => aborts.current.delete(id));
     },
-    [client, apply],
+    [client, apply, patch],
   );
 
   const remove = useCallback(

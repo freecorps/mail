@@ -29,7 +29,24 @@ export default defineConfig({
     proxy: { "/api": proxyTo(), "/ws": proxyTo(true) },
   },
   preview: { proxy: { "/api": proxyTo(), "/ws": proxyTo(true) } },
-  build: { target: "es2023", sourcemap: false, chunkSizeWarningLimit: 700 },
+  build: {
+    target: "es2023",
+    sourcemap: false,
+    chunkSizeWarningLimit: 700,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            {
+              name: "ui-base",
+              test: /node_modules\/(?:@radix-ui\/react-(?:context|primitive|compose-refs|slot|use-[^/]+|id|portal|dismissable-layer|popper|arrow|presence)|@floating-ui\/[^/]+)\//,
+            },
+          ],
+        },
+      },
+    },
+  },
   test: {
     environment: "happy-dom",
     include: ["src/**/*.test.{ts,tsx}", "test/**/*.test.{ts,tsx}"],
