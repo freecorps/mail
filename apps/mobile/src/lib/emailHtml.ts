@@ -57,7 +57,6 @@ export const HEIGHT_PROBE = `(function(){
   if (window.ResizeObserver) new ResizeObserver(post).observe(document.body);
 })(); true;`;
 
-/** Navigation requests the WebView may perform itself: only the initial string document. */
 /** Only one plain address. Never prefill blind recipients, headers or the message from untrusted mail. */
 export function mailRecipient(url: string): string | null {
   if (!/^mailto:/i.test(url)) return null;
@@ -67,6 +66,7 @@ export function mailRecipient(url: string): string | null {
   } catch { return null; }
 }
 
+/** The initial document has an explicit about:blank base. No data: document is a valid navigation. */
 export function isInitialLoad(url: string): boolean {
-  return url === "about:blank" || url.startsWith("data:") || url === "" || url.startsWith("about:srcdoc");
+  return url === "about:blank" || url === "" || url === "about:srcdoc";
 }

@@ -30,6 +30,7 @@ export function SenderRuleScreen() {
   const isNew = !pattern;
   const rule = pattern ? ((mailbox === null ? list?.global : list?.rules) ?? []).find((r) => r.pattern === pattern) ?? null : null;
   const [text, setText] = useState("");
+  const [note, setNote] = useState<string | null>(null);
   const [action, setAction] = useState<SenderAction | null>(null);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -49,7 +50,7 @@ export function SenderRuleScreen() {
     if (!online) return notify(t("senders.offline"));
     haptics.selection();
     setAction(a);
-    setRule({ mailbox, pattern: rule.pattern, action: a }).catch(() => {
+    setRule({ mailbox, pattern: rule.pattern, action: a, note: rule.note ?? null }).catch(() => {
       setAction(null);
       notify(t("common.error"));
     });
@@ -60,11 +61,23 @@ export function SenderRuleScreen() {
     if (!online) return notify(t("senders.offline"));
     setBusy(true);
     try {
-      await setRule({ mailbox, pattern: text.trim(), action: shown });
+      await setRule({ mailbox, pattern: text.trim(), action: shown, note: note?.trim() || null });
       haptics.success();
       router.back();
     } catch (e) {
       notify(e instanceof Error ? e.message : t("common.error"));
+      setBusy(false);
+    }
+  };
+  const saveNote = async () => {
+    if (!rule || busy || !online || note === null) return;
+    setBusy(true);
+    try {
+      await setRule({ mailbox, pattern: rule.pattern, action: shown, note: note.trim() || null });
+      haptics.success();
+      router.back();
+    } catch {
+      notify(t("common.error"));
       setBusy(false);
     }
   };
@@ -120,6 +133,11 @@ export function SenderRuleScreen() {
               ) : null}
             </FieldGroup.Section>
           ) : null}
+          <FieldGroup.Section title={t("senders.note")}>
+            <TextInput key={rule?._id ?? "new"} defaultValue={rule?.note ?? ""} placeholder={t("senders.note")} accessibilityLabel={t("senders.note")} onChangeText={setNote} multiline numberOfLines={3} />
+            {rule && note !== null && note.trim() !== (rule.note ?? "") ?
+              <Button variant="filled" label={t("common.done")} disabled={busy || !online} onPress={() => void saveNote()} /> : null}
+          </FieldGroup.Section>
           <FieldGroup.Section title={t("senders.action")}>
             {SENDER_ACTIONS.map((a) => (
               <ListItem key={a} onPress={() => pick(a)} trailing={shown === a ? <NativeIcon icon={Icons.check} color={c.tint} /> : undefined} testID={`action-${a}`}>

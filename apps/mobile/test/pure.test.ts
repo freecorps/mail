@@ -78,6 +78,8 @@ describe("email HTML", () => {
     expect(mailRecipient("mailto:x%zz@y.test")).toBeNull();
     expect(mailRecipient("mailto:a@b.test,b@c.test")).toBeNull();
     expect(isInitialLoad("about:blank")).toBe(true);
+    expect(isInitialLoad("data:text/html,hello")).toBe(false);
+    expect(isInitialLoad("about:srcdoc-other")).toBe(false);
     expect(isInitialLoad("https://evil.test")).toBe(false);
     expect(isExternalLink("https://acme.test")).toBe(true);
     expect(isExternalLink("mailto:a@b.test")).toBe(true);

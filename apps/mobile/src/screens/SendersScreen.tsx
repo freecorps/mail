@@ -77,7 +77,7 @@ function RuleItem({ rule, editable }: { rule: SenderRule; editable: boolean }) {
       onPress={editable ? () => router.push({ pathname: "/sender-rule", params: { mailbox: rule.mailbox ?? ALL_MAILBOXES, pattern: rule.pattern } }) : undefined}
       leading={<NativeIcon icon={icon} color={rule.action === "allow" ? c.success : rule.action === "reject" ? c.danger : c.secondaryText} />}
       trailing={editable ? disclosure(c.tertiaryText) : undefined}
-      supportingText={`${t(ACTION_KEY[rule.action])} · ${hits}`}
+      supportingText={[t(ACTION_KEY[rule.action]), hits, rule.note].filter(Boolean).join(" · ")}
       testID={`rule-${rule.pattern}`}
     >
       <Text>{rule.pattern}</Text>
