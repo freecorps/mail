@@ -125,8 +125,8 @@ export function QuickReply({
   const save = (next: { text?: string; mode?: ReplyMode; cc?: string[] }) => {
     dirty.current = true;
     const s = next.mode ? replyState(next.mode, others, next.cc ?? restored.cc) : { mode, cc };
-    // Reply all's Cc is filled in, not written: emptied, the draft goes.
-    saver.update({ ...(s.mode === "note" ? {} : rich(next.text ?? text)), ...replyDraftArgs({ kind: s.mode === "note" ? "note" : "reply", threadId, text: next.text ?? text, cc: s.cc, autoCc: s.cc, bcc: restored.bcc, attachments: uploads.attachments }) });
+    // Only the automatic reply-all list can be dropped with an empty body. Keep custom and blind copies.
+    saver.update({ ...(s.mode === "note" ? {} : rich(next.text ?? text)), ...replyDraftArgs({ kind: s.mode === "note" ? "note" : "reply", threadId, text: next.text ?? text, cc: s.cc, autoCc: others, bcc: restored.bcc, bccShown: true, attachments: uploads.attachments }) });
   };
   const setMode = (m: ReplyMode) => {
     // A note and a reply are different drafts: the one being left goes (its text moves to the new one).
@@ -252,7 +252,7 @@ export function QuickReply({
         dirty.current = true;
         setText("");
         setModeState("reply");
-        saver.update(replyDraftArgs({ kind: "reply", threadId, text: "", cc: [], autoCc: [], bcc: restored.bcc, attachments: uploads.attachments }));
+        saver.update(replyDraftArgs({ kind: "reply", threadId, text: "", cc: [], autoCc: [], bcc: restored.bcc, bccShown: true, attachments: uploads.attachments }));
         return;
       }
     } else

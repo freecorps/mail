@@ -28,10 +28,8 @@ const sameAddresses = (a: readonly string[], b: readonly string[]) => {
 };
 
 /**
- * A reply or note draft. The Cc that reply all fills in (`autoCc`) is not content of its own, nor a Bcc the surface
- * only keeps (the quick reply carries a draft's Bcc without showing it): emptied of what the member wrote, the draft
- * carries neither, so it is deleted. `bccShown`: the Bcc is on screen and editable (the full composer), so it is the
- * member's own and counts.
+ * Only an automatically filled Cc can disappear with an empty reply. Both mobile composers display
+ * blind copies and pass bccShown so that explicit recipients count as draft content.
  */
 export function replyDraftArgs(a: { kind: "reply" | "note"; threadId: string; text: string; cc: readonly string[]; autoCc: readonly string[]; bcc?: readonly string[]; bccShown?: boolean; attachments: NonNullable<SaveDraftArgs["attachments"]> }): SaveDraftArgs {
   if (a.kind === "note") return { kind: "note", threadId: a.threadId, text: a.text, cc: [], attachments: [] };

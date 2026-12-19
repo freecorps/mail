@@ -274,6 +274,14 @@ describe("draft autosave", () => {
     expect(replyDraftArgs({ ...base, kind: "note", text: "interno", cc: ["bia@y.com"], attachments: [{ file: "f", filename: "a.pdf", contentType: "application/pdf" }] })).toEqual({ kind: "note", threadId: "t1", text: "interno", cc: [], attachments: [] });
   });
 
+  it("preserves a custom subset of participants after clearing a quick reply", () => {
+    const others = ["bia@y.com", "caio@z.com"];
+    const { cc } = replyState("all", others, ["bia@y.com"]);
+    const draft = replyDraftArgs({ kind: "reply", threadId: "t1", text: "", cc, autoCc: others, bccShown: true, attachments: [] });
+    expect(draftHasContent(draft)).toBe(true);
+    expect(draft.cc).toEqual(["bia@y.com"]);
+  });
+
   it("emptying a reply all draft deletes it", async () => {
     const remove = vi.fn(async () => true);
     const s = createDraftSaver({ save: async () => ({ id: "d1" }), remove, delay: 0 });
