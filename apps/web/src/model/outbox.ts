@@ -74,3 +74,18 @@ export function useScheduled(threadId?: string): Scheduled[] {
   );
   return threadId === undefined ? all : all.filter((s) => s.threadId === threadId);
 }
+
+function drain(send: boolean) {
+  const jobs = [...entries.values()];
+  for (const job of jobs) clearTimeout(job.timer);
+  entries.clear();
+  changed();
+  if (send) for (const job of jobs) job.run();
+}
+
+export function flushAll() {
+  drain(true);
+}
+export function cancelAll() {
+  drain(false);
+}

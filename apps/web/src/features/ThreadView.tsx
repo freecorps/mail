@@ -815,6 +815,11 @@ function MessageBlock({
             {t("thread.to", { to: m.to.map(displayAddress).join(", ") })}
           </span>
         )}
+        {!!m.cc?.length && (
+          <span className="block break-words text-xs text-muted-foreground">
+            {t("compose.cc")} {m.cc.map(displayAddress).join(", ")}
+          </span>
+        )}
         {!!m.bcc?.length && (
           <span className="block truncate text-xs text-muted-foreground">
             {t("schedule.noBcc", { list: m.bcc.map(displayAddress).join(", ") })}
