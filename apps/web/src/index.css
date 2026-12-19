@@ -404,3 +404,32 @@ html [data-sonner-toaster] [data-sonner-toast] {
     pointer-events: none;
   }
 }
+
+.mail-print {
+  display: none;
+}
+@media print {
+  body:has(> .mail-print) {
+    height: auto;
+    overflow: visible;
+    background: white;
+    color: black;
+  }
+  body:has(> .mail-print) > :not(.mail-print) {
+    display: none !important;
+  }
+  .mail-print {
+    display: block;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .mail-print h1 {
+    font-size: 16pt;
+    font-weight: 600;
+  }
+  .mail-print h2 {
+    margin-top: 1.5em;
+    font-weight: 600;
+    break-after: avoid;
+  }
+}

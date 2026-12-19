@@ -2,6 +2,7 @@
 // the user clicks "Load images"; the frame grows to its content (same-origin lets the app measure it — the sandbox
 // still allows no script at all).
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { usePrefs } from "@/lib/prefs";
 import { ImageOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/context";
@@ -23,6 +24,8 @@ export const EmailFrame = memo(function EmailFrame({
   images?: { load: boolean; onLoad: () => void };
 }) {
   const { t } = useI18n();
+  const { theme } = usePrefs();
+  const [adapt, setAdapt] = useState(false);
   const [own, setOwn] = useState(false);
   const loadImages = images ? images.load : own;
   const setLoadImages = images ? images.onLoad : () => setOwn(true);
@@ -73,6 +76,17 @@ export const EmailFrame = memo(function EmailFrame({
     };
   }, [doc, cacheKey]);
 
+  useEffect(() => {
+    const frame = ref.current;
+    if (!frame) return;
+    const update = () => {
+      const root = frame.contentDocument?.documentElement;
+      if (root) root.toggleAttribute("data-adapt-images", theme === "dark" && adapt);
+    };
+    update();
+    frame.addEventListener("load", update);
+    return () => frame.removeEventListener("load", update);
+  }, [theme, adapt]);
   return (
     <div className="space-y-2">
       {remote && !loadImages && (
@@ -86,13 +100,18 @@ export const EmailFrame = memo(function EmailFrame({
           </Button>
         </div>
       )}
+      {theme === "dark" && (
+        <Button variant="ghost" size="xs" aria-pressed={adapt} onClick={() => setAdapt(!adapt)}>
+          {t(adapt ? "thread.light" : "thread.dark")}
+        </Button>
+      )}
       <iframe
         ref={ref}
         title={title}
         sandbox={EMAIL_SANDBOX}
         srcDoc={doc}
         referrerPolicy="no-referrer"
-        style={{ height }}
+        style={{ height, filter: theme === "dark" && adapt ? "invert(1) hue-rotate(180deg)" : undefined }}
         className="block w-full rounded-md border-0 bg-white"
       />
     </div>

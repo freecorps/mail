@@ -272,6 +272,10 @@ describe("mail app", () => {
     const file = full.messages[0].attachments[0].file;
     const urls = (await call("query", "inbox:attachments", { threadId: t._id }, "user:agent-1")).value;
     expect(typeof urls[file]).toBe("string");
+    const original = { threadId: t._id, messageId: full.messages[0]._id };
+    expect(typeof (await call("query", "inbox:original", original, "user:agent-1")).value).toBe("string");
+    expect((await call("query", "inbox:original", original, "user:agent-2")).error.message).toMatch(/no access/);
+    expect((await call("query", "inbox:original", { ...original, messageId: "unknown" }, "user:agent-1")).error.message).toMatch(/not available/);
     expect((await call("query", "inbox:attachments", { threadId: t._id }, "user:agent-2")).error.message).toMatch(/no access/);
 
     expect((await call("mutation", "inbox:compose", { mailbox: "privacy", to: ["x@user.test"], subject: "s", text: "t" }, "user:agent-1")).error.message).toMatch(/no access/);
@@ -1663,6 +1667,7 @@ describe("mail app", () => {
     const args = { threadId, text: "Depois", sendAt: sendAt + 60000, replaceEmailId: original.emailId, requestId: "edit-1" };
     expect(await refused("mutation", "inbox:reply", { ...args, text: "x".repeat(50001) }, "eva")).toBeTruthy();
     expect(await list()).toMatchObject([{ emailId: original.emailId }]);
+    expect(await refused("mutation", "inbox:reply", { ...args, sendAt: Date.now() - 5000 }, "eva")).toMatch(/already passed/);
     const edited = await mu("inbox:reply", args, "eva");
     expect(edited.emailId).not.toBe(original.emailId);
     expect(await mu("inbox:reply", args, "eva")).toEqual(edited);

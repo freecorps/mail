@@ -32,6 +32,7 @@ import {
   Forward,
   Mail,
   MailOpen,
+  Printer,
   PanelRight,
   ShieldAlert,
   StickyNote,
@@ -73,14 +74,16 @@ import { SpamBanner, SpamMenu } from "./SpamMenu";
 import { TagMenu } from "./TagMenu";
 import { ActivityLine, PresenceBadge, ScheduledBar, SnoozedBanner } from "./ThreadState";
 import { TagChip } from "@/components/TagChip";
-import { textToHtml } from "@/lib/editorText";
+import { EditScheduled } from "./EditScheduled";
+import { MessageDetails } from "./MessageDetails";
+import { printConversation } from "./printConversation";
 import { placeEntries, useActivity } from "@/model/activity";
 import { useOwnPresence, usePresence } from "@/model/presence";
 import { isScheduled } from "@/model/schedule";
 import { snoozeTargetOf, useSnooze } from "@/model/snooze";
 import { useInFlight } from "@/model/inflight";
 import { threadTags, useTagActions, useTagIndex } from "@/model/tags";
-import type { ActivityEntry, Address } from "@/lib/api";
+import type { ActivityEntry } from "@/lib/api";
 
 /** Width of the conversation pane from which the context panel sits beside the messages (else it covers them). */
 const SIDE_PANEL_MIN = 760;
@@ -192,44 +195,17 @@ export function ThreadView({
   // Over the messages, the panel is the top layer: Escape hides it before it closes the conversation.
   useEscapeCloses(roomy === false && overlay, toggleContext);
 
-  /** Cancels a scheduled send; with `edit`, its content goes back into a composer (the reply box, or a window). */
-  const cancelSend = (m: Message, edit: boolean) => {
+  const [editing, setEditing] = useState<Message | null>(null);
+  const cancelSend = (m: Message) => {
     const emailId = m.emailId;
     if (!emailId) return;
-    const chip = (a: Address) => (a.name ? `${a.name} <${a.email}>` : a.email);
-    const files = m.attachments.map((a) => ({ file: a.file, filename: a.filename, contentType: a.contentType }));
-    const html = m.html ?? textToHtml(m.text);
     void cancels.run(emailId, () =>
       cancelM({ emailId }).then(
         (r) => {
-          if (!r.ok) return void toast(t("schedule.gone"));
-          if (r.threadDeleted && edit) {
-            // A new conversation canceled before it went is gone: it comes back as a "Nova mensagem" window.
-            openWindow(
-              {
-                kind: "compose",
-                restore: {
-                  mailbox: m.mailbox,
-                  to: m.to.map(chip),
-                  cc: m.cc.map(chip),
-                  bcc: (m.bcc ?? []).map(chip),
-                  subject: m.subject,
-                  html,
-                  text: m.text,
-                  attachments: files,
-                  signature: true,
-                  draftId: null,
-                },
-              },
-              { always: true },
-            );
-          } else if (edit) {
-            composerRef.current?.load({ html, cc: m.cc.map(chip), bcc: (m.bcc ?? []).map(chip), attachments: files });
-          }
-          toast(edit ? t("schedule.editing") : t("schedule.canceled"));
-          if (r.threadDeleted) onBack();
+          toast(t(r.ok ? "schedule.canceled" : "schedule.gone"));
+          if (r.ok && r.threadDeleted) onBack();
         },
-        (e: unknown) => void toast.error(e instanceof Error ? e.message : String(e)),
+        () => void toast.error(t("common.error")),
       ),
     );
   };
@@ -350,6 +326,20 @@ export function ThreadView({
   const snoozedUntil = snoozeTarget[0]!.snoozedUntil ?? null;
   return (
     <Pane onBack={onBack} showBack={showBack}>
+      {editing && (
+        <EditScheduled
+          message={editing}
+          reply={vm.items.some((x) => x.message._id !== editing._id && x.message.at <= editing.at && x.message.direction !== "note")}
+          close={() => setEditing(null)}
+          saved={(next) => {
+            setEditing(null);
+            if (next && next !== threadId) {
+              if (onOpenThread) onOpenThread(next);
+              else onBack();
+            }
+          }}
+        />
+      )}
       <div ref={pane} className="relative flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="border-b px-4 pt-3 pb-3 sm:px-6">
@@ -421,6 +411,18 @@ export function ThreadView({
                 </Action>
                 {/* Phones have no j/k and little room: the subject gets it (Voltar is there). */}
                 <span className="contents max-sm:hidden">
+                  <Action
+                    label={t("thread.print")}
+                    onClick={() =>
+                      printConversation(
+                        th.subject,
+                        vm.items.map((i) => i.message),
+                        locale,
+                      )
+                    }
+                  >
+                    <Printer />
+                  </Action>
                   <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
                   <Action label={t("thread.prev")} kbd="k" onClick={onPrev} disabled={!onPrev}>
                     <ChevronLeft />
@@ -530,8 +532,8 @@ export function ThreadView({
                             isScheduled(m) && !item.pending && m.emailId
                               ? {
                                   busy: cancels.busy.has(m.emailId),
-                                  onEdit: () => cancelSend(m, true),
-                                  onCancel: () => cancelSend(m, false),
+                                  onEdit: () => setEditing(m),
+                                  onCancel: () => cancelSend(m),
                                 }
                               : undefined
                           }
@@ -870,6 +872,7 @@ function MessageBlock({
         )}
       </header>
       <div className="mt-3">
+        {m.direction === "inbound" && <MessageDetails message={m} />}
         {isScheduled(m) && (
           <ScheduledBar
             at={m.scheduledFor}

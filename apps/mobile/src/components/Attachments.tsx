@@ -3,7 +3,7 @@
 import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, StyleSheet, View } from "react-native";
 import type { Attachment } from "../api";
 import { useI18n } from "../i18n";
 import { fileSize } from "../lib/format";
@@ -20,7 +20,7 @@ function iconFor(type: string): IconSpec {
   return Icons.file;
 }
 
-async function openAttachment(url: string, a: Attachment) {
+export async function openAttachment(url: string, a: Attachment) {
   const dir = new Directory(Paths.cache, "attachments", a.file.replace(/[^A-Za-z0-9_-]/g, ""));
   dir.create({ intermediates: true, idempotent: true });
   const target = new File(dir, a.filename.replace(/[/\\]/g, "_") || "attachment");
@@ -62,7 +62,9 @@ export function AttachmentList({ attachments, urls }: { attachments: Attachment[
             android_ripple={{ color: c.separator }}
             style={({ pressed }) => [styles.item, { backgroundColor: c.fill, opacity: url ? (pressed ? 0.6 : 1) : 0.55 }]}
           >
-            {busy === a.file ? <ActivityIndicator /> : <Symbol icon={failed === a.file ? Icons.error : iconFor(a.contentType)} size={20} />}
+            {busy === a.file ? <ActivityIndicator /> :
+              url && /^image\/(png|jpeg|webp|gif|avif)$/i.test(a.contentType) && (a.size ?? Infinity) <= 10 * 1024 * 1024 && failed !== a.file ?
+                <Image accessible={false} source={{ uri: url }} resizeMode="cover" style={styles.thumb} /> : <Symbol icon={failed === a.file ? Icons.error : iconFor(a.contentType)} size={20} />}
             <View style={{ flex: 1 }}>
               <ThemedText variant="subheadline" style={{ fontWeight: "500" }} numberOfLines={1}>
                 {a.filename}
@@ -82,6 +84,7 @@ export function AttachmentList({ attachments, urls }: { attachments: Attachment[
 }
 
 const styles = StyleSheet.create({
+  thumb: { width: minTouch, height: minTouch, ...corner(radius.sm) },
   list: { gap: spacing.sm, marginTop: spacing.md },
   item: { flexDirection: "row", alignItems: "center", gap: spacing.md, ...corner(radius.sm), paddingHorizontal: spacing.md, minHeight: minTouch, paddingVertical: spacing.sm },
 });

@@ -346,6 +346,7 @@ export const api = {
     contacts: q<"query", Record<string, never>, ContactData>("inbox:contacts"),
     recent: q<"query", { threads?: number }, { threads: Thread[]; messages: Message[] }>("inbox:recent"),
     members: q<"query", { mailbox: string }, Member[]>("inbox:members"),
+    original: q<"query", { threadId: string; messageId: string }, string | null>("inbox:original"),
     attachments: q<"query", { threadId: string }, Record<string, string | null>>("inbox:attachments"),
     reply: q<
       "mutation",

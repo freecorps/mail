@@ -5,13 +5,15 @@
 import { splitQuotedHtml, splitQuotedText } from "@freecorps/mail-email-html/quote";
 import { memo, useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import type { Message } from "../api";
+import { useEmberClient } from "@freecorps/ember-react-native";
+import { api, type Message } from "../api";
+import { notify } from "../model/undo";
 import { useI18n } from "../i18n";
 import { displayAddress, formatFull, formatWhen } from "../lib/format";
 import { deliveryState, type MessageItem } from "../model/thread";
 import { previewLine } from "../model/thread-view";
 import { corner, radius, screenEdge, spacing, tabular, useColors } from "../theme";
-import { AttachmentList } from "./Attachments";
+import { openAttachment, AttachmentList } from "./Attachments";
 import { EmailHtmlView } from "./EmailHtmlView";
 import { Icons, Symbol } from "./icons";
 import { MenuButton, type MenuItem } from "./native";
@@ -25,7 +27,7 @@ const LARGE = 36;
 export const authorOf = (m: Message): string => (m.direction === "inbound" ? displayAddress(m.from) : (m.author ?? displayAddress(m.from)));
 
 /** Files shown under the message: not the inline images its HTML already draws. */
-const visibleFiles = (m: Message) => m.attachments.filter((a) => !(a.inline && a.contentId && m.html?.includes(`cid:${a.contentId.replace(/^<|>$/g, "")}`)));
+const visibleFiles = (m: Message) => m.attachments.filter((a) => !(a.inline && a.contentId && m.html?.toLowerCase().includes(`cid:${a.contentId.replace(/^<|>$/g, "").toLowerCase()}`)));
 
 export const CollapsedMessage = memo(function CollapsedMessage({ item, onExpand, now }: { item: MessageItem; onExpand(id: string): void; now: number }) {
   const c = useColors();
@@ -163,6 +165,9 @@ export const ExpandedMessage = memo(function ExpandedMessage({
   return (
     <View style={note ? { backgroundColor: c.noteBackground } : null} accessibilityLabel={`${note ? `${t("thread.note")}, ` : outbound ? `${t("thread.sentA11y")}, ` : ""}${who}, ${when}`}>
       {head}
+      {m.truncated ? <ThemedText variant="footnote" style={styles.text}>{t("thread.truncated")}</ThemedText> : null}
+      {m.droppedAttachments ? <ThemedText variant="footnote" style={styles.text}>{t("thread.dropped",{count:m.droppedAttachments})}</ThemedText> : null}
+      {m.auth ? <ThemedText variant="caption1" tone="secondary" style={styles.text}>{`SPF ${m.auth.spf} · DKIM ${m.auth.dkim} · DMARC ${m.auth.dmarc}`}</ThemedText> : null}
       {html && !preview ? (
         <EmailHtmlView html={body} messageId={m._id} loadImages={loadImages} cid={item.cid} />
       ) : (
@@ -171,6 +176,7 @@ export const ExpandedMessage = memo(function ExpandedMessage({
         </ThemedText>
       )}
       {split ? <NativeButton label={t(expanded ? "thread.hideQuote" : "thread.showQuote")} onPress={() => setExpanded(!expanded)} /> : null}
+      {m.raw && m.direction === "inbound" && !preview ? <Original message={m} online={online} /> : null}
       <View style={styles.files}>
         <AttachmentList attachments={visibleFiles(m)} urls={urls} />
       </View>
@@ -202,6 +208,26 @@ function NoteGlyph({ size }: { size: number }) {
       <Symbol icon={Icons.note} size={size * 0.62} color={c.warningColor} />
     </View>
   );
+}
+
+function Original({ message, online }: { message: Message; online: boolean }) {
+  const client = useEmberClient();
+  const { t } = useI18n();
+  const [busy,setBusy] = useState(false);
+  const download = async () => {
+    if (!message.raw || busy) return;
+    setBusy(true);
+    try {
+      const url = await client.query(api.inbox.original, { threadId: message.threadId, messageId: message._id });
+      if (!url) throw new Error();
+      await openAttachment(url, { file: message.raw, filename: "message.eml", contentType: "message/rfc822" });
+    } catch {
+      notify(t("common.error"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <NativeButton disabled={!online || busy} label={t("thread.original")} onPress={() => void download()} />;
 }
 
 const styles = StyleSheet.create({

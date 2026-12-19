@@ -27,6 +27,7 @@ export function buildEmailDocument(html: string, o: EmailDocumentOptions = {}): 
 <style>
 html,body{margin:0;padding:0;background:#fff;color:#1c1917;word-wrap:break-word;overflow-wrap:anywhere}
 body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:${size}px;line-height:1.55;padding:20px 22px}
+html[data-adapt-images] img{filter:hue-rotate(-180deg) invert(1)!important}
 img{max-width:100%!important;height:auto!important}
 table{max-width:100%!important}
 pre,code{white-space:pre-wrap}
