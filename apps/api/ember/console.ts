@@ -227,12 +227,12 @@ export const saveMailbox = mutation({
     retention: v.optional(v.union(v.object({ closedDays: v.optional(v.number()), spamDays: v.optional(v.number()) }), v.null())),
   },
   handler: (ctx, a) => {
-    adminOf(ctx);
+    const actor = adminOf(ctx).userId;
     const name = a.name.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name)) throw new Error("name: lowercase letters, digits, _ and - (up to 64)");
     const retention = a.retention === undefined ? undefined : a.retention && (a.retention.closedDays || a.retention.spamDays) ? a.retention : null;
-    return ctx.runMutation(email.upsertMailbox, {
-      name,
+    return ctx.runMutation(internal.admin.writeMailbox, {
+      name, actor,
       address: a.address.trim(),
       ...(a.displayName !== undefined ? { displayName: a.displayName?.trim() || null } : {}),
       ...(a.autoReply !== undefined ? { autoReply: a.autoReply && a.autoReply.text.trim() ? a.autoReply : null } : {}),
@@ -536,8 +536,8 @@ export const auditLog = query({
     adminOf(ctx);
     const result = new Audit(components.audit).list(ctx, { paginationOpts: { numItems: 50, cursor } });
     return {
-      page: result.page.map(({ _id, actor, at, table, op, docId, diff }) => ({
-        _id, actor, at, table, op, docId, fields: Object.keys(diff ?? {}),
+      page: result.page.map(({ _id, actor, at, table, op, docId, diff, action }) => ({
+        _id, actor, at, table: action ?? table, op, docId, fields: Object.keys(diff ?? {}),
       })),
       next: result.isDone ? null : result.continueCursor,
     };

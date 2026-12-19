@@ -808,6 +808,8 @@ describe("mail app", () => {
     expect((await as("query", "members")).value.members.find((m: any) => m.userId === "pending-1")).toMatchObject({ mailboxes: ["sales"], admin: false });
     await as("mutation", "removeMember", { userId: "pending-1" });
 
+    expect((await as("query", "auditLog", { cursor: null })).value.page).toContainEqual(
+      expect.objectContaining({ table: "mailbox.save", actor: "root-1" }));
     // Members: grant shared mailboxes only; no self-demotion or self-removal; an owner of a personal mailbox stays.
     expect((await as("mutation", "saveMember", { userId: "new-1", mailboxes: ["sales"] })).ok).toBe(true);
     expect((await as("query", "members")).value.members.find((m: any) => m.userId === "new-1")).toMatchObject({ mailboxes: ["sales"], admin: false });
@@ -1065,6 +1067,12 @@ describe("mail app", () => {
     const byKey = (await admin.inbox.threads({ mailbox: "support" })).data!.page.find((t) => t.subject === "Delete by key")!;
     const del = await SELF.fetch(`${BASE}/inbox/threads/${byKey._id}`, { method: "DELETE", headers: { authorization: "Bearer admin-secret" } });
     expect(await del.json()).toMatchObject({ object: "thread", deleted: true });
+    const audit = (await call("query", "console:auditLog", { cursor:null }, "user:root-1")).value.page;
+    expect(audit).toEqual(expect.arrayContaining([
+      expect.objectContaining({ actor: "key:admin", table: "thread.delete", docId: byKey._id }),
+      expect.objectContaining({ actor: "root-1", table: "thread.delete", docId: shared._id }),
+    ]));
+    expect(JSON.stringify(audit)).not.toContain("Delete by key");
     await send("wolf@acme.test", "Personal again", "del-4@user.test");
     const again = await find("wolf", "wolf", "Personal again");
     const refused = await SELF.fetch(`${BASE}/inbox/threads/${again._id}`, { method: "DELETE", headers: { authorization: "Bearer admin-secret" } });
@@ -1885,6 +1893,9 @@ describe("mail app", () => {
     expect(key.status).toBe(201);
     expect(key.body).toMatchObject({ object: "sender_rule", mailbox: null, pattern: "golpe.test", kind: "domain", action: "reject", hits: 0 });
     expect(await mail("eb", "x@golpe.test", "golpe")).toBe("Message rejected");
+    const events = (await q("console:auditLog", { cursor: null }, "root-1")).page;
+    expect(events).toContainEqual(expect.objectContaining({ table: "senderRule.reject", actor: "key:admin" }));
+    expect(JSON.stringify(events)).not.toContain("golpe.test");
     const listed = await q("inbox:senderRules", { mailbox: "eb" }, "eli");
     expect(listed).toMatchObject({ rules: [], canEditGlobal: false });
     expect(listed.global.map((x: any) => [x.pattern, x.hits])).toEqual([["golpe.test", 1]]);
