@@ -28,6 +28,9 @@ elas.
 | `packages/sdk` | `@freecorps/mail-sdk`: cliente HTTP tipado, no npm (`npm i @freecorps/mail-sdk`; release com a tag `sdk-v<versão>`) |
 | `docs/operations.md` | Operação da produção da FreeCorps e lista exata para apagar tudo |
 
+O [guia das melhorias da inbox](docs/implementacao.md) reúne os atalhos, operadores de busca, limites de envio e itens em aberto.
+O código compartilhado entre clientes fica em [`packages/core`](packages/core).
+
 ## Começar
 
 ```sh
@@ -80,7 +83,7 @@ entrega; o SDK tem `verifyWebhook`). Erros no formato do Resend: `{ statusCode, 
 1 MiB (40 MiB em `POST /emails` e `/emails/batch`, anexos em base64 inclusos); acima disso, 413. Os detalhes estão em
 `apps/api/ember/http.ts`.
 
-`GET /inbox/threads?mailbox=<nome>` lista as conversas da caixa, da mais recente para a mais antiga (`status`, `limit`,
+`GET /inbox/threads?mailbox=<nome>` lista as conversas da caixa, da mais recente para a mais antiga (`status`, `tag`, `assignee`, `unread`, `limit`,
 `cursor`). Desde o Ember 0.7, as conversas adiadas (soneca, pelo app) ficam fora dessa lista até acordarem.
 `snoozed=true` lista só as adiadas, da que acorda primeiro para a última. `GET /inbox/mailboxes` segue a mesma regra:
 `threads` e `unread` (mensagens não lidas) de cada caixa compartilhada contam sem as adiadas, e `snoozed` conta as
@@ -185,7 +188,9 @@ cd apps/web && bun run dev   # web inbox at http://localhost:5180 (proxies to th
 
 For operations, production deploys and teardown, see [`docs/operations.md`](docs/operations.md).
 
-### API (summary)
+#See the [inbox rollout guide](docs/implementacao.md) (pt-BR) for search operators, shortcuts, limits and outstanding work.
+
+## API (summary)
 
 `POST /emails` (+ `Idempotency-Key`), `POST /emails/batch`, `GET /emails` (filters: `status`, `tag`, `to`, `since`,
 `until`), `GET /emails/:id`, `GET /emails/:id/events`, `POST /emails/:id/cancel`, `/domains`, `/api-keys`
@@ -194,7 +199,7 @@ Webhooks events: `email.received` and the delivery ones; the SDK has `verifyWebh
 `{ statusCode, name, message }`. Bodies go up to 1 MiB (40 MiB on `POST /emails` and `/emails/batch`, base64
 attachments included); past that, a 413. The details are in `apps/api/ember/http.ts`.
 
-`GET /inbox/threads?mailbox=<name>` lists the mailbox's conversations, newest first (`status`, `limit`, `cursor`).
+`GET /inbox/threads?mailbox=<name>` lists the mailbox's conversations, newest first (`status`, `tag`, `assignee`, `unread`, `limit`, `cursor`).
 Since Ember 0.7, snoozed conversations (snoozed in the app) are left out of that list until they wake up.
 `snoozed=true` lists only the snoozed ones, soonest to wake first. `GET /inbox/mailboxes` follows the same rule: each
 shared mailbox's `threads` and `unread` (unread messages) leave the snoozed conversations out, and `snoozed` counts
