@@ -4,6 +4,7 @@ import authConfig from "../ember/auth.config.ts";
 import { createEmberWorker } from "@freecorps/ember-runtime";
 import { anyComponents, mutationGeneric, queryGeneric, v } from "@freecorps/ember-server";
 import { app, functions, http, schema, triggers } from "../src/app.ts";
+import { train } from "../ember/spam.ts";
 import { pushesFor } from "../ember/support.ts";
 import { emit } from "../ember/webhooks.ts";
 import { Audit } from "@freecorps/ember-audit";
@@ -20,6 +21,20 @@ export default createEmberWorker({
     ...functions,
     // Test-only: a domain as `domains:sync` would leave it (the real one calls the Cloudflare API).
     testing: {
+      relabel: mutationGeneric({
+        args: {},
+        handler: (ctx: any) => {
+          const message = { _id: "test-relabel", direction: "inbound", fromEmail: "relabel@example.test", html: "<p>relabelonly</p>" };
+          train(ctx, [message], "spam");
+          train(ctx, [message], "ham");
+          train(ctx, [message], "ham");
+          return ctx.db.query("trainingQueue").withIndex("by_message", (q: any) => q.eq("messageId", message._id)).collect().length;
+        },
+      }),
+      learned: queryGeneric({
+        args: {},
+        handler: (ctx: any) => ctx.db.query("spamTokens").withIndex("by_token", (q: any) => q.eq("token", "relabelonly")).first(),
+      }),
       seedDomain: mutationGeneric({
         args: { name: v.string() },
         handler: (ctx: any, { name }: { name: string }) =>

@@ -165,7 +165,7 @@ export default function AccountDialog({
                 <div key={s.id} className="flex min-w-0 items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="truncate" title={s.userAgent ?? ""}>
-                      {s.userAgent}
+                      {s.userAgent || t("account.unknownDevice")}
                     </p>
                     <p className="text-xs text-muted-foreground">{new Date(s.createdAt).toLocaleString(locale)}</p>
                   </div>

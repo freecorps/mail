@@ -4,7 +4,7 @@ import { components, internalMutation, type QueryCtx } from "./_generated/server
 import { PushNotifications } from "@freecorps/ember-push";
 import { eventTypeOf } from "../src/webhooks.ts";
 import { canSeeWith, owners, type Member } from "./access.ts";
-import { mailboxCountsOf } from "./inbox.ts";
+import { mailboxCountsOf, rememberDelivery } from "./inbox.ts";
 import { inboundPushes, prefsOf, type InboundEvent } from "./notifications.ts";
 import { emailEventData, emit } from "./webhooks.ts";
 
@@ -87,6 +87,8 @@ export const onEvent = internalMutation({
   handler: (ctx, e) => {
     const type = eventTypeOf(e.type);
     if (!type) return 0;
-    return emit(ctx, type, emailEventData(ctx, e), { project: e.project });
+    const data = emailEventData(ctx, e);
+    if (data.thread_id) rememberDelivery(ctx, data.thread_id, e.emailId);
+    return emit(ctx, type, data, { project: e.project });
   },
 });

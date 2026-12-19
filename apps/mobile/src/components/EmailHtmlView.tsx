@@ -2,7 +2,8 @@
 import { memo, useMemo, useState } from "react";
 import { Linking, PixelRatio, StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
-import { buildEmailDocument, HEIGHT_PROBE, isExternalLink, isInitialLoad } from "../lib/emailHtml";
+import { router } from "expo-router";
+import { buildEmailDocument, mailRecipient, HEIGHT_PROBE, isExternalLink, isInitialLoad } from "../lib/emailHtml";
 import { paper, type } from "../theme";
 
 const heights = new Map<string, number>();
@@ -14,10 +15,16 @@ export const EmailHtmlView = memo(function EmailHtmlView({ messageId, html, load
   const source = useMemo(() => ({ html: buildEmailDocument(html, { loadImages, cid, fontSize }), baseUrl: "about:blank" }), [html, loadImages, cid, fontSize]);
 
   const onShouldStart = (req: WebViewNavigation) => {
-    if (isInitialLoad(req.url)) return true;
+    if (req.url.startsWith("about:blank#") || req.url.startsWith("about:srcdoc#")) return true;
+    if (req.navigationType !== "click" && isInitialLoad(req.url)) return true;
     // Every other navigation is cancelled; a tapped http(s)/mailto/tel link opens outside the app. (Android reports
     // no navigationType; with page scripts blocked by CSP, its navigations come from taps.)
     const tapped = req.navigationType === "click" || req.navigationType === undefined;
+    if (tapped && /^mailto:/i.test(req.url)) {
+      const to = mailRecipient(req.url);
+      if (to) router.push({ pathname: "/compose", params: { to } });
+      return false;
+    }
     if (tapped && isExternalLink(req.url)) Linking.openURL(req.url).catch(() => {});
     return false;
   };
@@ -34,8 +41,10 @@ export const EmailHtmlView = memo(function EmailHtmlView({ messageId, html, load
   return (
     <View style={[styles.box, { height }]}>
       <WebView
+        key={key}
         source={source}
-        originWhitelist={["about:*", "data:*"]}
+        // Pass every navigation to the handler. A non-whitelisted URL would go straight to the OS.
+        originWhitelist={["*"]}
         onShouldStartLoadWithRequest={onShouldStart}
         onMessage={onMessage}
         injectedJavaScript={HEIGHT_PROBE}

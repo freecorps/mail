@@ -1688,6 +1688,9 @@ describe("mail app", () => {
     expect(await refused("mutation", "inbox:reply", { ...args, text: "x".repeat(50001) }, "eva")).toBeTruthy();
     expect(await list()).toMatchObject([{ emailId: original.emailId }]);
     expect(await refused("mutation", "inbox:reply", { ...args, sendAt: Date.now() - 5000 }, "eva")).toMatch(/already passed/);
+    const other = await threadIn("ea", "other edit");
+    expect(await refused("mutation", "inbox:reply", { ...args, threadId: other }, "eva")).toMatch(/no longer pending/);
+    expect(await q("inbox:scheduled", { threadId: other }, "eva")).toEqual([]);
     const edited = await mu("inbox:reply", args, "eva");
     expect(edited.emailId).not.toBe(original.emailId);
     expect(await mu("inbox:reply", args, "eva")).toEqual(edited);
@@ -1869,6 +1872,12 @@ describe("mail app", () => {
     // Caio is a known sender now: his next mail is not filed, even with the same words.
     await deliver({ ...cold, from: '"Caio" <caio@credito.test>', subject: "Crédito 4" });
     expect((await find("Crédito 4")).status).toBe("open");
+  });
+
+  it("learns an HTML-only word once from the last label before the background job runs", async () => {
+    expect((await call("mutation", "testing:relabel", {})).value).toBe(1);
+    const learned = await until(async () => (await call("query", "testing:learned", {})).value, (v) => !!v);
+    expect(learned).toMatchObject({ spam: 0, ham: 1 });
   });
 
   it("presence: who else is viewing or replying on a thread, for who sees it; never oneself", async () => {

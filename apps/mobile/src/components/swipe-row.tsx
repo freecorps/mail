@@ -104,6 +104,7 @@ export function SwipeRow({ leading, trailing, enabled = true, children }: { lead
   const armed = useSharedValue(false);
   const progress = useSharedValue(0);
   const [open, setOpen] = useState(false);
+  const revealed = useSharedValue(false);
   const L = leading ? 1 : 0;
   const T = trailing.length;
   // Plain values for the UI-thread callbacks (the action objects hold JS functions).
@@ -124,8 +125,9 @@ export function SwipeRow({ leading, trailing, enabled = true, children }: { lead
 
   const close = useCallback(() => {
     settle(0);
+    revealed.set(false);
     setOpen(false);
-  }, [settle]);
+  }, [settle, revealed]);
 
   const settled = group?.settled;
   useEffect(() => settled?.(close, open), [open, settled, close]);
@@ -136,10 +138,11 @@ export function SwipeRow({ leading, trailing, enabled = true, children }: { lead
   const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(resetTimer.current), []);
   const anyOpen = group?.anyOpen;
-  const shield = useAnimatedStyle(() => ({ pointerEvents: (open || anyOpen?.get()) ? "auto" : "none" }));
+  const shield = useAnimatedStyle(() => ({ pointerEvents: (revealed.get() || anyOpen?.get()) ? "auto" : "none" }));
   const run = useCallback(
     (side: "leading" | "trailing") => {
       const action = side === "leading" ? leading : trailing[0];
+      revealed.set(false);
       setOpen(false);
       action?.onPress();
       // A removed row usually leaves the list; if it stays (a filter that still shows it), it comes back.
@@ -167,6 +170,7 @@ export function SwipeRow({ leading, trailing, enabled = true, children }: { lead
     onUpdate: (e) => {
       "worklet";
       const width = w.get();
+      if (width <= 0) return;
       let next = start.get() + e.translationX;
       // A side without actions resists (rubber band) instead of stopping dead.
       if (next > 0 && L === 0) next = rubberband(next, width, 0.12);
@@ -184,6 +188,7 @@ export function SwipeRow({ leading, trailing, enabled = true, children }: { lead
     onDeactivate: (e) => {
       "worklet";
       const width = w.get();
+      if (width <= 0) return;
       const r = e.canceled ? { to: "close" as const, side: null } : settleSwipe(x.get(), e.velocityX, width, L, T);
       const wasArmed = armed.get();
       armed.set(false);
@@ -205,9 +210,11 @@ export function SwipeRow({ leading, trailing, enabled = true, children }: { lead
       progress.set(withTiming(0, { duration: motion.fast, easing: EASE_OUT }));
       if (r.to === "open" && r.side) {
         settle(r.side === "leading" ? L * SWIPE_BUTTON : -T * SWIPE_BUTTON, e.velocityX);
+        revealed.set(true);
         scheduleOnRN(setOpen, true);
       } else {
         settle(0, e.velocityX);
+        revealed.set(false);
         scheduleOnRN(setOpen, false);
       }
     },

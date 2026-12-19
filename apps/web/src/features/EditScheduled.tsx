@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { useNow } from "@/lib/now";
 import { useI18n } from "@/i18n/context";
 import { api, type Message } from "@/lib/api";
 import { textToHtml } from "@/lib/editorText";
@@ -35,7 +36,8 @@ export function EditScheduled({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const sendAt = new Date(time).getTime();
-  const valid = connected && sendAt > Date.now() && !!body.text.trim() && !busy;
+  const now = useNow(10000);
+  const valid = connected && sendAt > now && !!body.text.trim() && !busy;
   async function submit() {
     if (!valid || !m.emailId) return;
     setBusy(true);
@@ -103,7 +105,7 @@ export function EditScheduled({
             <Input type="datetime-local" value={time} onChange={(e) => setTime(e.target.value)} />
           </label>
           {error && <p role="alert">{t("common.error")}</p>}
-          {!connected && <p role="status">{t("common.offline")}</p>}
+          {!connected && <output>{t("common.offline")}</output>}
         </div>
         <Button disabled={!valid} onClick={() => void submit()}>
           {t("thread.saveSchedule")}

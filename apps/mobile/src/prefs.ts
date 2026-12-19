@@ -108,6 +108,7 @@ let imagesLoaded = false;
 let imagesGeneration = 0;
 export async function clearImageSenders() {
   imagesGeneration++;
+  imagesLoaded = false;
   imageSenders = new Set();
   emitImages();
   await AsyncStorage.removeItem(IMAGES_KEY);
