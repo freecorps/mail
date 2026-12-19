@@ -602,9 +602,7 @@ http.route({
     const retention = retentionArg(b.retention);
     if (b.owner !== undefined && b.owner !== null && (typeof b.owner !== "string" || !b.owner)) throw new ApiError(422, "validation_error", "owner must be a user id, or null to make the mailbox shared");
     // Absent fields keep their stored value; null (or "" for display_name) clears them.
-    const id = await ctx.runMutation(email.upsertMailbox, { name: b.name, address: b.address, ...(b.display_name !== undefined ? { displayName: b.display_name || null } : {}), ...(b.auto_reply !== undefined ? { autoReply: b.auto_reply } : {}), ...(b.catch_all !== undefined ? { catchAll: b.catch_all } : {}), ...(retention !== undefined ? { retention } : {}) });
-    // `owner`: personal to that user (only they see it); null: shared again; absent: as it was.
-    if (b.owner !== undefined) await ctx.runMutation(internal.access.setOwner, { mailbox: b.name, userId: b.owner });
+    const id = await ctx.runMutation(internal.admin.writeMailbox, { actor: `key:${p.keyId ?? "admin"}`, ...(b.owner !== undefined ? { owner: b.owner } : {}), name: b.name, address: b.address, ...(b.display_name !== undefined ? { displayName: b.display_name || null } : {}), ...(b.auto_reply !== undefined ? { autoReply: b.auto_reply } : {}), ...(b.catch_all !== undefined ? { catchAll: b.catch_all } : {}), ...(retention !== undefined ? { retention } : {}) });
     return json({ id }, 201);
   }),
 });
@@ -691,7 +689,7 @@ http.route({
     const t = await ctx.runQuery(email.thread, { threadId: toThreadId(id ?? "") });
     if (!t) throw new ApiError(404, "not_found", "Thread not found");
     notPersonal(await personalMailboxes(ctx), t.thread.mailbox);
-    return json({ object: "thread", id, ...(await ctx.runMutation(internal.inbox.keyDelete, { threadId: id })) });
+    return json({ object: "thread", id, ...(await ctx.runMutation(internal.inbox.keyDelete, { threadId: id, actor: `key:${p.keyId ?? "admin"}` })) });
   }),
 });
 http.route({
@@ -711,7 +709,7 @@ http.route({
 const SENDER_ACTIONS = new Set(["reject", "spam", "allow"]);
 const isSenderAction = (x: string): x is "reject" | "spam" | "allow" => SENDER_ACTIONS.has(x);
 /** A sender rule as the email component returns it. */
-type SenderRule = FunctionReturnType<typeof email.setSenderRule>;
+type SenderRule = FunctionReturnType<typeof internal.inbox.keySetRule>;
 const ruleJson = (r: SenderRule) => ({
   object: "sender_rule",
   id: r._id,
@@ -755,7 +753,7 @@ http.route({
     if (typeof b.pattern !== "string" || !b.pattern) throw new ApiError(422, "missing_required_field", "pattern is required (an address or a domain)");
     if (typeof b.action !== "string" || !isSenderAction(b.action)) throw new ApiError(422, "validation_error", "action must be reject, spam or allow");
     if (b.note !== undefined && b.note !== null && typeof b.note !== "string") throw new ApiError(422, "validation_error", "note must be a string");
-    const r = await ctx.runMutation(email.setSenderRule, { mailbox, pattern: b.pattern, action: b.action, ...(b.note !== undefined ? { note: b.note } : {}), author: `key:${p.keyId ?? "admin"}` });
+    const r = await ctx.runMutation(internal.inbox.keySetRule, { mailbox, pattern: b.pattern, action: b.action, ...(b.note !== undefined ? { note: b.note } : {}), author: `key:${p.keyId ?? "admin"}` });
     return json(ruleJson(r), 201);
   }),
 });
@@ -766,7 +764,7 @@ http.route({
     const mailbox = await ruleScope(ctx, p, url.searchParams.get("mailbox"));
     const pattern = url.searchParams.get("pattern");
     if (!pattern) throw new ApiError(422, "missing_required_field", "pattern is required");
-    const deleted = (await ctx.runMutation(email.removeSenderRule, { mailbox, pattern })) as boolean;
+    const deleted = (await ctx.runMutation(internal.inbox.keyRemoveRule, { mailbox, pattern, actor: `key:${p.keyId ?? "admin"}` })) as boolean;
     return json({ object: "sender_rule", pattern, mailbox, deleted });
   }),
 });

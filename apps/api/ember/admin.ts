@@ -1,5 +1,7 @@
 import { v } from "@freecorps/ember-server";
-import { internalMutation, internalQuery } from "./_generated/server";
+import { Audit } from "@freecorps/ember-audit";
+import { internal } from "./_generated/api";
+import { components, internalMutation, internalQuery } from "./_generated/server";
 
 /**
  * Grants a user (identity subject) access to mailboxes (HTTP: POST /inbox/members, full_access keys). Patch
@@ -43,5 +45,24 @@ export const listMembers = internalQuery({
       .sort((a, b) => b.at - a.at)
       .map((r) => ({ user_id: r.userId, email: r.email ?? null, name: r.name ?? null, requested_at: new Date(r.at).toISOString() }));
     return { data: members, requests };
+  },
+});
+
+
+/** The console and HTTP API share a write transaction for the mailbox, its optional owner and the audit entry. */
+export const writeMailbox = internalMutation({
+  args: {
+    name: v.string(), address: v.string(), actor: v.string(),
+    owner: v.optional(v.union(v.string(), v.null())),
+    displayName: v.optional(v.union(v.string(), v.null())),
+    autoReply: v.optional(v.union(v.object({ subject: v.string(), text: v.string(), html: v.optional(v.string()) }), v.null())),
+    retention: v.optional(v.union(v.object({ closedDays: v.optional(v.number()), spamDays: v.optional(v.number()) }), v.null())),
+    catchAll: v.optional(v.union(v.boolean(), v.null())),
+  },
+  handler: (ctx, { owner, actor, ...box }): string => {
+    const id = ctx.runMutation(components.email.lib.upsertMailbox, box);
+    if (owner !== undefined) ctx.runMutation(internal.access.setOwner, { mailbox: box.name, userId: owner });
+    new Audit(components.audit).log(ctx, { action: "mailbox.save", actor, target: id });
+    return id;
   },
 });
