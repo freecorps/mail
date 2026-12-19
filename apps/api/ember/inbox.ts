@@ -735,6 +735,19 @@ export const compose = mutation({
   },
 });
 
+/** Only the caller's public inbox name. Permissions and login credentials are independent. */
+export const setDisplayName = mutation({
+  args: { name: v.string() },
+  handler: (ctx, a) => {
+    const { userId } = member(ctx);
+    const name = a.name.trim();
+    if (!name || name.length > 100 || /[\r\n\0]/.test(name)) throw new EmberError("ValidationError", "invalid display name");
+    const row = ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", userId)).first()!;
+    ctx.db.patch(row._id, { name });
+    return null;
+  },
+});
+
 /** Who the signed-in user is for the inbox: null when signed out or not a member (the app shows "ask an admin"). */
 export const me = query({
   args: {},
