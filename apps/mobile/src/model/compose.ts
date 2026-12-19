@@ -114,12 +114,12 @@ export function draftReplyMode(d: { kind: string; cc: readonly string[] }): Repl
 }
 
 /**
- * The quick reply bar's mode and Cc. Reply all copies the others on the thread (until they are known, the Cc its
- * restored draft had); with nobody to copy it is a plain reply. A note is never turned into a reply.
+ * Keep the exact recipients chosen in the draft. A newer message must never silently add recipients.
+ * Only a new reply-all without a saved list starts from thread participants.
  */
 export function replyState(picked: ReplyMode, others: readonly string[], draftCc: readonly string[]): { mode: ReplyMode; cc: string[] } {
   if (picked !== "all") return { mode: picked, cc: [] };
-  const cc = others.length ? [...others] : [...draftCc];
+  const cc = draftCc.length ? [...draftCc] : [...others];
   return cc.length ? { mode: "all", cc } : { mode: "reply", cc: [] };
 }
 

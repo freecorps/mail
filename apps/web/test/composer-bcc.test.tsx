@@ -57,6 +57,7 @@ function Reply({ threadId }: { threadId: string }) {
       contact={{ name: "Ana", email: "ana@user.test" }}
       number={1}
       disabled={false}
+      others={["latest@user.test"]}
     />
   );
 }
@@ -65,6 +66,26 @@ const outbound = async (client: ReturnType<typeof setup>["client"], threadId: st
   (await client.query(api.inbox.thread, { threadId })).messages.filter((m) => m.direction === "outbound");
 
 describe("reply Cco", () => {
+  it("preserves saved Cc instead of copying the latest participants and includes manual edits once", async () => {
+    const { a, client, wrapper } = setup();
+    await client.mutation(api.inbox.saveDraft, {
+      kind: "reply",
+      threadId: a.threadId,
+      text: "Revisado",
+      bodyHtml: "<p>Revisado</p>",
+      cc: ["saved@user.test"],
+    });
+    render(<Reply threadId={a.threadId} />, { wrapper });
+    await screen.findByText("saved@user.test");
+    await screen.findByText("Revisado");
+    const field = screen.getByRole("combobox", { name: "Cc" });
+    fireEvent.change(field, { target: { value: "added@user.test" } });
+    fireEvent.submit(screen.getByText("Revisado").closest("form")!);
+    await waitFor(async () => expect(await outbound(client, a.threadId)).toHaveLength(1));
+    expect((await outbound(client, a.threadId))[0]!.cc.map((x) => x.email)).toEqual(["saved@user.test", "added@user.test"]);
+    expect(screen.queryByRole("combobox", { name: "Cc" })).toBeNull();
+  });
+
   it("a bad address is named under the field (marked invalid) and nothing is sent", async () => {
     const { a, client, wrapper } = setup();
     await client.mutation(api.inbox.saveDraft, { kind: "reply", threadId: a.threadId, text: "Corrigido", bodyHtml: "<p>Corrigido</p>" });
@@ -142,7 +163,7 @@ describe("reply Cco", () => {
       mode: "reply",
       html: "<p>Volta</p>",
       text: "Volta",
-      all: false,
+      cc: [],
       signature: true,
       files: [],
       bcc: ["gerente@acme.test"],

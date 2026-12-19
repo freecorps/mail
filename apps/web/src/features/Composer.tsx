@@ -33,7 +33,7 @@ import { formatAt } from "@/lib/when";
 
 export type ComposerMode = "reply" | "note";
 export interface ComposerHandle {
-  focus: (mode: ComposerMode) => void;
+  focus: (mode: ComposerMode | "replyAll") => void;
   /** A canceled scheduled reply back in the box ("Editar"): its body, copies and files, as a reply. */
   load: (c: { html: string; cc: string[]; bcc: string[]; attachments: AttachmentArg[] }) => void;
 }
@@ -78,7 +78,19 @@ export function Composer({
   useEffect(() => {
     bodyNow.current = body;
   });
-  const [all, setAll] = useState(false);
+  // Snapshot actual recipients. New arrivals must never expand a saved or undone reply's audience.
+  const [copies, setCopies] = useState<string[]>([]);
+  const [showCc, displayCc] = useState(false);
+  const ccOpen = useRef(false);
+  const ccTyped = useRef("");
+  const [ccError, setCcError] = useState<string | null>(null);
+  const restoreCopies = (addresses: string[], open = addresses.length > 0) => {
+    ccOpen.current = open;
+    ccTyped.current = "";
+    setCopies(addresses);
+    displayCc(open);
+    setCcError(null);
+  };
   // Blind copies of a reply (never the conversation's contact: Ember drops those), shown with "Cco".
   const [bcc, setBcc] = useState<string[]>([]);
   const [showBcc, setShowBccState] = useState(false);
@@ -93,7 +105,7 @@ export function Composer({
   const bccTyped = useRef("");
   // Cco addresses that are not a recipient: named under the field (which is marked invalid), and nothing is sent.
   const [bccError, setBccError] = useState<string | null>(null);
-  const recent = useQuerySnapshot(api.inbox.contacts, showBcc ? {} : "skip");
+  const recent = useQuerySnapshot(api.inbox.contacts, showBcc || showCc ? {} : "skip");
   const contacts = useMemo(() => contactsFrom(recent.value, [p.mailbox]), [recent.value, p.mailbox]);
   const [focused, setFocused] = useState(false);
   // Focus anywhere in the box (editor, Cco, buttons) counts as replying, for presence.
@@ -115,6 +127,13 @@ export function Composer({
   const [signature, setSignature] = useState(true);
   const [dragging, setDragging] = useState(false);
   const others = p.others ?? [];
+  const all = others.every((recipient) => copies.includes(recipient));
+  const copyAll = (enabled: boolean) => {
+    armed.current = true;
+    ccOpen.current = true;
+    displayCc(true);
+    setCopies((prev) => (enabled ? [...new Set([...prev, ...others])] : prev.filter((addr) => !others.includes(addr))));
+  };
   const uploads = useUploads();
   const filesNow = useRef(0);
   useEffect(() => {
@@ -146,14 +165,15 @@ export function Composer({
 
   useImperativeHandle(ref, () => ({
     focus(m) {
-      setMode(m);
+      if (m === "replyAll" && others.length) copyAll(true);
+      setMode(m === "replyAll" ? "reply" : m);
       editor.current?.focus();
     },
     load(c) {
       armed.current = true;
       sending.current = false;
       setMode("reply");
-      setAll(c.cc.length > 0);
+      restoreCopies(c.cc);
       setBcc(c.bcc);
       setShowBcc(c.bcc.length > 0);
       uploads.restore(c.attachments);
@@ -198,7 +218,7 @@ export function Composer({
     autosave.cancel();
     kind.current = u.mode;
     setMode(u.mode);
-    setAll(u.all);
+    restoreCopies(u.cc);
     setSignature(u.signature);
     setBcc(u.bcc ?? []);
     setShowBcc(!!u.bcc?.length);
@@ -227,7 +247,7 @@ export function Composer({
     // The draft decides the mode (a toggle before it landed would otherwise move it to the other kind, deleting it).
     kind.current = d.kind === "note" ? "note" : "reply";
     setMode(kind.current);
-    if (d.cc.length) setAll(true);
+    restoreCopies(d.cc);
     if (d.bcc?.length) {
       setBcc(d.bcc);
       setShowBcc(true);
@@ -271,14 +291,13 @@ export function Composer({
             threadId: p.threadId,
             text: body.text,
             bodyHtml: body.html,
-            ...(all && others.length ? { cc: others } : {}),
+            ...(copies.length ? { cc: copies } : {}),
             ...(bcc.length ? { bcc } : {}),
             ...(ready.length ? { attachments: ready } : {}),
           };
     autosave.update(args);
-    // `others` is derived from the thread; a change of it alone is not an edit.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [body, ready, all, bcc, mode, p.threadId, autosave, heldHere]);
+  }, [body, ready, copies, bcc, mode, p.threadId, autosave, heldHere]);
 
   const addFiles = (files: File[]) => {
     if (mode === "note") return toast(t("composer.noAttachInNote"));
@@ -346,6 +365,10 @@ export function Composer({
     if (waitingFiles) return void toast(t("composer.waitUploads"));
     // Cco is checked as the compose windows check theirs (each chip one recipient): a bad one stays, named, and
     // nothing leaves.
+    const carbon = mode === "reply" ? withTyped(copies, ccOpen.current ? ccTyped.current : "") : [];
+    const badCc = invalidChips(carbon);
+    if (badCc.length) return setCcError(t("compose.invalidList", { list: badCc.join(", ") }));
+    setCcError(null);
     const bccAll = mode === "reply" ? withTyped(bcc, bccOpen.current ? bccTyped.current : "") : [];
     const badBcc = invalidChips(bccAll);
     if (badBcc.length) {
@@ -357,7 +380,7 @@ export function Composer({
     const m = mode;
     const { html, text } = body;
     const files: AttachmentArg[] = m === "reply" ? ready : [];
-    const cc = m === "reply" && all && others.length ? others : undefined;
+    const cc = carbon.length ? carbon : undefined;
     const blind = m === "reply" && bccAll.length ? bccAll : undefined;
     const sig = signature;
     // The draft the send consumes: the one known now, or the one a save already on its way creates (else it would
@@ -369,6 +392,7 @@ export function Composer({
     // them along: the next message starts without them (an undo or a failure puts them back).
     if (m === "reply") {
       uploads.clear();
+      restoreCopies([]);
       bccTyped.current = "";
       setBcc([]);
       setShowBcc(false);
@@ -398,7 +422,7 @@ export function Composer({
         showHere: () => {
           sending.current = false;
           setMode(m);
-          setAll(!!cc);
+          if (m === "reply") restoreCopies(cc ?? []);
           setSignature(sig);
           if (blind) {
             setBcc(blind);
@@ -411,7 +435,7 @@ export function Composer({
         },
         // The box is gone or off: what was sent waits in memory for it (read on its next mount or when it turns back
         // on), and is written back as the draft for a later visit (or another device).
-        keep: () => keepUndone(p.threadId, { mode: m, html, text, all: !!cc, signature: sig, files, bcc: blind ?? [] }),
+        keep: () => keepUndone(p.threadId, { mode: m, html, text, cc: cc ?? [], signature: sig, files, bcc: blind ?? [] }),
         adopt: (id) => autosave.adopt(id),
         writeBack: (id) => saveDraft({ ...snapshot, ...(id ? { id } : {}) }),
         release: () => hold.release(),
@@ -548,6 +572,33 @@ export function Composer({
             className="px-3 pb-2"
           />
         )}
+        {!isNote && showCc && (
+          <div className="flex min-w-0 items-center gap-2 border-t px-3 py-1">
+            <label htmlFor={`cc-${p.threadId}`} className="w-8 shrink-0 text-ui text-muted-foreground">
+              {t("compose.cc")}
+            </label>
+            <RecipientInput
+              id={`cc-${p.threadId}`}
+              label={t("compose.cc")}
+              value={copies}
+              onChange={(next) => {
+                if (!ccOpen.current) return;
+                armed.current = true;
+                setCcError(null);
+                setCopies(next);
+              }}
+              contacts={contacts}
+              invalid={!!ccError}
+              onPending={(v) => void (ccTyped.current = v)}
+              focusOnMount={!copies.length}
+            />
+          </div>
+        )}
+        {!isNote && ccError && (
+          <p role="alert" className="px-3.5 pb-1 text-ui text-destructive">
+            {ccError}
+          </p>
+        )}
         {!isNote && showBcc && (
           <div className="flex min-w-0 items-center gap-2 border-t px-3 py-1" title={t("composer.bccHint")}>
             <label htmlFor={`bcc-${p.threadId}`} className="w-8 shrink-0 text-ui text-muted-foreground">
@@ -642,6 +693,15 @@ export function Composer({
             <AttachButton onFiles={addFiles} disabled={isNote} />
           </div>
           <div className="flex items-center gap-3">
+            {!isNote && !showCc && (
+              <button
+                type="button"
+                onClick={() => restoreCopies([], true)}
+                className="h-6 rounded-sm px-1 text-xs text-muted-foreground hover:text-foreground"
+              >
+                {t("compose.cc")}
+              </button>
+            )}
             {!isNote && !showBcc && (
               <button
                 type="button"
@@ -663,8 +723,7 @@ export function Composer({
                   className="size-3.5 accent-primary"
                   checked={all}
                   onChange={(e) => {
-                    armed.current = true;
-                    setAll(e.target.checked);
+                    copyAll(e.target.checked);
                   }}
                 />
                 {t("thread.replyAll")}

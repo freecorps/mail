@@ -136,6 +136,11 @@ describe("selection", () => {
   });
 
   it("keys: x selects, shift+j/k and shift+arrows extend, not in a field", () => {
+    expect(shortcutFor({ key: "a" }, false)).toBe("assign");
+    expect(shortcutFor({ key: "f" }, false)).toBe("forward");
+    expect(shortcutFor({ key: "R", shiftKey: true }, false)).toBe("replyAll");
+    expect(shortcutFor({ key: "R" }, false)).toBe("reply");
+    expect(shortcutFor({ key: "R", shiftKey: true }, true)).toBeNull();
     expect(shortcutFor({ key: "x" }, false)).toBe("select");
     expect(shortcutFor({ key: "J", shiftKey: true }, false)).toBe("extendNext");
     expect(shortcutFor({ key: "K", shiftKey: true }, false)).toBe("extendPrev");
@@ -270,9 +275,9 @@ describe("conversation folds", () => {
 describe("undone sends kept for a gone composer", () => {
   it("one per conversation, read once", async () => {
     const { keepUndone, takeUndone } = await import("@/model/undone");
-    keepUndone("t1", { mode: "reply", html: "<p>Oi</p>", text: "Oi", all: true, signature: true, files: [] });
+    keepUndone("t1", { mode: "reply", html: "<p>Oi</p>", text: "Oi", cc: ["ana@example.org"], signature: true, files: [] });
     expect(takeUndone("t2")).toBeNull();
-    expect(takeUndone("t1")).toMatchObject({ mode: "reply", text: "Oi", all: true });
+    expect(takeUndone("t1")).toMatchObject({ mode: "reply", text: "Oi", cc: ["ana@example.org"] });
     expect(takeUndone("t1")).toBeNull();
   });
 });

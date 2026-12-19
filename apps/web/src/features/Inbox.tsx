@@ -158,6 +158,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
   const helpUsed = useOnce(helpOpen);
   const pickersUsed = useOnce(usePicker() !== null);
   const composer = useRef<ComposerHandle>(null);
+  const threadAction = useRef<(action: "assign" | "forward") => void>(null);
   const threadHost = useHost();
   const search = useRef<HTMLInputElement>(null);
   const actions = useThreadActions();
@@ -372,6 +373,14 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
           if (s.thread && (!picked.length || picked.some((r) => r.threadId === s.thread))) open(null);
           return;
         }
+        case "assign":
+        case "forward":
+          if (s.thread && !e.repeat) {
+            e.preventDefault();
+            threadAction.current?.(action);
+          }
+          return;
+        case "replyAll":
         case "reply":
         case "note":
           if (!s.thread) return;
@@ -690,6 +699,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
         onNext={nextId ? () => step(nextId) : undefined}
         showBack={overlay}
         composerRef={composer}
+        actionRef={threadAction}
         // From the context panel (an earlier conversation): the list cursor follows, so j/k continue from it.
         onOpenThread={open}
         admin={me.admin}

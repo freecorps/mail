@@ -53,7 +53,7 @@ function Reply({ threadId, disabled = false }: { threadId: string; disabled?: bo
   );
 }
 
-const sent = (text: string): UndoneSend => ({ mode: "reply", html: `<p>${text}</p>`, text, all: false, signature: true, files: [] });
+const sent = (text: string): UndoneSend => ({ mode: "reply", html: `<p>${text}</p>`, text, cc: [], signature: true, files: [] });
 
 describe("an undone send reaches its box in any order", () => {
   it("kept before the box mounts", async () => {
