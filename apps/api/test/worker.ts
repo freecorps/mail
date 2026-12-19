@@ -5,6 +5,7 @@ import { createEmberWorker } from "@freecorps/ember-runtime";
 import { anyComponents, mutationGeneric, queryGeneric, v } from "@freecorps/ember-server";
 import { app, functions, http, schema, triggers } from "../src/app.ts";
 import { train } from "../ember/spam.ts";
+import { mentionPushesFor } from "../ember/inbox.ts";
 import { pushesFor } from "../ember/support.ts";
 import { emit } from "../ember/webhooks.ts";
 import { Audit } from "@freecorps/ember-audit";
@@ -65,6 +66,10 @@ export default createEmberWorker({
         },
       }),
       // Test-only: the pushes `support:onInbound` would send for a message of `threadId` (who, and what each gets).
+      mentionPushes: mutationGeneric({
+        args: { mailbox: v.string(), text: v.string() },
+        handler: (ctx: any, a: { mailbox: string; text: string }) => mentionPushesFor(ctx, a.mailbox, "t", a.text, "heitor"),
+      }),
       inboundPushes: mutationGeneric({
         args: { threadId: v.string() },
         handler: (ctx: any, { threadId }: { threadId: string }) => {

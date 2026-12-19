@@ -21,9 +21,9 @@ export function searchFilters(query: string, allowEmpty = false) {
   if (!allowEmpty && !Object.keys(fields).length) return null;
   const unread = fields.is?.toLowerCase() ?? fields.unread?.toLowerCase();
   const date = (s: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return NaN;
     const value = Date.parse(s);
-    if (!Number.isFinite(value)) return NaN;
-    return /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(value).toISOString().slice(0, 10) !== s ? NaN : value;
+    return Number.isFinite(value) && new Date(value).toISOString().slice(0, 10) === s ? value : NaN;
   };
   return {
     terms, from:fields.from?.toLowerCase(), to:fields.to?.toLowerCase(), status:fields.status?.toLowerCase(),

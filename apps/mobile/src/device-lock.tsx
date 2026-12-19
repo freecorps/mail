@@ -1,16 +1,13 @@
 import * as SecureStore from "expo-secure-store";
-import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, AppState, Modal, View } from "react-native";
 import { Icons } from "./components/icons";
 import { EmptyState } from "./components/ui";
 import { useI18n } from "./i18n";
+import { Lock } from "./lock-context";
 import { lockKey, lockState } from "./model/lock";
 import { useSession } from "./session";
 import { useColors } from "./theme";
-
-type DeviceLock = { enabled: boolean; locked: boolean; change: (next: boolean) => void };
-const Lock = createContext<DeviceLock>({ enabled: false, locked: false, change: () => {} });
-export const useDeviceLock = () => use(Lock);
 
 export function DeviceLockProvider({ children }: { children: ReactNode }) {
   const { userId, phase } = useSession();

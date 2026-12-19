@@ -108,6 +108,17 @@ describe("edit mode", () => {
 });
 
 describe("undo shown once (Android snackbar)", () => {
+  it("ignores late callbacks from a replaced or dismissed snackbar", () => {
+    const store = createUndoStore();
+    const ran: string[] = [];
+    const first = store.show("first", () => ran.push("first"));
+    const second = store.show("second", () => ran.push("second"));
+    store.undo(first);
+    expect(store.get()?.id).toBe(second);
+    store.undo(second);
+    store.undo(second);
+    expect(ran).toEqual(["second"]);
+  });
   it("a language change or a new object for the same entry does not show it again", () => {
     const store = createUndoStore({ ms: 5000 });
     const once = createShowOnce();

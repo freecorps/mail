@@ -4,7 +4,7 @@
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { StyleSheet, type ViewProps } from "react-native";
-import { useDeviceLock } from "./device-lock";
+import { useDeviceLock } from "./lock-context";
 import { useI18n } from "./i18n";
 import { keyMotion } from "./model/key-motion";
 import { actionOf, createShortcutRegistry, keyCommands, SHORTCUT_TITLES, type KeyCommandSpec, type ShortcutAction, type ShortcutHandlers } from "./model/shortcuts";
