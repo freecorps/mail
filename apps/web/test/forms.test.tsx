@@ -382,6 +382,35 @@ describe("uploads", () => {
 describe("signature dialog", () => {
   afterEach(() => openComposerDialog(null));
 
+  it("opens a formatted signature with its toolbar and keeps the formatting on save", async () => {
+    const { wrapper, client } = setup();
+    await client.mutation(api.inbox.setSignature, { mailbox: null, text: "Equipe", html: "<p><strong>Equipe</strong></p>" });
+    act(() => openComposerDialog({ kind: "signature", mailbox: null }));
+    render(
+      <TooltipProvider>
+        <ComposerDialogs mailboxes={boxes} />
+      </TooltipProvider>,
+      { wrapper },
+    );
+    await screen.findByRole("button", { name: "Negrito" }, { timeout: 5000 });
+    const editor = screen.getByRole("textbox", { name: "Texto da assinatura" });
+    expect(editor.querySelector("strong")?.textContent).toBe("Equipe");
+    expect(screen.getByRole("button", { name: "Negrito" })).toBeTruthy();
+    const part = editor.querySelector("strong")!;
+    await act(async () => {
+      part.textContent = "Suporte";
+    });
+    const save = screen.getByRole("button", { name: "Salvar" }) as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+    await waitFor(async () =>
+      expect((await client.query(api.inbox.signatures, {}))[0]).toMatchObject({
+        text: "Suporte",
+        html: "<p><strong>Suporte</strong></p>",
+      }),
+    );
+  });
+
   it("while the signatures load, nothing shows and Save is off (a save would write the suggestion over one)", async () => {
     const { wrapper, client } = setup();
     await client.mutation(api.inbox.setSignature, { mailbox: null, text: "Bia — Acme" });

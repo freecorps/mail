@@ -1,6 +1,8 @@
 // The composer's settings: signatures (the default and one per mailbox) and the saved replies of a mailbox. Opened
 // from the account menu, the signature line, the saved replies button and "/" (model/dock: `openComposerDialog`).
 import { useId, useMemo, useRef, useState } from "react";
+import { LazyEditor, type RichEditorHandle } from "../editor/LazyEditor";
+import { textToHtml } from "@/lib/editorText";
 import { Plus } from "lucide-react";
 import { useMutation, useQuerySnapshot } from "@freecorps/ember-react";
 import { COMPOSER_LIMITS, SAVED_REPLY_VARIABLES } from "@freecorps/mail-email-html/compose";
@@ -63,20 +65,23 @@ function SignatureDialog({
   const label = (name: string) => mailboxes.find((b) => b.name === name)?.displayName ?? name;
   // A first signature starts from "Nome / Nome da caixa" (the plan's suggestion), not saved until the member saves.
   const suggestion = [me?.name ?? "", scope === DEFAULT ? "" : label(scope)].filter(Boolean).join("\n");
-  const [text, setText] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ text: string; html?: string } | null>(null);
+  const html = draft ? draft.html : current?.html;
   // Until the signatures are read, nothing shows and nothing saves: a save then would write the suggestion over a
   // signature that exists.
   const loading = list.value === undefined;
-  const value = loading ? "" : (text ?? current?.text ?? suggestion);
+  const value = loading ? "" : (draft?.text ?? current?.text ?? suggestion);
+  const invalid =
+    loading || !value.trim() || value.length > COMPOSER_LIMITS.signatureText || (html?.length ?? 0) > COMPOSER_LIMITS.signatureHtml;
   const [busy, setBusy] = useState(false);
 
   const save = () => {
-    if (loading || !value.trim()) return;
+    if (invalid || busy) return;
     setBusy(true);
-    setSig({ mailbox: scope === DEFAULT ? null : scope, text: value.trim() })
+    setSig({ mailbox: scope === DEFAULT ? null : scope, text: value.trim(), ...(html ? { html } : {}) })
       .then(() => {
         toast.success(t("signature.saved"));
-        setText(null);
+        setDraft((prev) => (prev === draft ? null : prev));
       })
       .catch((e: Error) => toast.error(e.message))
       .finally(() => setBusy(false));
@@ -86,7 +91,7 @@ function SignatureDialog({
     delSig({ mailbox: scope === DEFAULT ? null : scope })
       .then(() => {
         toast(t("signature.removed"));
-        setText(null);
+        setDraft(null);
       })
       .catch((e: Error) => toast.error(e.message))
       .finally(() => setBusy(false));
@@ -94,7 +99,7 @@ function SignatureDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent closeLabel={t("common.close")} className="sm:max-w-lg">
+      <DialogContent closeLabel={t("common.close")} className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("signature.menu")}</DialogTitle>
           <DialogDescription>{t("signature.hint")}</DialogDescription>
@@ -107,7 +112,7 @@ function SignatureDialog({
               value={scope}
               onChange={(e) => {
                 setScope(e.target.value);
-                setText(null);
+                setDraft(null);
               }}
               className="h-9 w-full rounded-md border border-input bg-transparent px-2.5 text-sm shadow-xs dark:bg-input/30"
             >
@@ -121,16 +126,43 @@ function SignatureDialog({
             </select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor={ids.text}>{t("signature.label")}</Label>
-            <Textarea
-              id={ids.text}
-              value={value}
-              maxLength={COMPOSER_LIMITS.signatureText}
-              onChange={(e) => setText(e.target.value)}
-              disabled={loading}
-              aria-busy={loading || undefined}
-              className="min-h-28 font-sans"
-            />
+            {html && !loading ? (
+              <>
+                <p className="text-sm font-medium">{t("signature.label")}</p>
+                <div className="rounded-md border focus-within:border-ring">
+                  <LazyEditor
+                    key={JSON.stringify([scope, current?._id])}
+                    toolbar
+                    label={t("signature.label")}
+                    placeholder={t("signature.label")}
+                    initialHtml={html}
+                    onChange={({ html, text }) => setDraft({ html, text })}
+                    onSubmit={save}
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <Label htmlFor={ids.text}>{t("signature.label")}</Label>
+                <Textarea
+                  id={ids.text}
+                  value={value}
+                  maxLength={COMPOSER_LIMITS.signatureText}
+                  onChange={(e) => setDraft({ text: e.target.value })}
+                  disabled={loading}
+                  aria-busy={loading || undefined}
+                  className="min-h-28 font-sans"
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={loading || busy}
+                  onClick={() => setDraft({ text: value, html: textToHtml(value) || "<p></p>" })}
+                >
+                  {t("editor.format")}
+                </Button>
+              </>
+            )}
           </div>
         </div>
         <DialogFooter className="sm:justify-between">
@@ -141,7 +173,7 @@ function SignatureDialog({
           ) : (
             <span />
           )}
-          <Button onClick={save} disabled={loading || busy || !value.trim() || (current?.text === value && text === null)}>
+          <Button onClick={save} disabled={invalid || busy || (current?.text === value && draft === null)}>
             {t("signature.save")}
           </Button>
         </DialogFooter>
@@ -169,36 +201,34 @@ function SavedRepliesDialog({
   const replies = useMemo(() => list.value ?? [], [list.value]);
   const saveM = useMutation(api.inbox.saveSavedReply);
   const delM = useMutation(api.inbox.deleteSavedReply);
-  const [draft, setEditing] = useState<{ id: string | null; title: string; text: string } | null>(null);
+  const [draft, setEditing] = useState<{ id: string | null; title: string; text: string; bodyHtml?: string } | null>(null);
   const [confirm, setConfirm] = useState<SavedReply | null>(null);
   const [busy, setBusy] = useState(false);
-  const area = useRef<HTMLTextAreaElement>(null);
+  const area = useRef<RichEditorHandle>(null);
   const canEdit = (r: SavedReply) => !!me && (r.createdBy === me.userId || (me.member && me.admin));
   // Nothing picked yet: the first reply shows.
   const first = replies[0];
-  const editing = draft ?? (first ? { id: first._id, title: first.title, text: first.text } : null);
+  const editing = draft ?? (first ? { id: first._id, title: first.title, text: first.text, bodyHtml: first.bodyHtml } : null);
   const selected = editing?.id ? (replies.find((r) => r._id === editing.id) ?? null) : null;
   const readOnly = !!selected && !canEdit(selected);
 
   const insertVar = (v: string) => {
     if (!editing || readOnly) return;
-    const el = area.current;
-    const token = `{${v}}`;
-    const at = el?.selectionStart ?? editing.text.length;
-    const end = el?.selectionEnd ?? at;
-    setEditing({ ...editing, text: editing.text.slice(0, at) + token + editing.text.slice(end) });
-    requestAnimationFrame(() => {
-      el?.focus();
-      el?.setSelectionRange(at + token.length, at + token.length);
-    });
+    area.current?.insertHtml(`{${v}}`);
   };
   const save = () => {
-    if (!editing || !editing.title.trim() || !editing.text.trim()) return;
+    if (busy || readOnly || !editing || !editing.title.trim() || !editing.text.trim()) return;
     setBusy(true);
-    saveM({ ...(editing.id ? { id: editing.id } : {}), mailbox: box, title: editing.title.trim(), text: editing.text })
+    saveM({
+      ...(editing.id ? { id: editing.id } : {}),
+      mailbox: box,
+      title: editing.title.trim(),
+      text: editing.text,
+      ...(editing.bodyHtml ? { bodyHtml: editing.bodyHtml } : {}),
+    })
       .then((r) => {
         toast.success(t("saved.saved"));
-        setEditing({ ...editing, id: r.id });
+        setEditing((prev) => (prev === draft ? { ...editing, id: r.id } : prev && prev.id === editing.id ? { ...prev, id: r.id } : prev));
       })
       .catch((e: Error) => toast.error(e.message))
       .finally(() => setBusy(false));
@@ -215,6 +245,7 @@ function SavedRepliesDialog({
           <div className="min-w-0 space-y-2">
             <select
               id={ids.box}
+              disabled={busy}
               aria-label={t("saved.mailbox")}
               value={box}
               onChange={(e) => {
@@ -233,6 +264,7 @@ function SavedRepliesDialog({
               variant="outline"
               size="sm"
               className="w-full justify-start"
+              disabled={busy || editing?.id === null}
               onClick={() => setEditing({ id: null, title: "", text: "" })}
             >
               <Plus aria-hidden="true" />
@@ -243,7 +275,10 @@ function SavedRepliesDialog({
                 <li key={r._id}>
                   <button
                     type="button"
-                    onClick={() => setEditing({ id: r._id, title: r.title, text: r.text })}
+                    disabled={busy}
+                    onClick={() => {
+                      if (r._id !== editing?.id) setEditing({ id: r._id, title: r.title, text: r.text, bodyHtml: r.bodyHtml });
+                    }}
                     aria-current={editing?.id === r._id || undefined}
                     className={cn(
                       "flex w-full flex-col rounded-md px-2 py-1.5 text-left",
@@ -273,15 +308,28 @@ function SavedRepliesDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor={ids.body}>{t("saved.bodyLabel")}</Label>
-                <Textarea
-                  ref={area}
-                  id={ids.body}
-                  value={editing.text}
-                  readOnly={readOnly}
-                  onChange={(e) => setEditing({ ...editing, text: e.target.value })}
-                  className="min-h-40"
-                />
+                <p id={ids.body} className="text-sm font-medium">
+                  {t("saved.bodyLabel")}
+                </p>
+                {readOnly ? (
+                  <p aria-labelledby={ids.body} className="whitespace-pre-wrap break-words">
+                    {editing.text}
+                  </p>
+                ) : (
+                  <div className="rounded-md border focus-within:border-ring">
+                    <LazyEditor
+                      toolbar
+                      key={JSON.stringify([box, editing.id])}
+                      handle={area}
+                      label={t("saved.bodyLabel")}
+                      placeholder={t("saved.bodyLabel")}
+                      className="min-h-40"
+                      initialHtml={editing.bodyHtml ?? textToHtml(editing.text)}
+                      onChange={({ html, text }) => setEditing((prev) => ({ ...(prev ?? editing), text, bodyHtml: html }))}
+                      onSubmit={save}
+                    />
+                  </div>
+                )}
               </div>
               <div className="space-y-1.5">
                 <p className="text-xs text-muted-foreground">{t("saved.variables")}</p>
