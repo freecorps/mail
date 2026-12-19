@@ -665,6 +665,8 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
       cursorId={cursor}
       onOpen={open}
       place={listPlace}
+      searchNext={list_.searchNext}
+      searchPrev={list_.searchPrev}
       canLoadMore={list_.canLoadMore}
       onLoadMore={list_.loadMore}
       searchRef={search}

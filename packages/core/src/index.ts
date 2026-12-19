@@ -35,3 +35,4 @@ export function draftRows<D extends FolderDraft>(drafts: readonly D[]) {
     subject: draft.subject.trim() || draft.to.join(", ") || draft.text.trim().slice(0, 100), at: draft.updatedAt,
   }));
 }
+export { searchFilters, foldSearch, type SearchPage, type SearchCursor, type SearchPageArgs } from "./search";

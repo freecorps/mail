@@ -41,6 +41,7 @@ const ptBR = {
   "mailboxes.a11y": "{name}, {unread} não lidas",
 
   "threads.search": "Buscar mensagens",
+  "threads.operators": "Use from:, to:, status:, tag:, assignee:me, is:unread, has:attachment, direction:, after: ou before:.",
   "threads.empty": "Nenhuma conversa aqui",
   "threads.emptySearch": "Nada encontrado para “{query}”",
   "threads.offlineResults": "Resultados do aparelho (offline)",
@@ -58,6 +59,7 @@ const ptBR = {
   "threads.filterMenu": "Filtro",
   "threads.partial": "Mostrando as conversas mais recentes de cada caixa",
   "threads.noSubject": "(sem assunto)",
+  "thread.history": "Histórico do contato",
   "threads.edit": "Editar",
   "threads.select": "Selecionar",
   "threads.selectAll": "Selecionar tudo",
@@ -614,6 +616,7 @@ const en: Record<StringKey, string> = {
   "mailboxes.a11y": "{name}, {unread} unread",
 
   "threads.search": "Search messages",
+  "threads.operators": "Use from:, to:, status:, tag:, assignee:me, is:unread, has:attachment, direction:, after: or before:.",
   "threads.empty": "No conversations here",
   "threads.emptySearch": "Nothing found for “{query}”",
   "threads.offlineResults": "Results from this device (offline)",
@@ -631,6 +634,7 @@ const en: Record<StringKey, string> = {
   "threads.filterMenu": "Filter",
   "threads.partial": "Showing each mailbox's most recent conversations",
   "threads.noSubject": "(no subject)",
+  "thread.history": "Contact history",
   "threads.edit": "Edit",
   "threads.select": "Select",
   "threads.selectAll": "Select All",

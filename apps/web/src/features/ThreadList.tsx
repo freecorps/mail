@@ -87,6 +87,8 @@ export interface ThreadListProps {
   onSelectAll: (all: boolean) => void;
   /** Which list this is (view, mailbox, status, search): each pages on its own. */
   place: string;
+  searchNext?: () => void;
+  searchPrev?: () => void;
   canLoadMore: boolean;
   onLoadMore: () => void;
   searchRef: RefObject<HTMLInputElement | null>;
@@ -297,6 +299,7 @@ export function ThreadList({ searchRef, ...p }: ThreadListProps) {
               type="search"
               value={p.query}
               onChange={(e) => p.onQuery(e.target.value)}
+              title={t("threads.operators")}
               placeholder={t("threads.search")}
               aria-label={t("threads.search")}
               enterKeyHint="search"
@@ -304,6 +307,20 @@ export function ThreadList({ searchRef, ...p }: ThreadListProps) {
             />
             {!p.query && <Kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2">/</Kbd>}
           </div>
+          {p.searching && (p.searchNext || p.searchPrev) && (
+            <div className={cn("flex flex-wrap gap-2", measure)}>
+              {p.searchPrev && (
+                <Button variant="outline" size="xs" onClick={p.searchPrev}>
+                  {t("folders.previous")}
+                </Button>
+              )}
+              {p.searchNext && (
+                <Button variant="outline" size="xs" onClick={p.searchNext}>
+                  {t("folders.scan")}
+                </Button>
+              )}
+            </div>
+          )}
           {tabbed && (
             <TabsList aria-label={t("threads.filters")} className={cn("-mb-px gap-4", measure)}>
               {STATUS_TABS.map((f) => (
