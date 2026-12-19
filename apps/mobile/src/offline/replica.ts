@@ -9,6 +9,8 @@
 //
 // Access control stays on the server: the replica only ever holds rows the server returned to this member, and it
 // is wiped on sign-out (`clearReplica`).
+import type { ThreadsArgs } from "@freecorps/mail-core";
+import { listKeeps, viewRule } from "@freecorps/mail-core/optimistic";
 import { emailSchema } from "@freecorps/ember-email/schema";
 import { composeApp, defineApp, defineComponent, defineSchema, query, v, type LocalSchema } from "@freecorps/ember-server";
 import type { SyncSpec } from "@freecorps/ember-react-native";
@@ -33,41 +35,13 @@ export function setReplicaUser(userId: string | null) {
   replicaUser = userId;
 }
 
-const ACTIVE = new Set(["open", "waiting"]);
 
-/**
- * The server's view rules (apps/api `inbox:view`) over the replicated threads (every one the member was sent). A
- * snoozed thread is only in `snoozed` ("Adiadas"); `tag` narrows any view to that tag's threads.
- */
-export function viewKeeps(view: InboxView, status: string | undefined, tag?: string): (t: Thread) => boolean {
-  const inStatus = (t: Thread, fallback: (t: Thread) => boolean) => (status ? t.status === status : fallback(t));
-  const rule = ((): ((t: Thread) => boolean) => {
-    switch (view) {
-      case "all":
-        return (t) => inStatus(t, () => true);
-      case "waiting":
-        return (t) => t.status === "waiting";
-      case "assigned":
-        return (t) => replicaUser !== null && t.assignee === replicaUser && inStatus(t, (x) => ACTIVE.has(x.status));
-      case "unread":
-        return (t) => t.unreadCount > 0 && inStatus(t, (x) => ACTIVE.has(x.status));
-      case "snoozed":
-        return (t) => inStatus(t, () => true);
-    }
-  })();
-  const snoozed = view === "snoozed";
-  return (t) => !!t.snoozed === snoozed && (tag === undefined || !!t.tags?.includes(tag)) && rule(t);
+export function viewKeeps(view: InboxView, status: string | undefined, tag?: string) {
+  return viewRule(replicaUser, view, status, tag);
 }
 
-/** `inbox:threads` filters (one mailbox): status, assignee (`null` = nobody), unread, tag, and snoozed (default: not). */
-export function threadsKeeps(a: { mailbox: string; status?: string; assignee?: string | null; unread?: boolean; tag?: string; snoozed?: boolean }): (t: Thread) => boolean {
-  return (t) =>
-    t.mailbox === a.mailbox &&
-    (a.status === undefined || t.status === a.status) &&
-    (a.assignee === undefined || (a.assignee === null ? !t.assignee : t.assignee === a.assignee)) &&
-    (a.unread === undefined || t.unreadCount > 0 === a.unread) &&
-    (a.tag === undefined || !!t.tags?.includes(a.tag)) &&
-    !!t.snoozed === !!a.snoozed;
+export function threadsKeeps(args: ThreadsArgs) {
+  return (thread: Thread) => listKeeps(args, thread);
 }
 
 /** "Adiadas" is soonest to wake first (one tag's: newest first, as the server lists it); every other list newest first. */
