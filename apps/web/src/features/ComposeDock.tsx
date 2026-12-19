@@ -338,10 +338,19 @@ function ComposeWindow({
   };
 
   const discard = () => {
-    if ((uploads.busy || autosave.failed) && !window.confirm(t("compose.closeWarning"))) return;
+    const hasContent =
+      !empty ||
+      fields.subject.trim() ||
+      fields.to.length ||
+      fields.cc.length ||
+      bcc.length ||
+      uploads.items.length ||
+      autosave.failed ||
+      start.draftId;
+    if (hasContent && !window.confirm(t("compose.confirmDiscard"))) return;
     // Also the draft a save already on its way creates.
     void autosave.forget().then((id) => {
-      if (id) void deleteDraft({ id }).catch(() => {});
+      if (id) void deleteDraft({ id }).catch(() => toast.error(t("common.error")));
     });
     closeWindow(w.key);
     toast(t("compose.discarded"));
@@ -518,7 +527,6 @@ function ComposeWindow({
           <div className="min-h-0 flex-1 overflow-y-auto">
             <LazyEditor
               handle={editor}
-
               initialHtml={fields.html}
               label={t("compose.body")}
               placeholder={t("compose.body")}

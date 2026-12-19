@@ -33,6 +33,7 @@ export interface SlashItem {
 export interface RichEditorProps {
   handle?: Ref<RichEditorHandle>;
   initialHtml?: string;
+  toolbar?: boolean;
   placeholder: string;
   label: string;
   onChange: (v: { html: string; text: string; empty: boolean }) => void;
@@ -54,6 +55,7 @@ type Menu = { props: SuggestionProps<SlashItem>; index: number };
 
 export default function RichEditor(p: RichEditorProps) {
   const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
   const latest = useRef(p);
   useEffect(() => {
     latest.current = p;
@@ -197,8 +199,21 @@ export default function RichEditor(p: RichEditorProps) {
 
   return (
     <>
+      <div className="flex flex-wrap items-center gap-1 px-2">
+        {!p.toolbar && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+            className="rounded px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent"
+          >
+            {t("editor.format")}
+          </button>
+        )}
+        {(p.toolbar || expanded) && <FormatBubble editor={editor} fixed />}
+      </div>
       <EditorContent editor={editor} />
-      <FormatBubble editor={editor} />
+      {!p.toolbar && !expanded && <FormatBubble editor={editor} />}
       {menu &&
         createPortal(
           <SlashMenu
@@ -295,7 +310,7 @@ function SlashMenu({
 }
 
 /** The formatting bar over a selection (pointer and keyboard selections alike; ⌘B/⌘I/⌘U work without it). */
-function FormatBubble({ editor }: { editor: Editor }) {
+function FormatBubble({ editor, fixed }: { editor: Editor; fixed?: boolean }) {
   const { t } = useI18n();
   const state = useEditorState({
     editor,
@@ -339,13 +354,8 @@ function FormatBubble({ editor }: { editor: Editor }) {
       <Icon className="size-3.5" aria-hidden="true" />
     </button>
   );
-  return (
-    <BubbleMenu
-      editor={editor}
-      options={{ placement: "top", offset: 6 }}
-      shouldShow={({ editor: e, from, to }) => from !== to && e.isEditable && !e.isActive("codeBlock")}
-      className="z-40 flex items-center gap-0.5 rounded-lg border bg-popover p-0.5 text-popover-foreground shadow-raised"
-    >
+  const buttons = (
+    <>
       {linking !== null ? (
         // Not a <form>: the editor sits inside the composer's send form, and a nested form's submit (Enter) would also
         // reach it through React and send the message. Enter applies the link here and goes no further.
@@ -386,6 +396,22 @@ function FormatBubble({ editor }: { editor: Editor }) {
           {btn(state.code, t("editor.code"), () => chain().toggleCode().run(), Code)}
         </>
       )}
+    </>
+  );
+  if (fixed)
+    return (
+      <div role="group" aria-label={t("editor.format")} className="flex flex-wrap items-center gap-0.5 py-1">
+        {buttons}
+      </div>
+    );
+  return (
+    <BubbleMenu
+      editor={editor}
+      options={{ placement: "top", offset: 6 }}
+      shouldShow={({ editor: e, from, to }) => from !== to && e.isEditable && !e.isActive("codeBlock")}
+      className="z-40 flex items-center gap-0.5 rounded-lg border bg-popover p-0.5 text-popover-foreground shadow-raised"
+    >
+      {buttons}
     </BubbleMenu>
   );
 }
