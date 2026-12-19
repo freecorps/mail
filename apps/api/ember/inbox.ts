@@ -5,6 +5,7 @@
 // scheduled sends and presence are the email component's (Ember 0.7), behind the same rule.
 import { EmberError, v, type FunctionArgs, type FunctionReturnType } from "@freecorps/ember-server";
 import { components, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { limiter } from "./limits.ts";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { toFileId, toThreadId } from "./ids.ts";
@@ -147,6 +148,7 @@ export const generateUploadUrl = mutation({
     const m = member(ctx);
     if (!Number.isSafeInteger(a.size) || a.size <= 0) throw new Error("size must be a positive integer (an empty file is not an attachment)");
     if (a.size > MAX_UPLOAD) throw new Error(`file too large: at most ${mib(MAX_UPLOAD)}`);
+    limiter.limit(ctx, "upload", { key: m.userId, throws: true });
     const ticket = ctx.storage.generateUploadUrl(a);
     ctx.db.insert("uploads", { file: ticket.storageId, userId: m.userId, at: ctx.now });
     return ticket;
@@ -730,6 +732,7 @@ export const requestAccess = mutation({
     const who = ctx.auth.getUserIdentity();
     if (!who) throw new Error("unauthenticated");
     if (ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", who.subject)).first()) return null;
+    limiter.limit(ctx, "access", { key: who.subject, throws: true });
     // Ember auth puts the sign-in's email and name in the token's claims (typed: ./_generated/claims). A token from
     // elsewhere (SSO) may lack them, so each is still checked.
     const claim = (c: unknown) => (typeof c === "string" && c ? c : null);
