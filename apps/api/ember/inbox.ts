@@ -463,22 +463,27 @@ export const original = query({
 /** Walk a bounded page of authorized conversations for operators the component's full text index cannot express.
  * Use mailbox and thread indexes first. The continuation is always checked against the current membership. */
 export const searchPage = query({
-  args: { query: v.string(), mailbox: v.optional(v.string()), after: v.optional(v.object({
+  args: { query: v.string(), contact: v.optional(v.string()), limit: v.optional(v.number()), mailbox: v.optional(v.string()), after: v.optional(v.object({
     mailbox: v.string(), cursor: v.union(v.string(), v.null()), snoozed: v.boolean(),
   })) },
   handler: (ctx, a): SearchPage<FunctionReturnType<EmailComponentApi["lib"]["search"]>[number]> => {
     const viewer = member(ctx);
     const boxes = memberMailboxes(ctx, viewer).filter((b) => !a.mailbox || b === a.mailbox).sort();
     if (a.query.length > 1000) throw new EmberError("ValidationError", "query too long");
-    const f = searchFilters(a.query);
-    if (!f || !boxes.length) return { page: [] };
+    // Contact history looks up the envelope contact, including threads started by the agent.
+    // Keep the address separate from the query so a display name cannot introduce operators.
+    const contact = a.contact?.trim().toLowerCase();
+    const f = searchFilters(a.query, !!contact);
+    if (!f) return { page: [] };
+    if (Number.isNaN(f.after) || Number.isNaN(f.before)) throw new EmberError("ValidationError", "invalid search date");
+    if (!boxes.length) return { page: [] };
     let index = a.after ? boxes.indexOf(a.after.mailbox) : 0;
     if (index < 0) throw new EmberError("NotFound", "mailbox not found");
     let cursor = a.after?.cursor ?? null;
     let snoozed = a.after?.snoozed ?? false;
     const page: FunctionReturnType<EmailComponentApi["lib"]["search"]> = [];
     const assignee = f.assignee === "me" ? viewer.userId : f.assignee === "none" ? null : f.assignee;
-    let budget = 16;
+    let budget = Math.min(16, Math.max(1, Math.trunc(a.limit ?? 16)));
     for (let i = 0; i < 6 && budget > 0 && index < boxes.length; i++) {
       const mailbox = boxes[index]!;
       const tag = f.tag && tagsOf(ctx,[mailbox]).find((t) => t._id === f.tag || foldSearch(t.name) === foldSearch(f.tag!))?._id;
@@ -491,7 +496,7 @@ export const searchPage = query({
       });
       budget -= result.page.length;
       for (const row of result.page) {
-        if (row.mailbox !== mailbox) continue;
+        if (row.mailbox !== mailbox || (contact && row.contact.toLowerCase() !== contact)) continue;
         const detail = ctx.runQuery(email.thread, { threadId: toThreadId(row._id) });
         if (!detail || detail.thread.mailbox !== mailbox) continue;
         const message = detail.messages.findLast((msg) => {
@@ -513,8 +518,11 @@ export const searchPage = query({
       }
       if (!result.isDone) {cursor = result.continueCursor;break;}
       cursor=null;
-      if (snoozed) index++;
-      snoozed = !snoozed;
+      // Each mailbox has two disjoint ranges. Visit active first, then snoozed, then the next mailbox.
+      if (snoozed) {
+        index++;
+        snoozed = false;
+      } else snoozed = true;
     }
     const mailbox = boxes[index];
     return { page:page.sort((x,y) => y.at-x.at), ...(mailbox ? { after:{ mailbox, cursor, snoozed } } : {}) };
@@ -1062,7 +1070,7 @@ export const signature = query({
  * Ember when sent). Returns the signature's id.
  */
 export const setSignature = mutation({
-  args: { mailbox: optionalMailbox, text: v.string(), html: v.optional(v.string()) },
+  args: { mailbox: optionalMailbox, text: v.string(), html: v.optional(v.string()), plainOnly: v.optional(v.boolean()) },
   handler: (ctx, a) => {
     const m = a.mailbox ? allowed(ctx, a.mailbox) : member(ctx);
     checkSignature(a.text, a.html);
@@ -1070,6 +1078,7 @@ export const setSignature = mutation({
     const doc = { userId: m.userId, ...(mailbox ? { mailbox } : {}), text: a.text, ...(a.html !== undefined && a.html.trim() ? { html: a.html } : {}), updatedAt: ctx.now };
     const prev = signaturesOf(ctx.db, m.userId).find((s) => s.mailbox === mailbox);
     if (!prev) return ctx.db.insert("signatures", doc);
+    if (prev.html && a.plainOnly) throw new Error("signature now has formatting");
     ctx.db.replace(prev._id, doc);
     return prev._id;
   },
@@ -1077,10 +1086,11 @@ export const setSignature = mutation({
 
 /** Deletes the member's signature for `mailbox` (or their default): true when there was one. */
 export const deleteSignature = mutation({
-  args: { mailbox: optionalMailbox },
+  args: { mailbox: optionalMailbox, plainOnly: v.optional(v.boolean()) },
   handler: (ctx, a) => {
     const m = member(ctx);
     const prev = signaturesOf(ctx.db, m.userId).find((s) => s.mailbox === (a.mailbox ?? undefined));
+    if (prev?.html && a.plainOnly) throw new Error("signature now has formatting");
     if (prev) ctx.db.delete(prev._id);
     return !!prev;
   },
