@@ -251,7 +251,7 @@ function WebhookDialog({ w, onClose, onCreated }: { w: WebhookRow | null; onClos
   };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent closeLabel={t("common.close")} className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <form
           className="grid gap-4"
           onSubmit={(e) => {
@@ -355,7 +355,7 @@ function SecretDialog({ source, onClose }: { source: { secret: string } | { id: 
   const secret = "secret" in source ? source.secret : (read.value ?? null);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent closeLabel={t("common.close")} className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("admin.webhooks.secretTitle")}</DialogTitle>
           <DialogDescription>{t("admin.webhooks.secretBody")}</DialogDescription>

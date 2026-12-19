@@ -10,3 +10,26 @@ export const TONIGHT = 19;
 export const ATTACH_LIMIT = 10 * 1024 * 1024;
 export const LINK_TTL_S = 7 * 86_400;
 export const LINK_SEND_AHEAD_MS = (LINK_TTL_S - 86_400) * 1000;
+
+export const FOLDERS = ["drafts", "scheduled", "unassigned", "sent", "spam"] as const;
+export type MailFolder = (typeof FOLDERS)[number];
+export type FolderCursor = { mailbox: string; cursor: string | null };
+export type FolderArgs = { kind: Exclude<MailFolder, "drafts">; limit?: number; after?: FolderCursor };
+export type FolderRow = { id: string; threadId: string; mailbox: string; subject: string; at: number };
+export type FolderResult = { rows: FolderRow[]; more: boolean; after?: FolderCursor };
+
+export interface FolderDraft {
+  _id: string;
+  mailbox: string;
+  subject: string;
+  to: string[];
+  text: string;
+  updatedAt: number;
+}
+
+export function draftRows<D extends FolderDraft>(drafts: readonly D[]) {
+  return drafts.map(draft => ({
+    id: draft._id, draft, mailbox: draft.mailbox,
+    subject: draft.subject.trim() || draft.to.join(", ") || draft.text.trim().slice(0, 100), at: draft.updatedAt,
+  }));
+}

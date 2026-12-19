@@ -79,7 +79,7 @@ function threadOf(ctx: QueryCtx, threadId: string) {
 // reaches the customer. The thread's message keeps every file either way.
 
 /** Bytes sent as MIME attachments per email (the rest become links): well under providers' ~25 MB messages. */
-import { ATTACH_LIMIT, LINK_SEND_AHEAD_MS, LINK_TTL_S, type ContactData } from "@freecorps/mail-core";
+import { ATTACH_LIMIT, LINK_SEND_AHEAD_MS, LINK_TTL_S, type ContactData, type FolderResult, type FolderRow } from "@freecorps/mail-core";
 export { ATTACH_LIMIT };
 /** The largest file a member may upload. */
 export const MAX_UPLOAD = 2 * 1024 ** 3;
@@ -1553,5 +1553,57 @@ export const bulkDelete = mutation({
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(api.inbox.deleteThread, { threadId });
     return ids.size;
+  },
+});
+
+/** Global folders, projected for both clients. A cursor never grants access to a mailbox. */
+export const folder = query({
+  args: {
+    kind: v.union(v.literal("scheduled"), v.literal("sent"), v.literal("spam"), v.literal("unassigned")),
+    limit: v.optional(v.number()),
+    after: v.optional(v.object({ mailbox: v.string(), cursor: v.union(v.string(), v.null()) })),
+  },
+  handler: (ctx, a): FolderResult => {
+    const boxes = memberMailboxes(ctx, member(ctx)).sort();
+    const want = Math.max(1, Math.min(VIEW_MAX, Math.trunc(a.limit ?? 30)));
+    const rows: FolderRow[] = [];
+    let more = false;
+    if (a.kind === "scheduled") {
+      // Includes sends created before this view existed. Scan bounded windows of the component's project index.
+      let index = a.after ? boxes.indexOf(a.after.mailbox) : 0;
+      if (index < 0) throw new EmberError("NotFound", "mailbox not found");
+      let cursor = a.after?.cursor ?? null;
+      for (let n = 0; n < 6 && index < boxes.length; n++) {
+        const mailbox = boxes[index]!;
+        const project = "mailbox:" + mailbox;
+        const page = ctx.runQuery(email.list, { project, paginationOpts: { numItems: 50, cursor } });
+        for (const e of page.page) {
+          if (e.project !== project || !e.threadId || e.status !== "scheduled" || !e.sendAt) continue;
+          rows.push({ id: e._id, threadId: e.threadId, mailbox, subject: e.subject, at: e.sendAt });
+        }
+        if (page.isDone) { index++; cursor = null; }
+        else cursor = page.continueCursor;
+      }
+      const mailbox = boxes[index];
+      return { rows: rows.sort((x, y) => x.at - y.at), more: !!mailbox, ...(mailbox ? { after: { mailbox, cursor } } : {}) };
+    }
+    for (const mailbox of boxes) {
+      if (a.kind === "sent") {
+        const result = ctx.runQuery(api.inbox.sent, { mailbox, limit: want });
+        for (const t of result.page as Array<{ _id: string; subject: string; lastSentAt: number }>) {
+          rows.push({ id: t._id, threadId: t._id, mailbox, subject: t.subject, at: t.lastSentAt });
+        }
+        more ||= !result.isDone;
+        continue;
+      }
+      if (a.kind === "unassigned" && ownerOf(ctx.db, mailbox) !== null) continue;
+      for (const status of a.kind === "spam" ? ["spam"] : ACTIVE) {
+        const result = rangeOf(ctx, { mailbox, status, ...(a.kind === "unassigned" ? { assignee: null } : {}) }, want);
+        more ||= !result.done;
+        for (const t of result.rows) rows.push({ id: t._id, threadId: t._id, mailbox, subject: t.subject, at: t.lastMessageAt });
+      }
+    }
+    rows.sort((x, y) => y.at - x.at || y.id.localeCompare(x.id));
+    return { rows: rows.slice(0, want), more: want < VIEW_MAX && (more || rows.length > want) };
   },
 });
