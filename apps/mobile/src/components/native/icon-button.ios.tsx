@@ -19,7 +19,7 @@ export function IconButton({ icon, label, onPress, disabled, variant = "filled" 
           labelStyle("iconOnly"),
           buttonStyle("borderless"),
           font({ size: plain ? 20 : 30 }),
-          ...(plain ? [frame({ minWidth: minTouch - 8, minHeight: minTouch - 8 })] : []),
+          frame({ minWidth: minTouch, minHeight: minTouch }),
           tint(variant === "plain" ? c.secondaryText : c.tint),
           accessibilityLabel(label),
           disabledMod(!!disabled),

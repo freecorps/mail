@@ -2,7 +2,8 @@
 // by a hairline. An older message collapses to one line (monogram, name, date, preview); the open one has its header,
 // the body full width (HTML mail as white paper, edge to edge; text natively), and its files. A sent message has a
 // small arrow beside the name; an internal note is a tinted block with an icon. Delivery is a quiet caption.
-import { memo } from "react";
+import { splitQuotedHtml, splitQuotedText } from "@freecorps/mail-email-html/quote";
+import { memo, useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { Message } from "../api";
 import { useI18n } from "../i18n";
@@ -108,7 +109,10 @@ export const ExpandedMessage = memo(function ExpandedMessage({
       : note
         ? null
         : t("thread.to", { to: recipients || "—" });
-  const html = !!m.html && m.direction === "inbound";
+  const html = !!m.html && !note && !preview;
+  const [expanded, setExpanded] = useState(false);
+  const split = useMemo(() => note || preview ? null : html ? splitQuotedHtml(m.html!) : splitQuotedText(m.text), [note, preview, html, m.html, m.text]);
+  const body = split && !expanded ? split.body : html ? m.html! : m.text;
   const who_ = (
     <>
       {note ? <NoteGlyph size={LARGE} /> : <Avatar name={who} size={LARGE} />}
@@ -160,12 +164,13 @@ export const ExpandedMessage = memo(function ExpandedMessage({
     <View style={note ? { backgroundColor: c.noteBackground } : null} accessibilityLabel={`${note ? `${t("thread.note")}, ` : outbound ? `${t("thread.sentA11y")}, ` : ""}${who}, ${when}`}>
       {head}
       {html && !preview ? (
-        <EmailHtmlView html={m.html!} loadImages={loadImages} cid={item.cid} />
+        <EmailHtmlView html={body} messageId={m._id} loadImages={loadImages} cid={item.cid} />
       ) : (
         <ThemedText selectable variant="callout" style={styles.text}>
-          {m.text}
+          {body}
         </ThemedText>
       )}
+      {split ? <NativeButton label={t(expanded ? "thread.hideQuote" : "thread.showQuote")} onPress={() => setExpanded(!expanded)} /> : null}
       <View style={styles.files}>
         <AttachmentList attachments={visibleFiles(m)} urls={urls} />
       </View>

@@ -79,12 +79,12 @@ function threadOf(ctx: QueryCtx, threadId: string) {
 // reaches the customer. The thread's message keeps every file either way.
 
 /** Bytes sent as MIME attachments per email (the rest become links): well under providers' ~25 MB messages. */
-export const ATTACH_LIMIT = 10 * 1024 * 1024;
+import { ATTACH_LIMIT, LINK_SEND_AHEAD_MS, LINK_TTL_S, type ContactData } from "@freecorps/mail-core";
+export { ATTACH_LIMIT };
 /** The largest file a member may upload. */
 export const MAX_UPLOAD = 2 * 1024 ** 3;
 /** Storage signs for at most a week. Leave the recipient at least a full day to download. */
-export const MAX_URL_TTL_S = 7 * 86_400;
-export const MIN_DOWNLOAD_S = 86_400;
+export const MAX_URL_TTL_S = LINK_TTL_S;
 
 // `size` is accepted so a client may send back a draft's files as it read them; the server never trusts it (sizes
 // come from storage).
@@ -121,7 +121,7 @@ export function withAttachments(ctx: QueryCtx, m: Member, text: string, list: At
   if (!link.size) return { text, bodyHtml, attachments: files.map(({ size: _, ...a }) => a) };
   const expiresIn = MAX_URL_TTL_S;
   const expiry = ctx.now + expiresIn * 1000;
-  if (sendAt !== undefined && sendAt > expiry - MIN_DOWNLOAD_S * 1000) {
+  if (sendAt !== undefined && sendAt > ctx.now + LINK_SEND_AHEAD_MS) {
     throw new EmberError("ValidationError", "a scheduled send can't link files more than 6 days ahead");
   }
   const until = new Date(expiry).toISOString().slice(0, 10);
@@ -424,9 +424,9 @@ export const search = query({
   handler: (ctx, a) => {
     const m = member(ctx);
     if (a.mailbox) allowed(ctx, a.mailbox);
-    const rows = ctx.runQuery(email.search, { query: a.query, ...(a.mailbox ? { mailbox: a.mailbox } : {}), limit: 50 }) as Array<{ mailbox: string }>;
-    const personal = owners(ctx.db);
-    return rows.filter((r) => canSeeWith(personal, m, r.mailbox));
+    const boxes = a.mailbox ? [a.mailbox] : memberMailboxes(ctx, m);
+    const hits: FunctionReturnType<EmailComponentApi["lib"]["search"]> = boxes.flatMap((mailbox) => ctx.runQuery(email.search, { query: a.query, mailbox, limit: 50 }));
+    return hits.sort((x, y) => y.at - x.at).slice(0, 50);
   },
 });
 
@@ -773,6 +773,19 @@ export const attachments = query({
   },
 });
 
+/** Only addresses and ordering timestamps cross the wire. Offline sync still needs complete messages. */
+export const contacts = query({
+  args: {},
+  handler: (ctx): ContactData => {
+    const mailboxes = memberMailboxes(ctx, member(ctx));
+    const recent = ctx.runQuery(email.recent, { mailboxes, threads: 100 });
+    return {
+      threads: recent.threads.map(({ contact, contactName, lastMessageAt }) => ({ contact, ...(contactName ? { contactName } : {}), lastMessageAt })),
+      messages: recent.messages.map(({ from, to, cc, at }) => ({ from, to, cc, at })),
+    };
+  },
+});
+
 /**
  * The member's latest threads with all their messages (complete documents). The mobile app keeps this subscribed
  * (`sync`), so its offline replica — and its local FTS5 search — covers recent mail of every mailbox it can see.
@@ -926,7 +939,7 @@ export const drafts = query({
     const m = member(ctx);
     if (a.threadId !== undefined) {
       threadOf(ctx, a.threadId);
-      return (ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", a.threadId)).collect() as DraftDoc[])
+      return (ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", a.threadId).eq("userId", m.userId)).collect() as DraftDoc[])
         .filter((d) => d.userId === m.userId)
         .sort((x, y) => y.updatedAt - x.updatedAt);
     }
@@ -1014,7 +1027,7 @@ export const saveDraft = mutation({
       prev = id ? (ctx.db.get(id) as DraftDoc | null) : null;
       if (!prev || prev.userId !== m.userId) throw new Error("draft not found");
     } else if (a.kind !== "compose") {
-      prev = (ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", a.threadId!)).collect() as DraftDoc[]).find((d) => d.userId === m.userId && d.kind === a.kind) ?? null;
+      prev = (ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", a.threadId!).eq("userId", m.userId)).collect() as DraftDoc[]).find((d) => d.userId === m.userId && d.kind === a.kind) ?? null;
     }
     if (prev) {
       ctx.db.replace(prev._id, doc);

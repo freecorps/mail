@@ -1,3 +1,4 @@
+import { LINK_SEND_AHEAD_MS } from "@freecorps/mail-core";
 // "Nova mensagem" as windows docked bottom right (up to three, each minimizable, each with its own draft), replacing
 // the modal dialog: the inbox stays usable while writing. Forwarding opens one too. On phones a window fills the screen.
 // Sends wait out the undo window; an undone or failed send opens its window again with everything in it.
@@ -47,7 +48,7 @@ export function ComposeDock({
   onOpenThread: (threadId: string) => void;
 }) {
   const windows = useDock();
-  const recent = useQuerySnapshot(api.inbox.recent, windows.length ? { threads: 100 } : "skip");
+  const recent = useQuerySnapshot(api.inbox.contacts, windows.length ? {} : "skip");
   const contacts = useMemo(
     () =>
       contactsFrom(
@@ -243,7 +244,7 @@ function ComposeWindow({
     if (!to.length) return setError({ message: t("compose.invalidTo"), field: "to" });
     if (empty || !fields.text.trim()) return setError({ message: t("compose.empty"), field: "text" });
     if (uploads.busy) return setError({ message: t("composer.waitUploads"), field: null });
-    if (at !== undefined && !laterCheck.ok && at > Date.now() + 6 * 86400000)
+    if (at !== undefined && !laterCheck.ok && at > Date.now() + LINK_SEND_AHEAD_MS)
       return setError({ message: t("schedule.blocked"), field: null });
     // Once per window: a second click or ⌘Enter before the window goes would schedule the same message again. (An
     // undone or failed send comes back in a new window, with its own.)
@@ -364,220 +365,226 @@ function ComposeWindow({
   }, [w.key, minimized]);
 
   const title = fields.subject.trim() || (fwd ? t("forward.title") : t("compose.title"));
-  if (w.minimized)
-    return (
+  const close = () => {
+    if ((!uploads.busy && !autosave.failed) || window.confirm(t("compose.closeWarning"))) closeWindow(w.key);
+  };
+  return (
+    <>
+      {minimized && (
+        <section
+          data-compose-window
+          aria-label={title}
+          className="pointer-events-auto flex h-10 w-64 max-w-[calc(100vw-2rem)] items-center gap-1 rounded-t-lg border border-b-0 bg-popover pl-3 shadow-overlay"
+        >
+          <button
+            type="button"
+            onClick={() => minimizeWindow(w.key, false)}
+            className="min-w-0 flex-1 truncate text-left text-ui font-medium"
+          >
+            {title}
+          </button>
+          <WindowButton label={t("compose.restore")} onClick={() => minimizeWindow(w.key, false)}>
+            <Maximize2 />
+          </WindowButton>
+          <WindowButton label={t("compose.close")} onClick={close}>
+            <X />
+          </WindowButton>
+        </section>
+      )}
       <section
+        hidden={minimized}
+        inert={minimized}
+        ref={section}
         data-compose-window
         aria-label={title}
-        className="pointer-events-auto flex h-10 w-64 max-w-[calc(100vw-2rem)] items-center gap-1 rounded-t-lg border border-b-0 bg-popover pl-3 shadow-overlay"
+        aria-describedby={error ? ids.error : undefined}
+        className={cn(
+          "pointer-events-auto flex h-[min(36rem,calc(100dvh-3rem))] w-[34rem] max-w-full min-w-0 shrink flex-col rounded-t-lg border border-b-0 bg-popover text-popover-foreground shadow-overlay",
+          minimized && "hidden!",
+          "animate-in duration-(--motion-modal) ease-out fade-in slide-in-from-bottom-2",
+          "max-sm:fixed max-sm:inset-0 max-sm:h-dvh max-sm:w-full max-sm:rounded-none max-sm:border-0",
+        )}
       >
-        <button
-          type="button"
-          onClick={() => minimizeWindow(w.key, false)}
-          className="min-w-0 flex-1 truncate text-left text-ui font-medium"
+        <header className="flex h-10 shrink-0 items-center gap-1 border-b pr-1 pl-3 max-sm:pt-[env(safe-area-inset-top)]">
+          <h2 className="min-w-0 flex-1 truncate text-ui font-medium">{title}</h2>
+          <WindowButton label={t("compose.minimize")} onClick={() => minimizeWindow(w.key, true)}>
+            <Minus />
+          </WindowButton>
+          <WindowButton label={t("compose.close")} onClick={close}>
+            <X />
+          </WindowButton>
+        </header>
+        <form
+          className="flex min-h-0 flex-1 flex-col"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send();
+          }}
         >
-          {title}
-        </button>
-        <WindowButton label={t("compose.restore")} onClick={() => minimizeWindow(w.key, false)}>
-          <Maximize2 />
-        </WindowButton>
-        <WindowButton label={t("compose.close")} onClick={() => closeWindow(w.key)}>
-          <X />
-        </WindowButton>
-      </section>
-    );
+          <div className="divide-y border-b px-3">
+            <Row label={t("compose.from")} htmlFor={ids.from}>
+              <select
+                id={ids.from}
+                value={fields.mailbox}
+                // A forward goes from the thread's own mailbox.
+                disabled={!!fwd}
+                onChange={(e) => set({ mailbox: e.target.value })}
+                className="h-9 w-full min-w-0 truncate bg-transparent text-sm outline-none disabled:opacity-70"
+              >
+                {mailboxes.map((b) => (
+                  <option key={b.name} value={b.name}>
+                    {(b.displayName ?? b.name) + " <" + b.address + ">"}
+                  </option>
+                ))}
+              </select>
+            </Row>
+            <Row label={t("compose.to")} htmlFor={ids.to}>
+              <RecipientInput
+                id={ids.to}
+                label={t("compose.to")}
+                value={fields.to}
+                onChange={(to) => set({ to })}
+                onPending={(v) => void (pending.current.to = v)}
+                contacts={contacts}
+                invalid={error?.field === "to"}
+                focusOnMount={!start.to.length}
+                trailing={
+                  (!showCc || !showBcc) && (
+                    <span className="flex shrink-0">
+                      {!showCc && (
+                        <button
+                          type="button"
+                          onClick={() => setShowCc(true)}
+                          className="h-7 px-1.5 text-ui text-muted-foreground hover:text-foreground"
+                        >
+                          {t("compose.cc")}
+                        </button>
+                      )}
+                      {!showBcc && (
+                        <button
+                          type="button"
+                          onClick={() => setShowBcc(true)}
+                          title={t("composer.bccHint")}
+                          aria-label={t("composer.bccAdd")}
+                          className="h-7 px-1.5 text-ui text-muted-foreground hover:text-foreground"
+                        >
+                          {t("compose.bcc")}
+                        </button>
+                      )}
+                    </span>
+                  )
+                }
+              />
+            </Row>
+            {showCc && (
+              <Row label={t("compose.cc")} htmlFor={ids.cc}>
+                <RecipientInput
+                  id={ids.cc}
+                  label={t("compose.cc")}
+                  value={fields.cc}
+                  onChange={(cc) => set({ cc })}
+                  onPending={(v) => void (pending.current.cc = v)}
+                  contacts={contacts}
+                />
+              </Row>
+            )}
+            {showBcc && (
+              <Row label={t("compose.bcc")} htmlFor={ids.bcc}>
+                <RecipientInput
+                  id={ids.bcc}
+                  label={t("compose.bcc")}
+                  value={bcc}
+                  onChange={(next) => {
+                    armed.current = true;
+                    setBcc(next);
+                  }}
+                  onPending={(v) => void (pending.current.bcc = v)}
+                  contacts={contacts}
+                  invalid={error?.field === "to" && bcc.some((x) => !chipOf(x).valid)}
+                  focusOnMount={!bcc.length}
+                />
+              </Row>
+            )}
+            <Row label={t("compose.subject")} htmlFor={ids.subject}>
+              <Input
+                id={ids.subject}
+                value={fields.subject}
+                onChange={(e) => set({ subject: e.target.value })}
+                className="h-9 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
+              />
+            </Row>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <LazyEditor
+              handle={editor}
 
-  return (
-    <section
-      ref={section}
-      data-compose-window
-      aria-label={title}
-      aria-describedby={error ? ids.error : undefined}
-      className={cn(
-        "pointer-events-auto flex h-[min(36rem,calc(100dvh-3rem))] w-[34rem] max-w-full min-w-0 shrink flex-col rounded-t-lg border border-b-0 bg-popover text-popover-foreground shadow-overlay",
-        "animate-in duration-(--motion-modal) ease-out fade-in slide-in-from-bottom-2",
-        "max-sm:fixed max-sm:inset-0 max-sm:h-dvh max-sm:w-full max-sm:rounded-none max-sm:border-0",
-      )}
-    >
-      <header className="flex h-10 shrink-0 items-center gap-1 border-b pr-1 pl-3 max-sm:pt-[env(safe-area-inset-top)]">
-        <h2 className="min-w-0 flex-1 truncate text-ui font-medium">{title}</h2>
-        <WindowButton label={t("compose.minimize")} onClick={() => minimizeWindow(w.key, true)}>
-          <Minus />
-        </WindowButton>
-        <WindowButton label={t("compose.close")} onClick={() => closeWindow(w.key)}>
-          <X />
-        </WindowButton>
-      </header>
-      <form
-        className="flex min-h-0 flex-1 flex-col"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send();
-        }}
-      >
-        <div className="divide-y border-b px-3">
-          <Row label={t("compose.from")} htmlFor={ids.from}>
-            <select
-              id={ids.from}
-              value={fields.mailbox}
-              // A forward goes from the thread's own mailbox.
-              disabled={!!fwd}
-              onChange={(e) => set({ mailbox: e.target.value })}
-              className="h-9 w-full min-w-0 truncate bg-transparent text-sm outline-none disabled:opacity-70"
-            >
-              {mailboxes.map((b) => (
-                <option key={b.name} value={b.name}>
-                  {(b.displayName ?? b.name) + " <" + b.address + ">"}
-                </option>
-              ))}
-            </select>
-          </Row>
-          <Row label={t("compose.to")} htmlFor={ids.to}>
-            <RecipientInput
-              id={ids.to}
-              label={t("compose.to")}
-              value={fields.to}
-              onChange={(to) => set({ to })}
-              onPending={(v) => void (pending.current.to = v)}
-              contacts={contacts}
-              invalid={error?.field === "to"}
-              focusOnMount={!start.to.length}
-              trailing={
-                (!showCc || !showBcc) && (
-                  <span className="flex shrink-0">
-                    {!showCc && (
-                      <button
-                        type="button"
-                        onClick={() => setShowCc(true)}
-                        className="h-7 px-1.5 text-ui text-muted-foreground hover:text-foreground"
-                      >
-                        {t("compose.cc")}
-                      </button>
-                    )}
-                    {!showBcc && (
-                      <button
-                        type="button"
-                        onClick={() => setShowBcc(true)}
-                        title={t("composer.bccHint")}
-                        aria-label={t("composer.bccAdd")}
-                        className="h-7 px-1.5 text-ui text-muted-foreground hover:text-foreground"
-                      >
-                        {t("compose.bcc")}
-                      </button>
-                    )}
-                  </span>
+              initialHtml={fields.html}
+              label={t("compose.body")}
+              placeholder={t("compose.body")}
+              onChange={(v) => {
+                armed.current = true;
+                setEmpty(v.empty);
+                setFields((f) => ({ ...f, html: v.html, text: v.text }));
+              }}
+              onSubmit={() => send()}
+              onSubmitLater={() =>
+                pickSendAt(
+                  laterCheck,
+                  (at) => send(at),
+                  () => setError({ message: t("schedule.blocked"), field: null }),
                 )
               }
+              onFiles={addFiles}
+              slash={saved.slash}
+              onManageSlash={fields.mailbox ? () => openComposerDialog({ kind: "saved", mailbox: fields.mailbox }) : undefined}
+              className="min-h-40"
             />
-          </Row>
-          {showCc && (
-            <Row label={t("compose.cc")} htmlFor={ids.cc}>
-              <RecipientInput
-                id={ids.cc}
-                label={t("compose.cc")}
-                value={fields.cc}
-                onChange={(cc) => set({ cc })}
-                onPending={(v) => void (pending.current.cc = v)}
-                contacts={contacts}
+            {fwdFiles.length > 0 && (
+              <p className="px-3.5 pb-2 text-xs text-muted-foreground">{t("forward.files", { list: fwdFiles.join(", ") })}</p>
+            )}
+            <AttachmentTiles
+              items={uploads.items}
+              onRemove={(id) => {
+                armed.current = true;
+                uploads.remove(id);
+              }}
+              className="px-3 pb-2"
+            />
+            {fields.mailbox && <SignatureLine mailbox={fields.mailbox} on={signature} onToggle={setSignature} className="pb-3" />}
+          </div>
+          {error && (
+            <p id={ids.error} role="alert" className="px-3.5 pb-1 text-ui text-destructive">
+              {error.message}
+            </p>
+          )}
+          <footer className="flex items-center gap-1 border-t px-2 py-2 max-sm:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+            <span className="flex">
+              <Button type="submit" size="sm" disabled={uploads.busy} className="rounded-r-none">
+                {t("compose.send")}
+              </Button>
+              <SendLaterButton check={laterCheck} disabled={uploads.busy} onPick={(at) => send(at)} />
+            </span>
+            {autosave.failed ? (
+              <DraftStatus failed onRetry={autosave.retry} />
+            ) : (
+              <span className="hidden px-1.5 text-xs text-muted-foreground sm:inline">{t("thread.sendHint")}</span>
+            )}
+            <span className="flex-1" />
+            {fields.mailbox && (
+              <SavedRepliesButton
+                mailbox={fields.mailbox}
+                replies={saved.replies}
+                onPick={(r) => editor.current?.insertHtml(savedReplyHtml(r, { caixa: box?.displayName ?? fields.mailbox, agente: me }))}
               />
-            </Row>
-          )}
-          {showBcc && (
-            <Row label={t("compose.bcc")} htmlFor={ids.bcc}>
-              <RecipientInput
-                id={ids.bcc}
-                label={t("compose.bcc")}
-                value={bcc}
-                onChange={(next) => {
-                  armed.current = true;
-                  setBcc(next);
-                }}
-                onPending={(v) => void (pending.current.bcc = v)}
-                contacts={contacts}
-                invalid={error?.field === "to" && bcc.some((x) => !chipOf(x).valid)}
-                focusOnMount={!bcc.length}
-              />
-            </Row>
-          )}
-          <Row label={t("compose.subject")} htmlFor={ids.subject}>
-            <Input
-              id={ids.subject}
-              value={fields.subject}
-              onChange={(e) => set({ subject: e.target.value })}
-              className="h-9 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
-            />
-          </Row>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <LazyEditor
-            handle={editor}
-            // The body as it is now: the editor is built again when a minimized window comes back.
-            initialHtml={fields.html}
-            label={t("compose.body")}
-            placeholder={t("compose.body")}
-            onChange={(v) => {
-              armed.current = true;
-              setEmpty(v.empty);
-              setFields((f) => ({ ...f, html: v.html, text: v.text }));
-            }}
-            onSubmit={() => send()}
-            onSubmitLater={() =>
-              pickSendAt(
-                laterCheck,
-                (at) => send(at),
-                () => setError({ message: t("schedule.blocked"), field: null }),
-              )
-            }
-            onFiles={addFiles}
-            slash={saved.slash}
-            onManageSlash={fields.mailbox ? () => openComposerDialog({ kind: "saved", mailbox: fields.mailbox }) : undefined}
-            className="min-h-40"
-          />
-          {fwdFiles.length > 0 && (
-            <p className="px-3.5 pb-2 text-xs text-muted-foreground">{t("forward.files", { list: fwdFiles.join(", ") })}</p>
-          )}
-          <AttachmentTiles
-            items={uploads.items}
-            onRemove={(id) => {
-              armed.current = true;
-              uploads.remove(id);
-            }}
-            className="px-3 pb-2"
-          />
-          {fields.mailbox && <SignatureLine mailbox={fields.mailbox} on={signature} onToggle={setSignature} className="pb-3" />}
-        </div>
-        {error && (
-          <p id={ids.error} role="alert" className="px-3.5 pb-1 text-ui text-destructive">
-            {error.message}
-          </p>
-        )}
-        <footer className="flex items-center gap-1 border-t px-2 py-2 max-sm:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          <span className="flex">
-            <Button type="submit" size="sm" disabled={uploads.busy} className="rounded-r-none">
-              {t("compose.send")}
-            </Button>
-            <SendLaterButton check={laterCheck} disabled={uploads.busy} onPick={(at) => send(at)} />
-          </span>
-          {autosave.failed ? (
-            <DraftStatus failed onRetry={autosave.retry} />
-          ) : (
-            <span className="hidden px-1.5 text-xs text-muted-foreground sm:inline">{t("thread.sendHint")}</span>
-          )}
-          <span className="flex-1" />
-          {fields.mailbox && (
-            <SavedRepliesButton
-              mailbox={fields.mailbox}
-              replies={saved.replies}
-              onPick={(r) => editor.current?.insertHtml(savedReplyHtml(r, { caixa: box?.displayName ?? fields.mailbox, agente: me }))}
-            />
-          )}
-          <AttachButton onFiles={addFiles} />
-          <WindowButton label={t("compose.discard")} onClick={discard}>
-            <Trash2 />
-          </WindowButton>
-        </footer>
-      </form>
-    </section>
+            )}
+            <AttachButton onFiles={addFiles} />
+            <WindowButton label={t("compose.discard")} onClick={discard}>
+              <Trash2 />
+            </WindowButton>
+          </footer>
+        </form>
+      </section>
+    </>
   );
 }
 

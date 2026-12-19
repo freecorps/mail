@@ -1,3 +1,4 @@
+import { LINK_SEND_AHEAD_MS } from "@freecorps/mail-core";
 // The conversation's quick reply bar, stuck to the keyboard (KeyboardStickyView: it rides the keyboard's real frame,
 // frame by frame, and rests on the home indicator when the keyboard is down). Mode is a native menu button whose glyph
 // changes (Responder / Responder a todos / Nota); then attach, the field, expand (the full composer with the same
@@ -193,7 +194,7 @@ export function QuickReply({
     const body = text.trim();
     if (!canSend || scheduling) return;
     const later = sendAt !== undefined && mode !== "note";
-    if (later && !schedulable.ok && sendAt! > Date.now() + 6 * 86400000) return notify(t("compose.scheduleBlocked"));
+    if (later && !schedulable.ok && sendAt! > Date.now() + LINK_SEND_AHEAD_MS) return notify(t("compose.scheduleBlocked"));
     const files = mode === "note" ? [] : uploads.attachments;
     const sentCc = cc;
     // A Bcc the draft had (written in the full composer or on the web) goes too: the bar does not show it, never drops it.

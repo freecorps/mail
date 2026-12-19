@@ -1,3 +1,4 @@
+import { TONIGHT } from "@freecorps/mail-core";
 // Times picked by the member (snooze, send later): presets and the picker, in the member's time zone (pure; tested).
 // No date library: the zone's offset comes from Intl, so "amanhã às 08:00" is 08:00 on the wall clock there, across
 // daylight-saving changes.
@@ -94,7 +95,7 @@ const toMonday = (weekday: number) => (8 - weekday) % 7 || 7;
 export function snoozePresets(now: number, zone: string = localZone()): Preset<SnoozePreset>[] {
   const w = wallClock(now, zone);
   const out: Preset<SnoozePreset>[] = [];
-  if (w.hour < 18) out.push({ id: "tonight", at: dayAt(now, 0, 19, 0, zone) });
+  if (w.hour < 18) out.push({ id: "tonight", at: dayAt(now, 0, TONIGHT, 0, zone) });
   out.push({ id: "tomorrow", at: dayAt(now, 1, 8, 0, zone) });
   const monday = dayAt(now, toMonday(w.weekday), 8, 0, zone);
   if (!out.some((p) => p.at === monday)) out.push({ id: "nextWeek", at: monday });

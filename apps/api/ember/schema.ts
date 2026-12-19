@@ -94,7 +94,7 @@ export default defineSchema({
       updatedAt: v.number(),
     })
       .index("by_user", ["userId", "updatedAt"])
-      .index("by_thread", ["threadId"])
+      .index("by_thread", ["threadId", "userId"])
       .index("by_updated", ["updatedAt"]),
 
     /** Saved replies of a mailbox (ember/composer.ts): read and written by who sees it, changed by their author or an admin. */

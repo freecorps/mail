@@ -126,7 +126,7 @@ const REMOTE_BG = /\bbackground\s*=\s*["']?\s*(?:https?:)?\/\//i;
 
 /** Whether the message would load anything from the network if images were allowed (shows the "Load images" bar). */
 export function hasRemoteImages(html: string): boolean {
-  return REMOTE_IMG.test(html) || REMOTE_CSS.test(html) || REMOTE_BG.test(html);
+  return /<(?:img|source)\b[^>]*\bsrcset\s*=\s*[^>]*?(?:https?:)?\/\//i.test(html) || /image-set\s*\([^)]*?(?:https?:)?\/\//i.test(html) || REMOTE_IMG.test(html) || REMOTE_CSS.test(html) || REMOTE_BG.test(html);
 }
 
 const originOf = (u: string): string | null => {
@@ -145,9 +145,10 @@ function safeDecode(s: string): string {
 
 /** `cid:` references → the resolved attachment URLs (unknown ones become about:blank, never fetched). */
 export function resolveCid(html: string, cid: Record<string, string>): string {
-  return html.replace(
-    /(["'(\s=])cid:([^"')\s>]+)/gi,
-    (_m, pre: string, id: string) => `${pre}${cid[safeDecode(id)] ?? cid[id] ?? "about:blank"}`,
+  const entries = new Map(Object.entries(cid).map(([id, url]) => [id.toLowerCase(), url]));
+  return html.replace(/<[^>]*>|url\(\s*["']?cid:[^)]*\)/gi, (tag) =>
+    tag.replace(/(["'(\s=])cid:([^"')\s>]+)/gi, (_m, pre: string, id: string) =>
+      pre + (entries.get(safeDecode(id).toLowerCase()) ?? entries.get(id.toLowerCase()) ?? "about:blank")),
   );
 }
 
@@ -172,7 +173,7 @@ export function contentSecurityPolicy(o: EmailDocumentOptions): string {
     "media-src 'none'",
     "connect-src 'none'",
     `img-src ${img}`,
-    `style-src 'unsafe-inline'${o.loadImages ? " https: http:" : ""}`,
+    "style-src 'unsafe-inline'",
   ].join("; ");
 }
 

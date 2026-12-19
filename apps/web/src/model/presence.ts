@@ -106,8 +106,8 @@ export function useOwnPresence(threadId: string, replying: boolean, enabled = tr
 }
 
 /** Who else is on the conversation now (never the member). */
-export function usePresence(threadId: string): PresenceRow[] {
-  const s = useQuerySnapshot(api.inbox.presence, isOptimisticId(threadId) ? "skip" : { threadId });
+export function usePresence(threadId: string, enabled = true): PresenceRow[] {
+  const s = useQuerySnapshot(api.inbox.presence, !enabled || isOptimisticId(threadId) ? "skip" : { threadId });
   return useMemo(() => s.value ?? [], [s.value]);
 }
 

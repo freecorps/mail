@@ -2,7 +2,7 @@
 // so each platform gets its own family (never SF glyphs on Android or Material glyphs on iOS).
 import { SymbolView, unstable_getMaterialSymbolSourceAsync, type AndroidSymbol, type SymbolViewProps } from "expo-symbols";
 import { useEffect, useState } from "react";
-import { useWindowDimensions, type ColorValue, type ImageSourcePropType } from "react-native";
+import { PixelRatio, type ColorValue, type ImageSourcePropType } from "react-native";
 import { useColors } from "../theme";
 
 export type SFSymbol = Extract<SymbolViewProps["name"], string>;
@@ -129,7 +129,7 @@ export function Symbol({ icon: spec, size = 22, color, weight }: { icon: IconSpe
   // Android: expo-symbols draws the Material Symbol as a font glyph that follows the system font scale inside a box of
   // `size`, so at a large text size the glyph outgrew its box and was cut. The box grows with it (the glyph keeps its
   // place beside the text it goes with, which grows too).
-  const { fontScale } = useWindowDimensions();
+  const fontScale = process.env.EXPO_OS === "android" ? PixelRatio.getFontScale() : 1;
   const box = process.env.EXPO_OS === "android" && fontScale > 1 ? Math.ceil(size * fontScale) : null;
   return (
     <SymbolView
@@ -155,19 +155,25 @@ export function useToolbarIcon(spec: IconSpec, color: string): SFSymbol | ImageS
  * items, Compose `Icon`). Returns null on iOS (use the SF Symbol name there) and until the glyph is ready.
  */
 export function useMaterialSource(spec: IconSpec | null, size: number, color: string): ImageSourcePropType | null {
-  const [source, setSource] = useState<ImageSourcePropType | null>(null);
   const name = spec?.android ?? null;
+  const key = JSON.stringify([name, size, color]);
+  const [, refresh] = useState(0);
   useEffect(() => {
-    if (process.env.EXPO_OS !== "android" || !name) return;
+    if (process.env.EXPO_OS !== "android" || !name || icons.has(key)) return;
     let alive = true;
-    unstable_getMaterialSymbolSourceAsync(name, size, color)
-      .then((s) => {
-        if (alive) setSource(s);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [name, size, color]);
-  return source;
+    let request = loading.get(key);
+    if (!request) {
+      request = unstable_getMaterialSymbolSourceAsync(name, size, color).then((source) => {
+        if (!source) return;
+        if (icons.size >= 256) icons.delete(icons.keys().next().value!);
+        icons.set(key, source);
+      }).finally(() => loading.delete(key));
+      loading.set(key, request);
+    }
+    void request.then(() => { if (alive) refresh((n) => n + 1); }).catch(() => {});
+    return () => { alive = false; };
+  }, [key, name, size, color]);
+  return icons.get(key) ?? null;
 }
+const icons = new Map<string, ImageSourcePropType>();
+const loading = new Map<string, Promise<void>>();
