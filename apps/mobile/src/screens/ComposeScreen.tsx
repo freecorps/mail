@@ -48,6 +48,7 @@ type Params = { threadId?: string; mode?: string; forwardThread?: string; forwar
 
 /** What the composer writes, and where it goes. */
 type Init = {
+  replaceEmailId?: string;
   kind: DraftKind;
   mode: ReplyMode;
   threadId?: string;
@@ -86,15 +87,15 @@ export function ComposeScreen() {
   const edited = useRef(false);
   const frozen = useRef<string | null>(null);
   // A note needs to know the thread's mailbox is not personal (no internal notes there).
-  if ((threadId && !detail) || (!drafts && !waited) || (p.mode === "note" && !boxes)) return <Loading />;
-  const list = drafts ?? [];
+  if ((threadId && !detail) || (!undone && !drafts && !waited) || (p.mode === "note" && !boxes)) return <Loading />;
+  const list = undone?.replaceEmailId ? [] : drafts ?? [];
 
   let init: Init;
   if (p.forwardThread && p.forwardMessage && detail) {
     const m = detail.messages.find((x) => x._id === p.forwardMessage);
     if (!m) return <Loading />;
     const draft = list.find((d) => d.kind === "forward") ?? null;
-    // "Editar" on a scheduled forward: what it had (it was canceled to be edited), unless a draft already has it.
+    // "Editar" on a scheduled forward: what it had.
     const back = draft ? null : undone;
     init = {
       kind: "forward",
@@ -118,9 +119,10 @@ export function ComposeScreen() {
     const personal = isPersonal(boxes ?? [], detail.thread.mailbox);
     const mode: ReplyMode = p.mode === "note" && !personal ? "note" : p.mode === "all" ? "all" : "reply";
     const kind: DraftKind = mode === "note" ? "note" : "reply";
-    const draft = list.find((d) => d.kind === kind) ?? null;
-    // "Editar" on a scheduled reply: what it had (it was canceled to be edited), unless a draft already has it.
-    const back = draft || undone?.threadId !== detail.thread._id ? null : undone;
+    const current = list.find((d) => d.kind === kind) ?? null;
+    const back = undone?.threadId === detail.thread._id ? undone : null;
+    // The bar's last keystrokes can be newer than the reactive draft. Keep the id for subsequent saves.
+    const draft = current && back ? { ...current, text: back.text, cc: back.cc, bcc: back.bcc ?? [], attachments: back.attachments } : current;
     init = {
       kind,
       mode,
@@ -155,7 +157,7 @@ export function ComposeScreen() {
   return (
     <Composer
       key={frozen.current ?? key}
-      init={init}
+      init={{ ...init, replaceEmailId: undone?.replaceEmailId }}
       thread={detail?.thread ?? null}
       messages={detail?.messages ?? []}
       composeDrafts={p.threadId || p.forwardThread || p.draftId ? [] : list.filter((d) => d.kind === "compose")}
@@ -194,7 +196,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   const own = useMemo(() => mailboxes.map((b) => b.address), [mailboxes]);
   const others = useMemo(() => (thread ? replyAllCc(messages as Message[], box?.address ?? "", thread.contact) : []), [messages, thread, box?.address]);
   const [to, setTo] = useState<string[]>(init.to);
-  const [cc, setCc] = useState<string[]>(init.draft ? init.cc : mode === "all" ? others : init.cc);
+  const [cc, setCc] = useState<string[]>(init.draft || init.replaceEmailId ? init.cc : mode === "all" ? others : init.cc);
   const [bcc, setBcc] = useState<string[]>(init.draft?.bcc ?? init.bcc ?? []);
   // What is still being typed in each recipients row: it counts as a token when sending and in the draft.
   const [typed, setTyped] = useState({ to: "", cc: "", bcc: "" });
@@ -212,7 +214,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   };
   // Reply all opened before the mailboxes loaded: the others are known only now (the Cc stays the member's once touched).
   useEffect(() => {
-    if (!init.draft && mode === "all" && !ccTouched.current && others.length) setCc((prev) => (prev.length ? prev : others));
+    if (!init.replaceEmailId && !init.draft && mode === "all" && !ccTouched.current && others.length) setCc((prev) => (prev.length ? prev : others));
   }, [init.draft, mode, others]);
   const [subject, setSubject] = useState(init.subject);
   const [body, setBody] = useState(init.text);
@@ -259,7 +261,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   const readyFiles = uploads.attachments.map((a) => a.file).join(",");
   useEffect(() => {
     // Only after the member changed something (not what was loaded), and never after the send.
-    if (!touched.current || done.current) return;
+    if (init.replaceEmailId || !touched.current || done.current) return;
     saver.update(draftArgs());
   }, [to, cc, bcc, typed, subject, body, readyFiles, from]);
   // A forward starts with the quoted original and its subject: it counts as written once anything the member controls
@@ -285,6 +287,13 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
       void saver.close();
       leave();
     };
+    if (init.replaceEmailId) {
+      Alert.alert(t("compose.discardTitle"), t("compose.replacing"), [
+        { text: t("compose.keepEditing"), style: "cancel" },
+        { text: t("compose.discard"), style: "destructive", onPress: discard },
+      ]);
+      return;
+    }
     if (ios)
       ActionSheetIOS.showActionSheetWithOptions(
         { title: t("compose.discardTitle"), message: t("compose.discardBody"), options: [t("compose.discard"), t("compose.keepDraft"), t("compose.keepEditing")], destructiveButtonIndex: 0, cancelButtonIndex: 2 },
@@ -332,7 +341,8 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
     const bcc = bccNow;
     const text = body.trim();
     const files = uploads.attachments;
-    if (later) return schedule(sendAt, { to, cc, bcc, text, files });
+    if (init.replaceEmailId && !connected) return notify(t("common.offline"));
+    if (later || init.replaceEmailId) return schedule(sendAt ?? Date.now(), { to, cc, bcc, text, files });
     // The pending save goes first (an undone send gets the text back from the draft); then no more saves.
     void saver.flush();
     saver.pause();
@@ -412,6 +422,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
       ...(o.bcc.length ? { bcc: o.bcc } : {}),
       ...(withSignature ? {} : { signature: false }),
       sendAt,
+      ...(init.replaceEmailId ? { replaceEmailId: init.replaceEmailId } : {}),
       requestId: newRequestId(),
     };
     // The mutation itself, with the draft id the draft step found (it consumes that draft on the server).
@@ -447,7 +458,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
       done: (prepared) => {
         releaseDraft(prepared);
         haptics.success();
-        notify(t("compose.scheduledAt", { when }));
+        notify(sendAt <= Date.now() ? t("compose.sent") : t("compose.scheduledAt", { when }));
         leave();
       },
       queued: () => {
@@ -456,7 +467,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
       },
       later: (prepared) => {
         releaseDraft(prepared);
-        notify(t("compose.scheduledAt", { when }));
+        notify(sendAt <= Date.now() ? t("compose.sent") : t("compose.scheduledAt", { when }));
       },
       failed: (e, prepared) => {
         refused(e);
@@ -535,6 +546,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
         </>
       ) : null}
       <KeyboardAwareScrollView style={{ backgroundColor: c.background }} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" bottomOffset={spacing.lg} contentContainerStyle={styles.content}>
+        {init.replaceEmailId ? <ThemedText variant="footnote" tone="secondary" style={styles.quoted}>{t("compose.replacing")}</ThemedText> : null}
         {composeDrafts.length && !hasContent ? (
           <View style={styles.chips}>
             <MenuButton
@@ -578,7 +590,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
               error={invalid?.field === "bcc" ? invalid.message : null}
               contacts={contacts}
             />
-            {kind === "compose" && mailboxes.length > 1 ? (
+            {kind === "compose" && !init.replaceEmailId && mailboxes.length > 1 ? (
               <View style={styles.fromRow}>
                 <ThemedText variant="body" tone="secondary">{`${t("compose.from")}:`}</ThemedText>
                 <MenuButton

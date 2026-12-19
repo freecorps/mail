@@ -35,15 +35,10 @@ export async function rememberScheduledForward(emailId: string, f: ScheduledForw
   if (epoch === generation) await AsyncStorage.setItem(KEY, JSON.stringify(all)).catch(() => {});
 }
 
-/** What this device scheduled as `emailId`, once (it is forgotten: the edit makes a new send). */
-export async function takeScheduledForward(emailId: string): Promise<ScheduledForward | null> {
+/** Opening an editor may be abandoned. Keep the record until normal pruning. */
+export async function scheduledForward(emailId: string): Promise<ScheduledForward | null> {
   const epoch = generation;
   const all = await read();
-  if (epoch !== generation) return null;
-  const f = all[emailId] ?? null;
-  if (f) {
-    delete all[emailId];
-    if (epoch === generation) await AsyncStorage.setItem(KEY, JSON.stringify(all)).catch(() => {});
-  }
+  const f = epoch === generation ? all[emailId] ?? null : null;
   return f;
 }

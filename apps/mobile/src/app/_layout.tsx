@@ -12,6 +12,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { useReducedMotion } from "react-native-reanimated";
 import { Loading, UndoBanner } from "../components/ui";
+import { withBackgroundTime } from "../lib/system";
 import { emberClient } from "../ember";
 import { I18nProvider, useI18n } from "../i18n";
 import { KeyCommandsRoot } from "../keys";
@@ -71,7 +72,10 @@ function RootStack() {
   // A message waiting out its undo delay goes now when the app leaves the screen (timers stop in the background).
   useEffect(() => {
     const sub = AppState.addEventListener("change", (s) => {
-      if (s === "background") outbox.flushAll();
+      if (s === "background") void withBackgroundTime("ember-mail.outbox", async () => {
+        outbox.flushAll();
+        await emberClient.flushStorage();
+      }).catch(() => {});
     });
     return () => sub.remove();
   }, []);
@@ -81,6 +85,7 @@ function RootStack() {
       <Stack screenOptions={{ headerShown: false, ...header }}>
         <Stack.Protected guard={phase === "member"}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="saved-replies" options={{ ...list, headerShown: true }} />
           <Stack.Screen name="folder" options={{ ...list, headerShown: true }} />
           <Stack.Screen name="thread/[threadId]" options={{ ...list, headerShown: true, headerLargeTitleEnabled: false, title: "" }} />
           {/* The full composer: a form sheet with detents on iOS (pull down to half to read the conversation), the

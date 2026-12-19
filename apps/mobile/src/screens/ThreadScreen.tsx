@@ -19,6 +19,7 @@ import { api, type ThreadStatus } from "../api";
 import { Icons, Symbol, useToolbarIcon, type IconSpec } from "../components/icons";
 import { CollapsedMessage, ExpandedMessage } from "../components/message-item";
 import { ReplyFab } from "../components/native/reply-fab";
+import { useReadingThread } from "../push/usePush";
 import { QuickReply, threadDraft } from "../components/quick-reply";
 import { ConnectionBanner, EmptyState, IconButton, Loading, MenuButton, NativeButton, Separator, ThemedText } from "../components/ui";
 import type { MenuItem } from "../components/native";
@@ -44,7 +45,7 @@ import { TagChips } from "../components/tag-chips";
 import { describe, groupTagRuns, mergeTimeline, quiet, type TimelineItem } from "../model/activity";
 import { presenceLine } from "../model/presence";
 import { editPlan, scheduledOf } from "../model/schedule";
-import { takeScheduledForward } from "../model/scheduled-forwards";
+import { scheduledForward } from "../model/scheduled-forwards";
 import { useSnooze } from "../model/snooze";
 import { threadTags } from "../model/tags";
 import { useTagIndex } from "../model/threads";
@@ -109,6 +110,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   const focused = useIsFocused();
   const vm = useThread(threadId, { markOnOpen: focused && !preview });
   const thread = vm.thread;
+  useReadingThread(focused && !preview && thread ? threadId : null);
   const { locale, clock24 } = useI18n();
   const zone = deviceTimeZone();
   // Tags, the timeline, scheduled sends and who else is here: none of it in a peek.
@@ -355,21 +357,16 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
       .then((r) => notify(r.ok ? t("thread.sendCanceled") : t("thread.alreadySent")))
       .catch(() => notify(t("common.error")));
   };
-  // "Editar": cancel it (online, to know it did not go), then the composer opens with what it had.
+  // Opening an editor leaves the original pending. The send mutation swaps both jobs atomically.
   const editSend = async (m: Message, emailId: string) => {
     if (!thread) return;
-    try {
-      const r = await cancelM({ emailId });
-      if (!r.ok) return notify(t("thread.alreadySent"));
-    } catch {
-      return notify(t("common.error"));
-    }
     const files = forwardedFiles(m.attachments).map((a) => ({ file: a.file, filename: a.filename, contentType: a.contentType }));
     const addr = (a: { email: string; name?: string }) => (a.name ? `${a.name} <${a.email}>` : a.email);
     const others = vm.items.some((i) => i.message._id !== m._id);
     // A forward this device scheduled reopens as a forward of the same original (`editPlan`).
-    const plan = editPlan({ text: m.text, attachments: files }, { others, forward: others ? null : await takeScheduledForward(emailId), written: writtenText });
+    const plan = editPlan({ text: m.text, attachments: files }, { others, forward: others ? null : await scheduledForward(emailId), written: writtenText });
     const restore = keepUndoneCompose({
+      replaceEmailId: emailId,
       mailbox: thread.mailbox,
       ...(plan.as === "reply" ? { threadId } : {}),
       to: m.to.map(addr),
@@ -381,8 +378,6 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
     });
     if (plan.as === "reply") router.push({ pathname: "/compose", params: { threadId, mode: m.cc.length ? "all" : "reply", restore } });
     else {
-      // A new conversation canceled before it went is gone: it reopens as the forward it was, or as a new message.
-      host.leave();
       router.push({
         pathname: "/compose",
         params: plan.as === "forward" ? { forwardThread: plan.forwardThread, forwardMessage: plan.forwardMessage, restore } : { mailbox: thread.mailbox, restore },
