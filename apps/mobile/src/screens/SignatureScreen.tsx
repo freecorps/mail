@@ -8,7 +8,9 @@ import { FieldGroup, Switch, Text, TextInput } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
 import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
 import { Stack, useIsFocused } from "expo-router";
-import { useEffect, useMemo, useRef } from "react";
+import { editableFormat, formattedBody } from "@freecorps/mail-email-html/compose";
+import { notify } from "../model/undo";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { api, type Signature } from "../api";
 import { suggestedSignature } from "../model/compose";
@@ -32,12 +34,17 @@ export function SignatureScreen() {
   // One autosave per signature (the default's key is ""), kept here so turning a signature off can drop what is waiting.
   const mutations = useRef({ set, del });
   mutations.current = { set, del };
+  const formats = useRef(new Map<string,boolean>());
   const savers = useRef(new Map<string, SignatureSaver>());
   const saverFor = (mailbox: string | null): SignatureSaver => {
     const key = mailbox ?? "";
     let s = savers.current.get(key);
     if (!s) {
-      s = createSignatureSaver({ save: (text) => mutations.current.set({ mailbox, text, plainOnly: true }), remove: () => mutations.current.del({ mailbox, plainOnly: true }) });
+      const report = () => notify(t("common.error"));
+      s = createSignatureSaver({
+        save: (text) => mutations.current.set({ mailbox, text, mobileEditor: true, ...(formats.current.get(key) ? { html: formattedBody(text) } : {}) }).catch(report),
+        remove: () => mutations.current.del({ mailbox, mobileEditor: true }).catch(report),
+      });
       savers.current.set(key, s);
     }
     return s;
@@ -62,9 +69,12 @@ export function SignatureScreen() {
 
   const turn = (mailbox: string | null, on: boolean, start: string) => {
     haptics.selection();
-    if (!on) saverFor(mailbox).cancel();
+    if (!on) {
+      saverFor(mailbox).cancel();
+      formats.current.delete(mailbox ?? "");
+    }
     if (on) void set({ mailbox, plainOnly: true, text: start || "—" }).catch(() => {});
-    else void del({ mailbox }).catch(() => {});
+    else void del({ mailbox, mobileEditor: true }).catch(() => notify(t("common.error")));
   };
 
   return (
@@ -73,8 +83,8 @@ export function SignatureScreen() {
       <BrandHost style={{ flex: 1 }}>
         <FieldGroup>
           <FieldGroup.Section title={t("signature.default")}>
-            <Switch label={t("signature.use")} value={!!fallback} onValueChange={(on) => turn(null, on, suggestedSignature(name, mailboxes.length === 1 ? mailboxes[0] : null))} />
-            {fallback ? <Editor signature={fallback} saver={saverFor(null)} /> : null}
+            <Switch label={t("signature.use")} value={!!fallback} disabled={!!fallback?.html && !editableFormat(fallback.text, fallback.html)} onValueChange={(on) => turn(null, on, suggestedSignature(name, mailboxes.length === 1 ? mailboxes[0] : null))} />
+            {fallback ? <Editor key={fallback._id} signature={fallback} formats={formats.current} saver={saverFor(null)} /> : null}
             <FieldGroup.SectionFooter>
               <Text textStyle={{ color: c.secondaryText }}>{t("signature.footer")}</Text>
             </FieldGroup.SectionFooter>
@@ -83,9 +93,9 @@ export function SignatureScreen() {
             const own = byBox.get(b.name) ?? null;
             return (
               <FieldGroup.Section key={b.name} title={b.displayName || b.address}>
-                <Switch label={t("signature.custom")} value={!!own} onValueChange={(on) => turn(b.name, on, own?.text ?? suggestedSignature(name, b))} />
+                <Switch label={t("signature.custom")} value={!!own} disabled={!!own?.html && !editableFormat(own.text, own.html)} onValueChange={(on) => turn(b.name, on, own?.text ?? suggestedSignature(name, b))} />
                 {own ? (
-                  <Editor signature={own} saver={saverFor(b.name)} />
+                  <Editor key={own._id} signature={own} formats={formats.current} saver={saverFor(b.name)} />
                 ) : (
                   <Text textStyle={{ color: c.secondaryText }}>{fallback ? t("signature.usesDefault") : t("signature.none")}</Text>
                 )}
@@ -102,24 +112,36 @@ export function SignatureScreen() {
 }
 
 /** A signature's text, saved 700 ms after typing stops (`SignatureSaver`). */
-function Editor({ signature, saver }: { signature: Signature; saver: SignatureSaver }) {
+function Editor({ signature, saver, formats }: { signature: Signature; saver: SignatureSaver; formats: Map<string,boolean> }) {
   const { t } = useI18n();
   // The field keeps what is typed; a save from elsewhere replaces it only when the field remounts.
   const initial = useMemo(() => signature.text, [signature._id]);
-  if (signature.html) return <>
+  const [markdown, setMarkdown] = useState(() => editableFormat(signature.text, signature.html));
+  const text = useRef(initial);
+  const edit = (value: string, enabled: boolean) => {
+    text.current = value;
+    formats.set(signature.mailbox ?? "", enabled);
+    saver.edit(value);
+  };
+  if (signature.html && !editableFormat(signature.text, signature.html)) return <>
     <Text>{signature.text}</Text>
     <Text>{t("signature.rich")}</Text>
   </>;
-  return (
+  return <>
+    <Switch label={t("compose.markdown")} value={markdown} onValueChange={(enabled) => {
+      setMarkdown(enabled);
+      edit(text.current, enabled);
+    }} />
+    {markdown ? <Text>{t("compose.syntax")}</Text> : null}
     <TextInput
       multiline
       numberOfLines={4}
       defaultValue={initial}
       placeholder={t("signature.placeholder")}
       accessibilityLabel={t("signature.placeholder")}
-      onChangeText={saver.edit}
+      onChangeText={(value) => edit(value, markdown)}
     />
-  );
+  </>;
 }
 
 function Offline() {

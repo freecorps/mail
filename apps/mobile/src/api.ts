@@ -63,7 +63,7 @@ export interface Presence {
 
 /** What every send takes from the composer (apps/api `composerArgs`). */
 export type ComposerArgs = {
-  /** Composer HTML; `text` stays the plain part. The app writes plain text, so it sends none (Ember renders it). */
+  /** Composer HTML; `text` stays the plain part. Optional on formatted messages. */
   bodyHtml?: string;
   /** false: no signature on this message (default: the member's effective signature for the mailbox). */
   signature?: boolean;
@@ -71,7 +71,7 @@ export type ComposerArgs = {
   draftId?: string;
   /** This send's id (`newRequestId`): every retry of it carries the same one, so the server sends it once. */
   requestId?: string;
-  /** Send at this time (ms, at most 366 days ahead) instead of now. Refused when files would go as links (> 10 MB). */
+  /** Send at this time (ms, at most 366 days ahead) instead of now. Up to 6 days ahead for downloaded links. */
   sendAt?: number;
   replaceEmailId?: string;
   /** Blind copies (at most 50): in the envelope only. */
@@ -206,8 +206,8 @@ export const api = {
     >("inbox:compose"),
     signatures: q<"query", Record<string, never>, Signature[]>("inbox:signatures"),
     signature: q<"query", { mailbox: string }, { text: string; html: string | null; from: string | null } | null>("inbox:signature"),
-    setSignature: q<"mutation", { plainOnly?: boolean; mailbox?: string | null; text: string; html?: string }, string>("inbox:setSignature"),
-    deleteSignature: q<"mutation", { plainOnly?: boolean; mailbox?: string | null }, boolean>("inbox:deleteSignature"),
+    setSignature: q<"mutation", { mobileEditor?: boolean; plainOnly?: boolean; mailbox?: string | null; text: string; html?: string }, string>("inbox:setSignature"),
+    deleteSignature: q<"mutation", { mobileEditor?: boolean; plainOnly?: boolean; mailbox?: string | null }, boolean>("inbox:deleteSignature"),
     drafts: q<"query", { threadId?: string }, Draft[]>("inbox:drafts"),
     saveDraft: q<"mutation", SaveDraftArgs, { id: string; updatedAt: number }>("inbox:saveDraft"),
     deleteDraft: q<"mutation", { id: string }, boolean>("inbox:deleteDraft"),

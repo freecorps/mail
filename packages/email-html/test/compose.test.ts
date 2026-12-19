@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COMPOSER_LIMITS, fillSavedReply, firstName, SAVED_REPLY_VARIABLES } from "../src/compose.ts";
+import { formattedBody, editableFormat, COMPOSER_LIMITS, fillSavedReply, firstName, SAVED_REPLY_VARIABLES } from "../src/compose.ts";
 
 const vars = { nome: "Marina Costa", email: "marina@user.test", caixa: "Suporte", agente: "Bia", numero: 42 };
 
@@ -34,5 +34,21 @@ describe("fillSavedReply", () => {
   it("documents the variable set and the limits the API enforces", () => {
     expect(SAVED_REPLY_VARIABLES).toEqual(["nome", "primeiro_nome", "email", "caixa", "agente", "numero"]);
     expect(COMPOSER_LIMITS).toMatchObject({ body: 200_000, signatureText: 5_000, signatureHtml: 20_000, title: 200 });
+  });
+});
+
+describe("mobile formatting", () => {
+  it("keeps line breaks and closes contiguous lists", () => {
+    const raw = "**Oi** _Ana_\n\n- um\n- dois\nFim";
+    const html = formattedBody(raw);
+    expect(html).toBe("<p><strong>Oi</strong> <em>Ana</em></p><p><br></p><ul><li>um</li><li>dois</li></ul><p>Fim</p>");
+    expect(editableFormat(raw, html)).toBe(true);
+    expect(editableFormat(raw, "<p>Original da web</p>")).toBe(false);
+  });
+  it("escapes HTML and introduces links only for absolute HTTPS addresses without credentials", () => {
+    expect(formattedBody("[A&B](https://example.org/?x=1&y=2)")).toContain('<a href="https://example.org/?x=1&amp;y=2">A&amp;B</a>');
+    const html = formattedBody('**<img src=x>** [a](javascript:test) [b](https://aa@host.test) [c](http://host.test) a_b_c');
+    expect(html).not.toMatch(/<(img|a |em>)/);
+    expect(html).toContain("&lt;img src=x&gt;");
   });
 });

@@ -10,6 +10,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { toFileId, toThreadId } from "./ids.ts";
 import { escapeHtml, type EmailComponentApi } from "@freecorps/ember-email";
+import { editableFormat } from "@freecorps/mail-email-html/compose";
 import { Audit } from "@freecorps/ember-audit";
 import { PushNotifications } from "@freecorps/ember-push";
 import { canSee, canSeeWith, ownerOf, owners, type Member } from "./access.ts";
@@ -1088,7 +1089,7 @@ export const signature = query({
  * Ember when sent). Returns the signature's id.
  */
 export const setSignature = mutation({
-  args: { mailbox: optionalMailbox, text: v.string(), html: v.optional(v.string()), plainOnly: v.optional(v.boolean()) },
+  args: { mailbox: optionalMailbox, text: v.string(), html: v.optional(v.string()), plainOnly: v.optional(v.boolean()), mobileEditor: v.optional(v.boolean()) },
   handler: (ctx, a) => {
     const m = a.mailbox ? allowed(ctx, a.mailbox) : member(ctx);
     checkSignature(a.text, a.html);
@@ -1096,7 +1097,7 @@ export const setSignature = mutation({
     const doc = { userId: m.userId, ...(mailbox ? { mailbox } : {}), text: a.text, ...(a.html !== undefined && a.html.trim() ? { html: a.html } : {}), updatedAt: ctx.now };
     const prev = signaturesOf(ctx.db, m.userId).find((s) => s.mailbox === mailbox);
     if (!prev) return ctx.db.insert("signatures", doc);
-    if (prev.html && a.plainOnly) throw new Error("signature now has formatting");
+    if (prev.html && (a.plainOnly || (a.mobileEditor && !editableFormat(prev.text, prev.html)))) throw new Error("signature now has formatting");
     ctx.db.replace(prev._id, doc);
     return prev._id;
   },
@@ -1104,11 +1105,11 @@ export const setSignature = mutation({
 
 /** Deletes the member's signature for `mailbox` (or their default): true when there was one. */
 export const deleteSignature = mutation({
-  args: { mailbox: optionalMailbox, plainOnly: v.optional(v.boolean()) },
+  args: { mailbox: optionalMailbox, plainOnly: v.optional(v.boolean()), mobileEditor: v.optional(v.boolean()) },
   handler: (ctx, a) => {
     const m = member(ctx);
     const prev = signaturesOf(ctx.db, m.userId).find((s) => s.mailbox === (a.mailbox ?? undefined));
-    if (prev?.html && a.plainOnly) throw new Error("signature now has formatting");
+    if (prev?.html && (a.plainOnly || (a.mobileEditor && !editableFormat(prev.text, prev.html)))) throw new Error("signature now has formatting");
     if (prev) ctx.db.delete(prev._id);
     return !!prev;
   },
