@@ -4,6 +4,8 @@
 // tooltips. Collapsing is instant: `[` toggles it, and keyboard actions are never animated.
 import { FOLDERS, type MailFolder } from "@freecorps/mail-core";
 import {
+  Star,
+  Pin,
   FilePen,
   CalendarClock,
   UserRoundMinus,
@@ -66,7 +68,15 @@ export interface SidebarProps {
   onToggleCollapsed?: () => void;
 }
 
-const folderIcons = { drafts: FilePen, scheduled: CalendarClock, unassigned: UserRoundMinus, sent: Send, spam: ShieldAlert };
+const folderIcons = {
+  starred: Star,
+  pinned: Pin,
+  drafts: FilePen,
+  scheduled: CalendarClock,
+  unassigned: UserRoundMinus,
+  sent: Send,
+  spam: ShieldAlert,
+};
 export function Sidebar(p: SidebarProps) {
   return p.collapsed ? <Rail {...p} /> : <Full {...p} />;
 }

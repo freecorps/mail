@@ -292,6 +292,7 @@ export const removeMember = mutation({
     if (own) throw new Error(`they own the personal mailbox ${own.mailbox}`);
     const m = ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", a.userId)).first();
     if (m) ctx.db.delete(m._id);
+    for (const b of ctx.db.query("bookmarks").withIndex("by_user_kind", (q) => q.eq("userId", a.userId)).collect()) ctx.db.delete(b._id);
     for (const pref of ctx.db.query("notificationPrefs").withIndex("by_user", (q) => q.eq("userId", a.userId)).collect()) ctx.db.delete(pref._id);
     const push = new PushNotifications(components.push);
     for (const device of push.devices(ctx, a.userId)) push.unregister(ctx, device.token);

@@ -426,6 +426,16 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   const readIcon = useToolbarIcon(Icons.markRead, tint);
   const unreadIcon = useToolbarIcon(Icons.markUnread, tint);
   const linkIcon = useToolbarIcon(Icons.link, tint);
+  const starIcon = useToolbarIcon(Icons.starred, tint);
+  const pinIcon = useToolbarIcon(Icons.pinned, tint);
+  const changeMark = useMutation(api.inbox.setMark);
+  const marks = (["starred", "pinned"] as const).map((key) => {
+    const active = vm.marks.includes(key);
+    return {
+      key, icon: Icons[key], label: key === "pinned" ? t(active ? "thread.unpin" : "thread.pin") : t(active ? "thread.unstar" : "thread.star"),
+      onPress: () => void changeMark({ threadId, kind: key, enabled: !active }).catch(() => notify(t("common.error"))),
+    };
+  });
   const trashIcon = useToolbarIcon(Icons.trash, tint);
   const tagIcon = useToolbarIcon(Icons.tag, tint);
   const snoozeIcon = useToolbarIcon(Icons.snooze, tint);
@@ -465,6 +475,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
           ? [{ key: "sender", label: t("thread.sender"), icon: Icons.block, onPress: () => {}, submenu: senderItems.map((x) => ({ key: x.key, label: x.label, icon: x.icon, ...(x.destructive ? { destructive: true } : {}), ...(x.disabled ? { disabled: true } : {}), onPress: () => runSender(x.entry) })) }]
           : []),
         { key: "activity", label: t("thread.activity"), icon: Icons.activity, onPress: openActivity },
+        ...marks,
         { key: "link", label: t("thread.copyLink"), icon: Icons.link, onPress: copyLink },
         ...(canDelete ? [{ key: "delete", label: t("thread.delete"), icon: Icons.trash, destructive: true, onPress: confirmDelete }] : []),
       ]
@@ -561,6 +572,11 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
             <Stack.Toolbar.MenuAction icon={activityIcon} onPress={openActivity}>
               {t("thread.activity")}
             </Stack.Toolbar.MenuAction>
+            {marks.map((mark) => (
+              <Stack.Toolbar.MenuAction key={mark.key} icon={mark.key === "starred" ? starIcon : pinIcon} onPress={mark.onPress}>
+                {mark.label}
+              </Stack.Toolbar.MenuAction>
+            ))}
             <Stack.Toolbar.MenuAction icon={linkIcon} onPress={copyLink}>
               {t("thread.copyLink")}
             </Stack.Toolbar.MenuAction>

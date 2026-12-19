@@ -32,6 +32,8 @@ import {
   Forward,
   Mail,
   MailOpen,
+  Star,
+  Pin,
   Printer,
   PanelRight,
   ShieldAlert,
@@ -127,6 +129,12 @@ export function ThreadView({
   useOwnPresence(threadId, replying, shared);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [allTags, setAllTags] = useState(false);
+  const changeMark = useMutation(api.inbox.setMark);
+  const star = vm.marks.includes("starred");
+  const pin = vm.marks.includes("pinned");
+  const toggleMark = (kind: "starred" | "pinned") => {
+    void changeMark({ threadId, kind, enabled: !vm.marks.includes(kind) }).catch(() => toast.error(t("common.error")));
+  };
   const cancelM = useMutation(api.inbox.cancelScheduled);
   // Per scheduled email: canceling one never holds up another.
   const cancels = useInFlight();
@@ -352,6 +360,14 @@ export function ThreadView({
               >
                 {th.subject.trim() || t("thread.noSubject")}
               </h2>
+              <div className="flex shrink-0 items-center">
+                <Action label={t(star ? "thread.unstar" : "thread.star")} pressed={star} onClick={() => toggleMark("starred")}>
+                  <Star fill={star ? "currentColor" : "none"} />
+                </Action>
+                <Action label={t(pin ? "thread.unpin" : "thread.pin")} pressed={pin} onClick={() => toggleMark("pinned")}>
+                  <Pin fill={pin ? "currentColor" : "none"} />
+                </Action>
+              </div>
               {/* Phones: the actions move up into the Voltar bar (its right side is empty), so the subject gets the width.
                   `bottom` is relative to the pane under that bar: its 6px padding and 1px border. */}
               <div className="-mr-1.5 flex shrink-0 items-center max-sm:absolute max-sm:right-2 max-sm:bottom-[calc(100%+7px)] max-sm:mr-0">
