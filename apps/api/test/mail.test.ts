@@ -1185,6 +1185,9 @@ describe("mail app", () => {
     expect((await q("inbox:signature", { mailbox: "cs" }, "cia")).value).toEqual({ text: "Cia\nEquipe", html: null, from: null });
     expect((await q("inbox:signature", { mailbox: "cia" }, "cia")).value).toEqual({ text: "Cia (pessoal)", html: "<p><b>Cia</b> pessoal</p>", from: "cia" });
     // Saving again replaces (one per mailbox, one default).
+    // A plain-text mobile autosave or blur queued before a web edit cannot erase the formatted signature.
+    expect((await mu("inbox:setSignature", { mailbox: "cia", text: "Old", plainOnly: true }, "cia")).error.message).toMatch(/formatting/);
+    expect((await mu("inbox:deleteSignature", { mailbox: "cia", plainOnly: true }, "cia")).error.message).toMatch(/formatting/);
     expect((await mu("inbox:setSignature", { mailbox: null, text: "Cia · Suporte" }, "cia")).error ?? null).toBeNull();
     const mine = (await q("inbox:signatures", {}, "cia")).value as any[];
     expect(mine.map((s) => [s.mailbox ?? null, s.text]).sort()).toEqual([[null, "Cia · Suporte"], ["cia", "Cia (pessoal)"]]);
@@ -1505,6 +1508,32 @@ describe("mail app", () => {
     expect(await refused("query","inbox:searchPage",{query,after:{mailbox:"eb",cursor:null,snoozed:false}},"edu")).toMatch(/not found/);
     await mu("inbox:deleteTag", { tagId:tag }, "eva");
   });
+
+  it("walks active and snoozed ranges once, crosses mailboxes and rejects invalid dates", async () => {
+    await stateSetup();
+    const ids = [await threadIn("eb", "Walk other box"), await threadIn("ea", "Walk snoozed")];
+    await mu("inbox:snooze", { threadId: ids[1], until: Date.now() + 3600000 }, "eva");
+    try {
+      for (let i = 0; i < 3; i++) ids.push(await threadIn("ea", "Walk active " + i));
+      const walk = async (args: {query:string; contact?: string}) => {
+        const found: string[] = [];
+        let after;
+        for (let i = 0; i < 10; i++) {
+          const page = await q("inbox:searchPage", { ...args, limit: 2, ...(after ? {after} : {}) }, "eva");
+          for (const hit of page.page) if (ids.includes(hit.threadId)) found.push(hit.threadId);
+          after = page.after;
+          if (!after) { expect(i).toBeGreaterThan(0); return found.sort(); }
+        }
+        throw new Error("search cursor did not terminate");
+      };
+      expect(await walk({ query:"walk from:rita@user.test" })).toEqual([...ids].sort());
+      expect(await walk({ query:"", contact:"RITA@user.test" })).toEqual([...ids].sort());
+      expect(await walk({ query:"", contact:"another@user.test" })).toEqual([]);
+      expect(await refused("query", "inbox:searchPage", {query:"before:2026-02-30"}, "eva")).toMatch(/invalid search date/);
+    } finally {
+      for (const threadId of ids) await mu("inbox:deleteThread", {threadId}, "root-1");
+    }
+  }, 30000);
 
   it("continues a merged global folder across mailboxes without losing the tail of a partially consumed range", async () => {
     await stateSetup();
