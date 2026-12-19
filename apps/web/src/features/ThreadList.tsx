@@ -1,6 +1,7 @@
 // The thread list: a virtualized column of rows under sticky date headers, with hover actions, multi-select and a
 // bulk bar, and the next page loading as the end comes into view.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
+import { ContextMenu } from "radix-ui";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import {
   Ellipsis,
@@ -105,6 +106,7 @@ export function ThreadList({ searchRef, ...p }: ThreadListProps) {
   const { density } = usePrefs();
   const scroller = useRef<HTMLDivElement>(null);
   const actions = useThreadActions();
+  const { unsnooze } = useSnooze();
   const tagIndex = useTagIndex();
 
   const items = useMemo(() => listItems(p.rows, { grouped: p.dated, now, locale }), [p.rows, p.dated, now, locale]);
@@ -146,7 +148,7 @@ export function ThreadList({ searchRef, ...p }: ThreadListProps) {
     // A cursor that survives into the new list is not a move: the list stays at its top.
     followed.current = p.cursorId;
     if (scroller.current) scroller.current.scrollTop = 0;
-  }, [place]);
+  }, [place, p.cursorId]);
 
   // Keep the keyboard cursor in view when it moves (no smooth scroll: j/k is repeated many times a minute). Only then:
   // the list changing under it (pages, new mail, the minute tick) must not pull the scroll back to it.
@@ -239,6 +241,7 @@ export function ThreadList({ searchRef, ...p }: ThreadListProps) {
                       mailboxName={p.mailboxNames ? (p.mailboxNames[it.row.mailbox] ?? it.row.mailbox) : null}
                       personal={p.personal.has(it.row.mailbox)}
                       tagIndex={tagIndex}
+                      unsnooze={unsnooze}
                       onOpen={p.onOpen}
                       onSelect={p.onSelect}
                       actions={actions}
@@ -368,6 +371,7 @@ type Actions = ReturnType<typeof useThreadActions>;
  */
 const Row = memo(function Row({
   row: r,
+  unsnooze,
   now,
   dated,
   open,
@@ -383,6 +387,7 @@ const Row = memo(function Row({
   actions,
 }: {
   row: ThreadRow;
+  unsnooze: ReturnType<typeof useSnooze>["unsnooze"];
   /** Tags by id (stable until a tag changes, so the memo holds). */
   tagIndex: ReadonlyMap<string, TagDoc>;
   now: number;
@@ -405,7 +410,7 @@ const Row = memo(function Row({
   const archived = r.status === "closed";
   const tags = threadTags(r.tags, tagIndex);
   const snoozed = r.snoozedUntil ?? null;
-  const snoozer = useSnooze();
+  const itemClass = "flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-ui outline-none focus:bg-accent [&_svg]:size-4";
   const snoozeTarget = [snoozeTargetOf(r)];
   return (
     <div
@@ -446,77 +451,112 @@ const Row = memo(function Row({
           {checked && <Check className="size-3" strokeWidth={2.5} />}
         </span>
       </button>
-      <button
-        id={rowDomId(r.threadId)}
-        type="button"
-        aria-current={open ? "true" : undefined}
-        onClick={(e) => {
-          if (e.shiftKey) onSelect(r.threadId, "range");
-          else if (e.metaKey || e.ctrlKey) onSelect(r.threadId, "toggle");
-          else onOpen(r.threadId);
-        }}
-        className="min-w-0 flex-1 rounded-md text-left outline-none after:absolute after:inset-0 after:rounded-md after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
-      >
-        {/* While the hover actions show (they sit over the time), the name fades out under them instead of running
+      <ContextMenu.Root>
+        <ContextMenu.Trigger asChild disabled={r.pending}>
+          <button
+            id={rowDomId(r.threadId)}
+            type="button"
+            aria-current={open ? "true" : undefined}
+            onClick={(e) => {
+              if (e.shiftKey) onSelect(r.threadId, "range");
+              else if (e.metaKey || e.ctrlKey) onSelect(r.threadId, "toggle");
+              else onOpen(r.threadId);
+            }}
+            className="min-w-0 flex-1 rounded-md text-left outline-none after:absolute after:inset-0 after:rounded-md after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+          >
+            {/* While the hover actions show (they sit over the time), the name fades out under them instead of running
             beneath the icons. */}
-        <span className="flex items-baseline gap-2 group-hover/row:mask-(--under-actions) group-has-[:focus-visible]/row:mask-(--under-actions) group-has-[[aria-expanded=true]]/row:mask-(--under-actions) [--under-actions:linear-gradient(to_left,transparent_6.75rem,#000_7.75rem)]">
-          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-            <span
-              dir="auto"
-              className={cn("min-w-0 truncate text-sm", r.unread ? "font-semibold text-foreground" : "font-medium text-foreground/85")}
+            <span className="flex items-baseline gap-2 group-hover/row:mask-(--under-actions) group-has-[:focus-visible]/row:mask-(--under-actions) group-has-[[aria-expanded=true]]/row:mask-(--under-actions) [--under-actions:linear-gradient(to_left,transparent_6.75rem,#000_7.75rem)]">
+              <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                <span
+                  dir="auto"
+                  className={cn("min-w-0 truncate text-sm", r.unread ? "font-semibold text-foreground" : "font-medium text-foreground/85")}
+                >
+                  {r.title}
+                </span>
+                {mailboxName && <span className="max-w-[35%] shrink-0 truncate text-xs text-muted-foreground">{mailboxName}</span>}
+              </span>
+              <span className="flex shrink-0 items-center gap-1.5 self-center group-hover/row:invisible group-has-[:focus-visible]/row:invisible group-has-[[aria-expanded=true]]/row:invisible">
+                {StatusIcon && (
+                  <span className={cn("inline-flex", STATUS_TONE[r.status!])} title={t(`status.${r.status!}`)}>
+                    <StatusIcon className="size-3.5" aria-hidden="true" />
+                    <span className="sr-only">{t(`status.${r.status!}`)}</span>
+                  </span>
+                )}
+                {r.assigneeName && !personal && (
+                  <span className="inline-flex" title={t("list.assignedTo", { name: r.assigneeName })}>
+                    <Avatar name={r.assigneeName} className="size-4" />
+                    <span className="sr-only">{t("list.assignedTo", { name: r.assigneeName })}</span>
+                  </span>
+                )}
+                {snoozed ? (
+                  // In "Adiadas": when it comes back, not when it last moved.
+                  <time
+                    className="inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums"
+                    dateTime={new Date(snoozed).toISOString()}
+                    title={t("snooze.rowA11y", { when: formatAtShort(snoozed, now, locale) })}
+                  >
+                    <AlarmClock className="size-3" aria-hidden="true" />
+                    <span className="sr-only">{t("snooze.rowA11y", { when: "" })}</span>
+                    {formatAtShort(snoozed, now, locale)}
+                  </time>
+                ) : (
+                  <time className="text-xs text-muted-foreground tabular-nums" dateTime={new Date(r.at).toISOString()}>
+                    {dated ? formatRowTime(r.at, now, locale) : formatWhen(r.at, now, locale)}
+                  </time>
+                )}
+              </span>
+            </span>
+            {/* Tags sit on the preview line (the subject keeps its room); compact rows have none, so they move up. */}
+            <span className="mt-0.5 flex min-w-0 items-center gap-2">
+              <span className={cn("min-w-0 flex-1 truncate text-ui", r.unread ? "text-foreground" : "text-foreground/75")}>
+                {r.unread && <span className="sr-only">{t("threads.unread")}: </span>}
+                {r.subject.trim() || t("thread.noSubject")}
+              </span>
+              {tags.length > 0 && <TagChips tags={tags} max={2} className="hidden max-w-[40%] shrink-0 compact:flex" />}
+            </span>
+            {(r.snippet || tags.length > 0) && (
+              <span className="mt-0.5 flex min-w-0 items-center gap-2 compact:hidden">
+                <span dir="auto" className="line-clamp-1 min-w-0 flex-1 text-left text-ui text-muted-foreground">
+                  {r.snippet}
+                </span>
+                {tags.length > 0 && <TagChips tags={tags} max={3} className="max-w-[65%] shrink-0" />}
+              </span>
+            )}
+          </button>
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content className="z-50 min-w-48 rounded-lg border bg-popover p-1 text-popover-foreground shadow-raised">
+            <ContextMenu.Item className={itemClass} onSelect={() => actions.toggleRead(target)}>
+              {r.unread ? <MailOpen /> : <Mail />}
+              {r.unread ? t("thread.markRead") : t("thread.markUnread")}
+            </ContextMenu.Item>
+            <ContextMenu.Item className={itemClass} onSelect={() => actions.archive(target)}>
+              {archived ? <ArchiveRestore /> : <Archive />}
+              {archived ? t("thread.unarchive") : t("thread.archive")}
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              className={itemClass}
+              onSelect={() => (snoozed ? unsnooze(r.threadId, snoozed) : openPicker({ kind: "snooze", targets: snoozeTarget }))}
             >
-              {r.title}
-            </span>
-            {mailboxName && <span className="max-w-[35%] shrink-0 truncate text-xs text-muted-foreground">{mailboxName}</span>}
-          </span>
-          <span className="flex shrink-0 items-center gap-1.5 self-center group-hover/row:invisible group-has-[:focus-visible]/row:invisible group-has-[[aria-expanded=true]]/row:invisible">
-            {StatusIcon && (
-              <span className={cn("inline-flex", STATUS_TONE[r.status!])} title={t(`status.${r.status!}`)}>
-                <StatusIcon className="size-3.5" aria-hidden="true" />
-                <span className="sr-only">{t(`status.${r.status!}`)}</span>
-              </span>
-            )}
-            {r.assigneeName && !personal && (
-              <span className="inline-flex" title={t("list.assignedTo", { name: r.assigneeName })}>
-                <Avatar name={r.assigneeName} className="size-4" />
-                <span className="sr-only">{t("list.assignedTo", { name: r.assigneeName })}</span>
-              </span>
-            )}
-            {snoozed ? (
-              // In "Adiadas": when it comes back, not when it last moved.
-              <time
-                className="inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums"
-                dateTime={new Date(snoozed).toISOString()}
-                title={t("snooze.rowA11y", { when: formatAtShort(snoozed, now, locale) })}
-              >
-                <AlarmClock className="size-3" aria-hidden="true" />
-                <span className="sr-only">{t("snooze.rowA11y", { when: "" })}</span>
-                {formatAtShort(snoozed, now, locale)}
-              </time>
-            ) : (
-              <time className="text-xs text-muted-foreground tabular-nums" dateTime={new Date(r.at).toISOString()}>
-                {dated ? formatRowTime(r.at, now, locale) : formatWhen(r.at, now, locale)}
-              </time>
-            )}
-          </span>
-        </span>
-        {/* Tags sit on the preview line (the subject keeps its room); compact rows have none, so they move up. */}
-        <span className="mt-0.5 flex min-w-0 items-center gap-2">
-          <span className={cn("min-w-0 flex-1 truncate text-ui", r.unread ? "text-foreground" : "text-foreground/75")}>
-            {r.unread && <span className="sr-only">{t("threads.unread")}: </span>}
-            {r.subject.trim() || t("thread.noSubject")}
-          </span>
-          {tags.length > 0 && <TagChips tags={tags} max={2} className="hidden max-w-[40%] shrink-0 compact:flex" />}
-        </span>
-        {(r.snippet || tags.length > 0) && (
-          <span className="mt-0.5 flex min-w-0 items-center gap-2 compact:hidden">
-            <span dir="auto" className="line-clamp-1 min-w-0 flex-1 text-left text-ui text-muted-foreground">
-              {r.snippet}
-            </span>
-            {tags.length > 0 && <TagChips tags={tags} max={3} className="max-w-[65%] shrink-0" />}
-          </span>
-        )}
-      </button>
+              <AlarmClock />
+              {snoozed ? t("snooze.resume") : t("snooze.action")}
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              className={itemClass}
+              onSelect={() => openPicker({ kind: "tags", targets: [{ threadId: r.threadId, mailbox: r.mailbox, tags: r.tags ?? [] }] })}
+            >
+              <Tags />
+              {t("tags.title")}
+            </ContextMenu.Item>
+            <ContextMenu.Separator className="my-1 h-px bg-border" />
+            <ContextMenu.Item className={itemClass} onSelect={() => actions.spam(target)}>
+              {r.status === "spam" ? <ShieldCheck /> : <ShieldAlert />}
+              {r.status === "spam" ? t("spam.notSpam") : t("spam.mark")}
+            </ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
       {/* Hover actions, in the time's place (none on a row the server has not confirmed yet), snooze first. A pointer affordance: hidden, they take no taps (a tap there opens the row), and they
           show for a hovering pointer (`group-hover` only applies where the device can hover), keyboard focus in the row
           (focus-visible, not the focus a tap leaves), or their open menu (`aria-expanded`: the tooltip around the trigger
@@ -541,7 +581,7 @@ const Row = memo(function Row({
               <TooltipContent>{t("snooze.action")}</TooltipContent>
             </Tooltip>
             <DropdownMenuContent align="end" className="w-64">
-              <SnoozeItems targets={snoozeTarget} onResume={snoozed ? () => snoozer.unsnooze(r.threadId, snoozed) : undefined} />
+              <SnoozeItems targets={snoozeTarget} onResume={snoozed ? () => unsnooze(r.threadId, snoozed) : undefined} />
             </DropdownMenuContent>
           </DropdownMenu>
           <QuickAction label={archived ? t("thread.unarchive") : t("thread.archive")} onClick={() => actions.archive(target)}>
