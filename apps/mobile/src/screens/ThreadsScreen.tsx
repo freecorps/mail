@@ -16,6 +16,7 @@ import Animated, { FadeIn, FadeOut, LinearTransition } from "react-native-reanim
 import { api, INBOX_VIEWS, type InboxView, type Tag, type ThreadStatus } from "../api";
 import { Icons, Symbol, useToolbarIcon } from "../components/icons";
 import { SwipeGroupProvider, SwipeRow, useSwipeGroup, type SwipeAction } from "../components/swipe-row";
+import { TodayPane } from "../components/today-pane";
 import { SplitLayout } from "../components/split-layout";
 import { SkeletonRows, textInset, ThreadRowContent } from "../components/thread-row";
 import { ConnectionBanner, EmptyState, ListActions, ListFilters, NativeButton, RowMenu, Separator, ThemedText } from "../components/ui";
@@ -417,7 +418,13 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
       <SplitLayout
         split={split}
         listWidth={layout.split ? layout.listWidth : 0}
-        detail={current ? <ThreadPane threadId={current} host={paneHost} /> : <EmptyState icon={Icons.mail} title={t("split.empty")} />}
+        detail={current ? <ThreadPane threadId={current} host={paneHost} /> : focused && !editing && !vm.searching && !searchOnly ? (
+          <TodayPane onOpen={(id) => {
+            acted.current.clear();
+            where.current = null;
+            setCurrent(id);
+          }} />
+        ) : <EmptyState icon={Icons.mail} title={t("split.empty")} />}
       >
       <Animated.FlatList
         ref={listRef as never}

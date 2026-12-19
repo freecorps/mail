@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./forward": "./src/forward.ts",
     "./spam-why": "./src/spam-why.ts",
+    "./today": "./src/today.ts",
     "./inbox": "./src/inbox.ts",
     "./optimistic": "./src/optimistic.ts",
     "./outbox": "./src/outbox.ts",
