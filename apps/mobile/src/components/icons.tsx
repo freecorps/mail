@@ -61,6 +61,7 @@ export const Icons = {
   search: icon("magnifyingglass", "search"),
   empty: icon("tray", "inbox"),
   lock: icon("lock", "lock"),
+  camera: icon("camera", "photo_camera"),
   image: icon("photo", "image"),
   pdf: icon("doc.richtext", "description"),
   zip: icon("doc.zipper", "folder_zip"),

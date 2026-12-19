@@ -31,6 +31,7 @@ import { haptics } from "../lib/haptics";
 import { formatLater, laterChoices } from "../lib/when";
 import { deviceTimeZone } from "../prefs";
 import { usePresence } from "../presence";
+import { AttachmentMenu } from "./AttachmentMenu";
 import { UploadStrip } from "./Uploads";
 
 const MODE_ICON: Record<ReplyMode, IconSpec> = { reply: Icons.reply, all: Icons.replyAll, note: Icons.note };
@@ -113,17 +114,6 @@ export function QuickReply({
     const id = setTimeout(() => input.current?.focus(), 60);
     return () => clearTimeout(id);
   }, [focus]);
-
-  const attach = () => {
-    void uploads
-      .add()
-      // A picked file is an edit: once uploaded it saves with the draft (the full composer finds it there).
-      .then(() => void (dirty.current = true))
-      .catch(() => {})
-      .finally(() => {
-        input.current?.focus();
-      });
-  };
 
   const save = (next: { text?: string; mode?: ReplyMode }) => {
     dirty.current = true;
@@ -331,7 +321,7 @@ export function QuickReply({
         style={[styles.bar, { backgroundColor: c.surface, borderTopColor: c.separator, paddingBottom: Math.max(insets.bottom, spacing.sm) }]}
       >
         {suggestions?.length ? <MenuButton label={t("compose.savedReplies")} icon={Icons.note} items={suggestions.map((r) => ({ key: r._id, label: r.title, onPress: () => insert(r.text) }))} /> : null}
-        {mode !== "note" ? <UploadStrip items={uploads.items} onRemove={removeFile} /> : null}
+        {mode !== "note" ? <UploadStrip items={uploads.items} onRetry={uploads.retry} onRemove={removeFile} /> : null}
         <View style={styles.row}>
           {menuItems.length ? (
             <View style={styles.ctrl}>
@@ -340,7 +330,7 @@ export function QuickReply({
           ) : null}
           {mode !== "note" ? (
             <View style={styles.ctrl}>
-              <IconButton variant="plain" icon={Icons.attach} label={t("attach.add")} onPress={attach} />
+              <AttachmentMenu add={uploads.add} onEdit={() => {dirty.current = true;}} onDone={() => input.current?.focus()} />
             </View>
           ) : null}
           <View style={[styles.field, { backgroundColor: mode === "note" ? c.noteBackground : c.groupedBackground, borderColor: c.separator }]}>

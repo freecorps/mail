@@ -51,23 +51,42 @@ export function useUploads(uploadOne: UploadOne, pick: () => Promise<PickedFile[
   useEffect(() => () => aborts.current.forEach((a) => a.abort()), []);
   const patch = (id: string, p: Partial<Upload>) => setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x)));
 
-  const add = useCallback(async () => {
-    for (const f of await pick()) {
-      const id = `u${++seq.current}`;
-      const type = f.mimeType || "application/octet-stream";
-      const ac = new AbortController();
-      aborts.current.set(id, ac);
-      setItems((xs) => [...xs, { id, name: f.name, type, size: f.size ?? 0, loaded: 0, status: "uploading" }]);
-      uploadOne({ uri: f.uri, contentType: type, onProgress: (loaded) => patch(id, { loaded }), signal: ac.signal })
-        .then((file) => patch(id, { status: "ready", file, loaded: f.size ?? 0 }))
-        .catch((e: unknown) => {
-          if (!ac.signal.aborted) patch(id, { status: "failed", error: e instanceof Error ? e.message : String(e) });
-        })
-        .finally(() => aborts.current.delete(id));
-    }
-  }, [pick, uploadOne]);
+  const sources = useRef(new Map<string, PickedFile>());
+  const start = useCallback((id: string, f: PickedFile) => {
+    if (aborts.current.has(id)) return;
+    const type = f.mimeType || "application/octet-stream";
+    const ac = new AbortController();
+    aborts.current.set(id, ac);
+    sources.current.set(id, f);
+    const item: Upload = { id, name: f.name, type, size: f.size ?? 0, loaded: 0, status: "uploading" };
+    setItems((xs) => xs.some((x) => x.id === id) ? xs.map((x) => x.id === id ? item : x) : [...xs, item]);
+    void uploadOne({ uri: f.uri, contentType: type, onProgress: (loaded) => patch(id, { loaded }), signal: ac.signal })
+      .then((file) => {
+        sources.current.delete(id);
+        if (!ac.signal.aborted) patch(id, { status: "ready", file, loaded: f.size ?? 0 });
+      })
+      .catch((e: unknown) => {
+        if (!ac.signal.aborted) patch(id, { status: "failed", error: e instanceof Error ? e.message : String(e) });
+      })
+      .finally(() => aborts.current.delete(id));
+  }, [uploadOne]);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; sources.current.clear(); };
+  }, []);
+  const add = useCallback(async (picker = pick) => {
+    const files = await picker();
+    if (!live.current) return;
+    for (const f of files) start(`u${++seq.current}`, f);
+  }, [pick, start]);
+  const retry = useCallback((id: string) => {
+    const file = sources.current.get(id);
+    if (file) start(id, file);
+  }, [start]);
 
   const remove = useCallback((id: string) => {
+    sources.current.delete(id);
     aborts.current.get(id)?.abort();
     setItems((xs) => xs.filter((x) => x.id !== id));
   }, []);
@@ -82,6 +101,7 @@ export function useUploads(uploadOne: UploadOne, pick: () => Promise<PickedFile[
   }, []);
   const clear = useCallback(() => {
     aborts.current.forEach((a) => a.abort());
+    sources.current.clear();
     setItems([]);
   }, []);
 
@@ -90,5 +110,5 @@ export function useUploads(uploadOne: UploadOne, pick: () => Promise<PickedFile[
   // With the size when known (a draft's stored one, or the picked file's), so a restored draft or an undone send
   // knows whether it may be scheduled.
   const attachments: AttachmentArg[] = items.filter((x) => x.status === "ready").map((x) => ({ file: x.file!, filename: x.name, contentType: x.type, ...(x.size ? { size: x.size } : {}) }));
-  return { items, add, remove, restore, clear, busy, failed, attachments };
+  return { items, add, retry, remove, restore, clear, busy, failed, attachments };
 }
