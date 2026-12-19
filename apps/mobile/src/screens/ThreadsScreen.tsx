@@ -52,7 +52,7 @@ export function MailboxThreadsScreen() {
 export function ViewThreadsScreen() {
   const { view, tag, title } = useLocalSearchParams<{ view: string; tag?: string; title?: string }>();
   const { t } = useI18n();
-  const v: InboxView = (INBOX_VIEWS as string[]).includes(view) ? (view as InboxView) : "all";
+  const v: InboxView = (INBOX_VIEWS as readonly string[]).includes(view) ? (view as InboxView) : "all";
   // `tag`: one tag's conversations (from the home's Etiquetas), titled with the tag's name (a link without one: the
   // tag's name once the tags are known).
   // While the tags load, a link without a title says "Etiquetas", not the view's name it would then replace.

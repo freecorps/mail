@@ -2,6 +2,7 @@
 // then the conversation shows it as scheduled and "Desfazer" takes it back into the composer; nothing has reached the
 // server (the optimistic update only starts when the mutation does). Module-level so a scheduled send survives the
 // composer closing or the member opening another conversation.
+import { createSendQueue } from "@freecorps/mail-core/outbox";
 import { useSyncExternalStore } from "react";
 
 export interface Scheduled {
@@ -13,17 +14,8 @@ export interface Scheduled {
   sendAt: number;
 }
 
-type Entry = { item: Scheduled; timer: ReturnType<typeof setTimeout>; run: () => void; undo: () => void };
-
-const entries = new Map<string, Entry>();
-const listeners = new Set<() => void>();
-let snapshot: Scheduled[] = [];
-let seq = 0;
-
-function changed() {
-  snapshot = [...entries.values()].map((e) => e.item);
-  for (const l of listeners) l();
-}
+const queue = createSendQueue<Scheduled>("send-");
+export const { cancel: undoSend, get: scheduledSends, flushAll, cancelAll } = queue;
 
 /**
  * Runs `run` after `delayMs` (at once when 0) unless undone first; `undo` gives the content back. Returns the id (null
@@ -36,56 +28,10 @@ export function schedule(
   undo: () => void,
   now: () => number = Date.now,
 ): string | null {
-  if (delayMs <= 0) {
-    run();
-    return null;
-  }
-  const id = `send-${++seq}`;
-  const timer = setTimeout(() => {
-    if (!entries.delete(id)) return;
-    changed();
-    run();
-  }, delayMs);
-  entries.set(id, { item: { ...o, id, sendAt: now() + delayMs }, timer, run, undo });
-  changed();
-  return id;
+  return queue.schedule((id) => ({ ...o, id, sendAt: now() + delayMs }), delayMs, run, undo);
 }
 
-/** Takes a scheduled send back (false when it already went). */
-export function undoSend(id: string): boolean {
-  const e = entries.get(id);
-  if (!e) return false;
-  clearTimeout(e.timer);
-  entries.delete(id);
-  changed();
-  e.undo();
-  return true;
-}
-
-export function scheduledSends(): Scheduled[] {
-  return snapshot;
-}
-
-/** The scheduled sends (of one conversation when `threadId` is given). */
 export function useScheduled(threadId?: string): Scheduled[] {
-  const all = useSyncExternalStore(
-    (l) => (listeners.add(l), () => void listeners.delete(l)),
-    () => snapshot,
-  );
+  const all = useSyncExternalStore(queue.subscribe, queue.get);
   return threadId === undefined ? all : all.filter((s) => s.threadId === threadId);
-}
-
-function drain(send: boolean) {
-  const jobs = [...entries.values()];
-  for (const job of jobs) clearTimeout(job.timer);
-  entries.clear();
-  changed();
-  if (send) for (const job of jobs) job.run();
-}
-
-export function flushAll() {
-  drain(true);
-}
-export function cancelAll() {
-  drain(false);
 }
