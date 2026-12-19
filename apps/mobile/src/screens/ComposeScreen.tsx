@@ -36,6 +36,7 @@ import { newRequestId } from "../lib/request-id";
 import { useSendLater } from "../model/send";
 import { canSchedule, draftStep, isLinkRefusal, releaseDraft, runScheduled } from "../model/schedule";
 import { rememberScheduledForward } from "../model/scheduled-forwards";
+import { mentionChoices } from "@freecorps/mail-core";
 import { notify } from "../model/undo";
 import { setWhenRequest } from "../model/when-request";
 import { haptics } from "../lib/haptics";
@@ -193,6 +194,8 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   const isReply = kind === "reply";
   const [mailbox, setMailbox] = useState<string | null>(init.mailbox);
   const from = mailbox ?? mailboxes[0]?.name ?? null;
+  const team = useQuery(api.inbox.members, note && from ? { mailbox: from } : "skip");
+  const mentions = me ? mentionChoices(team ?? [], me.userId) : [];
   const box: Mailbox | undefined = mailboxes.find((b) => b.name === from);
   const own = useMemo(() => mailboxes.map((b) => b.address), [mailboxes]);
   const others = useMemo(() => (thread ? replyAllCc(messages as Message[], box?.address ?? "", thread.contact) : []), [messages, thread, box?.address]);
@@ -360,7 +363,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
     const reopen = (params: Record<string, string>) => () => router.push({ pathname: "/compose", params });
     if (note && init.threadId) {
       const id = draftId();
-      void noteM({ threadId: init.threadId, text, ...(id ? { draftId: id } : {}) }).catch(() => {});
+      void noteM({ threadId: init.threadId, text, ...(id ? { draftId: id } : {}) }).catch(() => notify(t("common.error")));
       saver.sent(id);
     } else if (isReply && init.threadId) {
       const quoted = quotedMessage(messages);
@@ -645,6 +648,11 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
         {note ? null : <UploadStrip items={uploads.items} onRetry={uploads.retry} onRemove={(id) => (uploads.remove(id), touch())} />}
         <View style={styles.actions}>
           {note ? null : <AttachmentMenu add={uploads.add} onEdit={touch} />}
+          {note && mentions.length ? <MenuButton label={t("thread.mention")} icon={Icons.account}
+            items={mentions.map(({ userId, name }) => ({ key:userId, label:name, onPress: () => {
+              setBody((b) => insertText(b, `@[${name}] `));
+              touch();
+            } }))} /> : null}
           <MenuButton label={t("compose.savedReplies")} icon={Icons.note} items={savedItems} />
         </View>
         {note ? null : (

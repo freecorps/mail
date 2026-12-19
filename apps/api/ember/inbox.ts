@@ -26,7 +26,7 @@ import {
   type DraftDoc,
   type SavedReplyDoc,
 } from "./composer.ts";
-import { prefsDoc, prefsOf } from "./notifications.ts";
+import { MAIL_CHANNEL, prefsDoc, prefsOf } from "./notifications.ts";
 import { hostOfAddress, isRegistrable, orgDomain, SHARED_DOMAIN_REFUSAL, SHARED_DOMAINS } from "../src/spam/domain.ts";
 import { inboundOf, noteContacts, train } from "./spam.ts";
 
@@ -79,7 +79,7 @@ function threadOf(ctx: QueryCtx, threadId: string) {
 // reaches the customer. The thread's message keeps every file either way.
 
 /** Bytes sent as MIME attachments per email (the rest become links): well under providers' ~25 MB messages. */
-import { foldSearch, searchFilters, type SearchPage, ATTACH_LIMIT, LINK_SEND_AHEAD_MS, LINK_TTL_S, type ContactData, type FolderStream, type FolderResult, type FolderRow } from "@freecorps/mail-core";
+import { noteMentions, foldSearch, searchFilters, type SearchPage, ATTACH_LIMIT, LINK_SEND_AHEAD_MS, LINK_TTL_S, type ContactData, type FolderStream, type FolderResult, type FolderRow } from "@freecorps/mail-core";
 export { ATTACH_LIMIT };
 /** The largest file a member may upload. */
 export const MAX_UPLOAD = 2 * 1024 ** 3;
@@ -726,9 +726,23 @@ export const forward = mutation({
 export const note = mutation({
   args: { threadId: v.string(), text: v.string(), draftId: v.optional(v.string()) },
   handler: (ctx, a) => {
-    const { m } = threadOf(ctx, a.threadId);
+    const { m, t } = threadOf(ctx, a.threadId);
     const draft = draftOf(ctx, m, a.draftId);
     const r = ctx.runMutation(email.note, { threadId: toThreadId(a.threadId), text: a.text, author: displayName(m) });
+    const mailbox = t.thread.mailbox;
+    if (a.text.includes("@[") && ownerOf(ctx.db, mailbox) === null) {
+      const team = ctx.runQuery(api.inbox.members, { mailbox });
+      const targets = noteMentions(a.text, team, m.userId)
+        .filter(({ userId }) => !prefsOf(ctx.db, userId).muted.includes(mailbox));
+      if (targets.length) {
+        // One generic push per recipient, without the note body or actions that could send an external reply.
+        push.send(ctx, targets.map(({ userId }) => userId), {
+          title: "Você recebeu uma menção em uma nota",
+          data: { threadId: a.threadId, mailbox, at: ctx.now, mention: true },
+          sound: "default", threadId: a.threadId, channelId: MAIL_CHANNEL,
+        });
+      }
+    }
     if (draft) ctx.db.delete(draft);
     return r;
   },

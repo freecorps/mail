@@ -160,7 +160,7 @@ export function androidNotification(
       ...(opened.body ? { body: opened.body } : {}),
       data: opened.data ?? {},
       sound: "default" as const,
-      ...(data ? { categoryIdentifier: MAIL_CATEGORY } : {}),
+      ...(data && opened.data?.mention !== true ? { categoryIdentifier: MAIL_CATEGORY } : {}),
       ...(data?.mailbox ? { threadIdentifier: channelIdFor(data.mailbox) } : {}),
       ...(data?.badge !== undefined ? { badge: data.badge } : {}),
     },

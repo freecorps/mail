@@ -37,3 +37,19 @@ export function draftRows<D extends FolderDraft>(drafts: readonly D[]) {
   }));
 }
 export { searchFilters, foldSearch, type SearchPage, type SearchCursor, type SearchPageArgs } from "./search";
+
+
+type Teammate = { userId: string; name: string };
+
+/** The picker and the server agree on exact tokens. A duplicate name never chooses an arbitrary recipient. */
+export function mentionChoices(team: readonly Teammate[], author: string) {
+  const counts = new Map<string, number>();
+  for (const { name } of team) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return team.filter(({ name, userId }) => userId !== author && name.trim() && name.length <= 200 &&
+    !/[\[\]\r\n]/.test(name) && counts.get(name) === 1);
+}
+
+export function noteMentions(text: string, team: readonly Teammate[], author: string) {
+  const names = new Set(Array.from(text.matchAll(/@\[([^\[\]\r\n]{1,200})\]/g), (m) => m[1]));
+  return mentionChoices(team, author).filter(({ name }) => names.has(name));
+}
