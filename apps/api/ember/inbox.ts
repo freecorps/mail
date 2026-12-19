@@ -82,10 +82,9 @@ function threadOf(ctx: QueryCtx, threadId: string) {
 export const ATTACH_LIMIT = 10 * 1024 * 1024;
 /** The largest file a member may upload. */
 export const MAX_UPLOAD = 2 * 1024 ** 3;
-/** How long a download link in an email works, counted from when the email goes out. */
-export const LINK_TTL_S = 7 * 24 * 3600;
-/** The longest a signed URL of Ember's lives (`ctx.storage.getUrl`: `expiresIn` at most 7 days, clamped above). */
-export const MAX_URL_TTL_S = 7 * 24 * 3600;
+/** Storage signs for at most a week. Leave the recipient at least a full day to download. */
+export const MAX_URL_TTL_S = 7 * 86_400;
+export const MIN_DOWNLOAD_S = 86_400;
 
 // `size` is accepted so a client may send back a draft's files as it read them; the server never trusts it (sizes
 // come from storage).
@@ -98,8 +97,7 @@ const mib = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(n 
  * Splits the files into attachments and links (smallest attach first, up to ATTACH_LIMIT) and appends the links to
  * the text, and to the composer's HTML body when there is one. Every file must be uploaded (ready) already. `list`:
  * the member's own uploads; `trusted`: files already in a thread they can see (a forwarded message's attachments),
- * which need no upload of theirs. `sendAt`: a scheduled send's time; its links must work LINK_TTL_S from then, which
- * the URL signer allows only up to MAX_URL_TTL_S from now, so a scheduled send past that with linked files is refused.
+ * which need no upload of theirs. `sendAt` must leave a day before the links expire.
  */
 export function withAttachments(ctx: QueryCtx, m: Member, text: string, list: AttachmentArg[] | undefined, trusted: AttachmentArg[] = [], bodyHtml?: string, sendAt?: number) {
   const own = list ?? [];
@@ -121,16 +119,12 @@ export function withAttachments(ctx: QueryCtx, m: Member, text: string, list: At
     else link.add(f.file);
   }
   if (!link.size) return { text, bodyHtml, attachments: files.map(({ size: _, ...a }) => a) };
-  // Valid LINK_TTL_S from the send (now, or the scheduled time): signed now, so the URL has to live until then too.
-  const from = Math.max(ctx.now, sendAt ?? ctx.now);
-  const expiresIn = Math.ceil((from - ctx.now) / 1000) + LINK_TTL_S;
-  if (expiresIn > MAX_URL_TTL_S) {
-    throw new EmberError(
-      "ValidationError",
-      `a scheduled send can't link files: past ${mib(ATTACH_LIMIT)} in all, files go as download links, which work at most ${MAX_URL_TTL_S / 86_400} days from now and must work ${LINK_TTL_S / 86_400} days from the send. Send it now, or attach less`,
-    );
+  const expiresIn = MAX_URL_TTL_S;
+  const expiry = ctx.now + expiresIn * 1000;
+  if (sendAt !== undefined && sendAt > expiry - MIN_DOWNLOAD_S * 1000) {
+    throw new EmberError("ValidationError", "a scheduled send can't link files more than 6 days ahead");
   }
-  const until = new Date(from + LINK_TTL_S * 1000).toISOString().slice(0, 10);
+  const until = new Date(expiry).toISOString().slice(0, 10);
   const head = `Arquivos para baixar (links válidos até ${until}):`;
   const linked = files.filter((f) => link.has(f.file)).map((f) => ({ ...f, url: ctx.storage.getUrl(f.file, { download: f.filename, expiresIn }) as string }));
   const html = linked.map((f) => `<a href="${escapeHtml(f.url)}">${escapeHtml(f.filename)}</a> (${mib(f.size)})`).join("<br>");
