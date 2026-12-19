@@ -158,7 +158,7 @@ export function SpamBanner({ threadId, lastInbound }: { threadId: string; lastIn
         ? t("spam.banner.rate")
         : t("spam.banner"));
   return (
-    <div className="flex items-center gap-2 border-b bg-status-spam/8 px-4 py-1.5 text-ui sm:px-6" role="status">
+    <output className="flex items-center gap-2 border-b bg-status-spam/8 px-4 py-1.5 text-ui sm:px-6">
       <ShieldAlert className="size-3.5 shrink-0 text-status-spam" aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate" dir="auto" title={text}>
         {text}
@@ -166,6 +166,6 @@ export function SpamBanner({ threadId, lastInbound }: { threadId: string; lastIn
       <Button variant="ghost" size="xs" onClick={() => acts.notSpamUnblock(threadId)}>
         {t("spam.notSpam")}
       </Button>
-    </div>
+    </output>
   );
 }

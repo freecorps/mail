@@ -1,11 +1,8 @@
-// "Enviar mais tarde", pure: whether a send can be scheduled at all, and the shape of what was scheduled. The API sends
-// up to 10 MB of files as attachments and the rest as download links; links are signed when the email is created and
-// must work 7 days from the send, so a scheduled send that needs them is refused. The composer blocks the option
-// ahead of time instead of waiting for that error.
+// Links expire seven days after scheduling. The send must leave at least a day to download the files.
 import type { ScheduledSend } from "../api";
 import type { AttachmentArg } from "../lib/uploads";
 
-/** Bytes that go as attachments (apps/api `ATTACH_LIMIT`). Past it, files become links, and a send can't be scheduled. */
+/** Bytes that go as attachments (apps/api `ATTACH_LIMIT`). Past it, files become links. */
 import { ATTACH_LIMIT } from "@freecorps/mail-core";
 export { ATTACH_LIMIT };
 
@@ -13,7 +10,7 @@ export { ATTACH_LIMIT };
 export type SizedFile = { size?: number | null };
 
 /**
- * Whether these files allow a scheduled send: everything fits as attachments (the server fills attachments smallest
+ * Whether these files allow scheduling without the shorter deadline: everything fits as attachments (the server fills attachments smallest
  * first, so links are needed exactly when the total is past the limit). Unknown sizes count as 0: the server still
  * checks, and its refusal is shown.
  */

@@ -359,7 +359,7 @@ function FormatBubble({ editor, fixed }: { editor: Editor; fixed?: boolean }) {
       {linking !== null ? (
         // Not a <form>: the editor sits inside the composer's send form, and a nested form's submit (Enter) would also
         // reach it through React and send the message. Enter applies the link here and goes no further.
-        <div role="group" aria-label={t("editor.linkUrl")} className="flex items-center gap-1 px-1">
+        <fieldset aria-label={t("editor.linkUrl")} className="flex items-center gap-1 px-1">
           <input
             // oxlint-disable-next-line jsx-a11y/no-autofocus -- the link field opens on purpose from the link button.
             autoFocus
@@ -381,7 +381,7 @@ function FormatBubble({ editor, fixed }: { editor: Editor; fixed?: boolean }) {
             className="h-7 w-56 rounded-md bg-transparent px-1.5 text-ui outline-none"
           />
           {state.link && btn(false, t("editor.unlink"), () => applyLink(""), Unlink)}
-        </div>
+        </fieldset>
       ) : (
         <>
           {btn(state.bold, t("editor.bold"), () => chain().toggleBold().run(), Bold)}
@@ -400,9 +400,9 @@ function FormatBubble({ editor, fixed }: { editor: Editor; fixed?: boolean }) {
   );
   if (fixed)
     return (
-      <div role="group" aria-label={t("editor.format")} className="flex flex-wrap items-center gap-0.5 py-1">
+      <fieldset aria-label={t("editor.format")} className="flex flex-wrap items-center gap-0.5 py-1">
         {buttons}
-      </div>
+      </fieldset>
     );
   return (
     <BubbleMenu

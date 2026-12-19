@@ -328,8 +328,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   const busy = !note && (uploads.busy || uploads.failed);
   // Send is offered once there is something to send; an address that is not valid stops it with an error on its row.
   const ready = !tooLong && !!body.trim() && !busy && (isReply || note || toNow.length > 0) && (kind !== "compose" || !!from);
-  // "Enviar mais tarde": files past 10 MB in all go as links, which a scheduled send can't carry (blocked here, before
-  // the server would refuse it). A forward's own files count too.
+  // Large files go as links, limiting scheduling to six days. Include the forwarded files in the total.
   const forwarded = kind === "forward" && init.messageId ? forwardedFiles(messages.find((m) => m._id === init.messageId)?.attachments ?? []) : [];
   const schedulable = canSchedule([...uploads.items.map((i) => ({ size: i.size })), ...forwarded.map((a) => ({ size: a.size ?? 0 }))]);
   const send = (sendAt?: number) => {
