@@ -4,6 +4,7 @@ import type { AttachmentArg } from "../lib/uploads";
 
 export interface UndoneCompose {
   mailbox: string;
+  replaceEmailId?: string;
   /** A reply's thread ("Editar" on a scheduled reply reopens the reply); none for a new message. */
   threadId?: string;
   to: string[];
@@ -16,6 +17,7 @@ export interface UndoneCompose {
 
 const kept = new Map<string, UndoneCompose>();
 let seq = 0;
+export const clearUndoneCompose = () => kept.clear();
 
 /** Keeps what an undone new message had; the key goes in the composer's params (`restore`). */
 export function keepUndoneCompose(c: UndoneCompose): string {

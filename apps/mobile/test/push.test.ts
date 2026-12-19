@@ -41,6 +41,8 @@ describe("push data", () => {
     expect(actionOf(DEFAULT_ACTION)).toBe("open");
     expect(actionOf("reply")).toBe("reply");
     expect(actionOf("archive")).toBe("archive");
+    expect(actionOf("snooze")).toBe("snooze");
+    expect(actionOf("spam")).toBe("spam");
     expect(actionOf("read")).toBe("read");
     expect(actionOf("expo.modules.notifications.actions.DISMISS")).toBeNull();
   });
@@ -84,6 +86,11 @@ describe("actions", () => {
   });
 
   it("Arquivar closes; Marcar como lida reads", () => {
+    const now = Date.now();
+    expect(actionCalls("spam", { threadId: "t1" }, o)).toEqual([{ fn: "setStatus", args: { threadId: "t1", status: "spam" } }]);
+    const snooze = actionCalls("snooze", { threadId: "t1" }, o)[0];
+    expect(snooze?.fn).toBe("snooze");
+    if (snooze?.fn === "snooze") expect(snooze.args.until).toBeGreaterThanOrEqual(now + 3600000);
     expect(actionCalls("archive", { threadId: "t1" }, o)).toEqual([{ fn: "setStatus", args: { threadId: "t1", status: "closed" } }]);
     expect(actionCalls("read", { threadId: "t1" }, o)).toEqual([{ fn: "markRead", args: { threadId: "t1" } }]);
   });

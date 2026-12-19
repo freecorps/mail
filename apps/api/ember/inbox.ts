@@ -461,6 +461,7 @@ function sendAtOf(ctx: { now: number }, sendAt: number | undefined): { sendAt?: 
 //   sendAt       send at this time (ms, at most 366 days ahead) instead of now: `inbox:scheduled`, `cancelScheduled`
 //   requestId    the client's id for this send (a UUID, at most 64 characters): sent once, whatever the retries
 const composerArgs = {
+  replaceEmailId: v.optional(v.string()),
   bodyHtml: v.optional(v.string()),
   signature: v.optional(v.boolean()),
   draftId: v.optional(v.string()),
@@ -563,6 +564,7 @@ export const reply = mutation({
         ...(w.bodyHtml !== undefined ? { bodyHtml: w.bodyHtml } : {}),
         ...(w.attachments ? { attachments: w.attachments } : {}),
       });
+      replacePending(ctx, a.replaceEmailId, t.thread.mailbox);
       if (draft) ctx.db.delete(draft);
       return sent;
     });
@@ -600,6 +602,7 @@ export const forward = mutation({
         ...(w.bodyHtml !== undefined ? { bodyHtml: w.bodyHtml } : {}),
         ...(w.attachments ? { attachments: w.attachments } : {}),
       });
+      replacePending(ctx, a.replaceEmailId, t.thread.mailbox);
       if (draft) ctx.db.delete(draft);
       return sent;
     });
@@ -725,6 +728,7 @@ export const compose = mutation({
         ...(w.bodyHtml !== undefined ? { bodyHtml: w.bodyHtml } : {}),
         ...(w.attachments ? { attachments: w.attachments } : {}),
       });
+      replacePending(ctx, a.replaceEmailId, a.mailbox);
       if (draft) ctx.db.delete(draft);
       return sent;
     });
@@ -1337,16 +1341,28 @@ export const scheduled = query({
 export const cancelScheduled = mutation({
   args: { emailId: v.string() },
   handler: (ctx, a) => {
-    const m = member(ctx);
-    const e = ctx.runQuery(email.get, { id: a.emailId }) as { threadId?: string } | null;
-    const t = e?.threadId ? ctx.runQuery(email.thread, { threadId: e.threadId }) : null;
-    // Only a thread's mail, of a mailbox the member sees (an API key's email, or another mailbox's, is not theirs).
-    if (!t || !canSee(ctx.db, m, t.thread.mailbox)) throw new Error("email not found");
-    const r = ctx.runMutation(email.cancelScheduled, { emailId: a.emailId, author: m.userId }) as { ok: boolean; status: string; messageId?: string; threadDeleted?: boolean };
-    if (r.threadDeleted) for (const d of ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", e!.threadId!)).collect()) ctx.db.delete(d._id);
-    return r;
+    return cancelPending(ctx, a.emailId);
   },
 });
+
+function cancelPending(ctx: MutationCtx, emailId: string, mailbox?: string) {
+  const m = member(ctx);
+  const e = ctx.runQuery(email.get, { id: emailId }) as { threadId?: string } | null;
+  const t = e?.threadId ? ctx.runQuery(email.thread, { threadId: e.threadId }) : null;
+  // Only a thread's mail, of a mailbox the member sees (an API key's email, or another mailbox's, is not theirs).
+  if (!t || (mailbox !== undefined && t.thread.mailbox !== mailbox) || !canSee(ctx.db, m, t.thread.mailbox)) throw new Error("email not found");
+  const r = ctx.runMutation(email.cancelScheduled, { emailId, author: m.userId }) as { ok: boolean; status: string; messageId?: string; threadDeleted?: boolean };
+  if (r.threadDeleted) for (const d of ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", e!.threadId!)).collect()) ctx.db.delete(d._id);
+  return r;
+}
+
+// Same transaction as the new delivery. A stale edit rolls back the new message and its job.
+function replacePending(ctx: MutationCtx, emailId: string | undefined, mailbox: string) {
+  if (emailId !== undefined && !cancelPending(ctx, emailId, mailbox).ok) {
+    throw new EmberError("ValidationError", "scheduled send is no longer pending");
+  }
+}
+
 
 /**
  * The member's presence on a thread ("Bia está respondendo"): a heartbeat, about every 10 s, with `viewing` or

@@ -1643,6 +1643,22 @@ describe("mail app", () => {
     expect(await refused("query", "inbox:activity", { threadId: p }, "edu")).toMatch(/no access/);
   });
 
+  it("replaces a pending send atomically and rejects a second editor without a duplicate", async () => {
+    await stateSetup();
+    const threadId = await threadIn("ea", "editar");
+    const sendAt = Date.now() + 3_600_000;
+    const list = () => q("inbox:scheduled", { threadId }, "eva");
+    const original = await mu("inbox:reply", { threadId, text: "Antes", sendAt }, "eva");
+    const args = { threadId, text: "Depois", sendAt: sendAt + 60000, replaceEmailId: original.emailId, requestId: "edit-1" };
+    expect(await refused("mutation", "inbox:reply", { ...args, text: "x".repeat(50001) }, "eva")).toBeTruthy();
+    expect(await list()).toMatchObject([{ emailId: original.emailId }]);
+    const edited = await mu("inbox:reply", args, "eva");
+    expect(edited.emailId).not.toBe(original.emailId);
+    expect(await mu("inbox:reply", args, "eva")).toEqual(edited);
+    expect(await refused("mutation", "inbox:reply", { ...args, requestId: "edit-2" }, "eva")).toMatch(/no longer pending/);
+    expect(await list()).toMatchObject([{ emailId: edited.emailId, sendAt: args.sendAt }]);
+  });
+
   it("scheduled sends and bcc: sendAt on reply, compose and forward; listed, canceled; blind copies kept off headers", async () => {
     await stateSetup();
     const t = await threadIn("ea", "agendado");

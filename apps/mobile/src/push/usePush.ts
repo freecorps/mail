@@ -9,14 +9,27 @@ import { useMutation } from "@freecorps/ember-react-native";
 import { api, type Mailbox } from "../api";
 import type { Locale } from "../i18n";
 import { registerMailCategory, setBadge, syncMailboxChannels } from "./actions";
-import { badgeOf } from "./mail-push";
+import { badgeOf, mailDataOf } from "./mail-push";
 import { registrationArgs, type PushRegistration, type PushTransport } from "./transport";
 
 export { flushNotificationTarget } from "./routing";
 
+const reading = new Set<string>();
+export function useReadingThread(threadId: string | null) {
+  useEffect(() => {
+    if (!threadId) return;
+    reading.add(threadId);
+    return () => { reading.delete(threadId); };
+  }, [threadId]);
+}
+
 Notifications.setNotificationHandler({
   // The badge is the app's own (useAppBadge), not the one a push carries while the inbox is on screen.
-  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
+  handleNotification: async (n) => {
+    const thread = mailDataOf(n.request.content.data)?.threadId;
+    const show = !thread || AppState.currentState !== "active" || !reading.has(thread);
+    return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
+  },
 });
 
 /**
@@ -26,19 +39,51 @@ Notifications.setNotificationHandler({
 export function usePushRegistration(userId: string | null, transport: PushTransport) {
   const register = useMutation(api.inbox.registerDevice);
   const [result, setResult] = useState<PushRegistration | null>(null);
-  const done = useRef<string | null>(null);
+  const registerLatest = useRef(register);
+  registerLatest.current = register;
   useEffect(() => {
-    if (!userId || done.current === userId) return;
-    done.current = userId;
-    void (async () => {
-      const r = await transport.register();
-      setResult(r);
-      // No push token (a simulator, no network for the token): the badge and local notifications still need the
-      // permission, which the transport asks for only on its way to a token.
-      if (r.status === "unsupported") await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowBadge: true, allowSound: true } }).catch(() => {});
-      if (r.status === "granted") await register(registrationArgs(r, { direct: transport.name === "direct" })).catch((e: unknown) => console.warn("[push] register failed", e));
-    })();
-  }, [userId, transport, register]);
+    setResult(null);
+    if (!userId) return;
+    let active = true;
+    let busy = false;
+    let retry = true;
+    let rotate = false;
+    let asked = false;
+    const refresh = async () => {
+      if (!active || busy || (!retry && !rotate)) return;
+      busy = true;
+      rotate = false;
+      try {
+        const r = await transport.register();
+        if (!active) return;
+        setResult(r);
+        retry = r.status === "unsupported";
+        if (retry && !asked) {
+          asked = true;
+          await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowBadge: true, allowSound: true } });
+        }
+        if (r.status === "granted") await registerLatest.current(registrationArgs(r, { direct: transport.name === "direct" }));
+      } catch {
+        retry = true;
+      } finally {
+        busy = false;
+      }
+    };
+    const token = Notifications.addPushTokenListener(() => {
+      if (busy) return;
+      rotate = true;
+      void refresh();
+    });
+    const state = AppState.addEventListener("change", (s) => {
+      if (s === "active") void refresh();
+    });
+    void refresh();
+    return () => {
+      active = false;
+      token.remove();
+      state.remove();
+    };
+  }, [userId, transport]);
   return { result, token: result?.status === "granted" ? result.token : null };
 }
 
