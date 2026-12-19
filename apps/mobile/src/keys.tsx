@@ -4,6 +4,7 @@
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { StyleSheet, type ViewProps } from "react-native";
+import { useDeviceLock } from "./device-lock";
 import { useI18n } from "./i18n";
 import { keyMotion } from "./model/key-motion";
 import { actionOf, createShortcutRegistry, keyCommands, SHORTCUT_TITLES, type KeyCommandSpec, type ShortcutAction, type ShortcutHandlers } from "./model/shortcuts";
@@ -18,6 +19,7 @@ const sameSet = (a: ReadonlySet<ShortcutAction>, b: ReadonlySet<ShortcutAction>)
 /** Wraps the app: the commands of what the screens on display handle, in the app's language. */
 export function KeyCommandsRoot({ children }: { children: ReactNode }) {
   const { t } = useI18n();
+  const { locked } = useDeviceLock();
   const [actions, setActions] = useState(() => shortcuts.actions());
   useEffect(() => {
     const sync = () => setActions((prev) => {
@@ -32,10 +34,10 @@ export function KeyCommandsRoot({ children }: { children: ReactNode }) {
   return (
     <NativeKeys
       style={StyleSheet.absoluteFill}
-      commands={commands}
+      commands={locked ? [] : commands}
       onCommand={(e) => {
         const a = actionOf(e.nativeEvent.id);
-        if (!a) return;
+        if (locked || !a) return;
         // Still first (what would animate re-renders without it), then the action, one frame later.
         keyMotion.mark();
         requestAnimationFrame(() => shortcuts.dispatch(a));
