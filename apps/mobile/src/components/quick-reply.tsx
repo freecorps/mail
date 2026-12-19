@@ -15,7 +15,7 @@ import { api, type Draft, type Message, type Thread } from "../api";
 import { useI18n } from "../i18n";
 import { useShortcuts } from "../keys";
 import { useUploadOne, useUploads } from "../lib/uploads";
-import { fillSavedReply } from "@freecorps/mail-email-html/compose";
+import { editableFormat, formattedBody, fillSavedReply } from "@freecorps/mail-email-html/compose";
 import { keepUndoneCompose } from "../model/undone-compose";
 import { replyVars, draftReplyMode, quoteHeader, quotedMessage, replyState, type ReplyMode } from "../model/compose";
 import { createDraftSaver, replyDraftArgs } from "../model/draft-saver";
@@ -33,6 +33,7 @@ import { formatLater, laterChoices } from "../lib/when";
 import { deviceTimeZone } from "../prefs";
 import { usePresence } from "../presence";
 import { AttachmentMenu } from "./AttachmentMenu";
+import { ThemedText } from "./ui";
 import { UploadStrip } from "./Uploads";
 
 const MODE_ICON: Record<ReplyMode, IconSpec> = { reply: Icons.reply, all: Icons.replyAll, note: Icons.note };
@@ -91,6 +92,11 @@ export function QuickReply({
   // offered (a personal mailbox, or while the mailbox is not known yet).
   const { mode, cc } = replyState(picked, others, restored.current.cc);
   const [text, setText] = useState("");
+  const [original, setOriginal] = useState<{text:string; html:string | undefined; markdown:boolean} | null>(null);
+  const rich = (value: string) => {
+    const bodyHtml = original?.markdown ? formattedBody(value) : original?.text === value ? original.html : undefined;
+    return bodyHtml ? { bodyHtml } : {};
+  };
   // Typed since the draft was last read: a draft saved elsewhere does not overwrite what is being written here.
   const dirty = useRef(false);
   const kind = mode === "note" ? "note" : "reply";
@@ -103,6 +109,7 @@ export function QuickReply({
     if (!draft || dirty.current) return;
     saver.adopt(draft._id);
     setText(draft.text);
+    setOriginal({text:draft.text,html:draft.bodyHtml,markdown:editableFormat(draft.text,draft.bodyHtml)});
     restored.current = { cc: draft.cc, bcc: draft.bcc };
     // From the draft alone: the mailboxes (notes, others) may not be known yet.
     setModeState(draftReplyMode(draft));
@@ -120,7 +127,7 @@ export function QuickReply({
     dirty.current = true;
     const s = next.mode ? replyState(next.mode, others, restored.current.cc) : { mode, cc };
     // Reply all's Cc is filled in, not written: emptied, the draft goes.
-    saver.update(replyDraftArgs({ kind: s.mode === "note" ? "note" : "reply", threadId, text: next.text ?? text, cc: s.cc, autoCc: s.cc, bcc: restored.current.bcc, attachments: uploads.attachments }));
+    saver.update({ ...(s.mode === "note" ? {} : rich(next.text ?? text)), ...replyDraftArgs({ kind: s.mode === "note" ? "note" : "reply", threadId, text: next.text ?? text, cc: s.cc, autoCc: s.cc, bcc: restored.current.bcc, attachments: uploads.attachments }) });
   };
   const setMode = (m: ReplyMode) => {
     // A note and a reply are different drafts: the one being left goes (its text moves to the new one).
@@ -158,6 +165,7 @@ export function QuickReply({
   const [scheduling, setScheduling] = useState(false);
   const clearBar = () => {
     dirty.current = false;
+    setOriginal(null);
     restored.current = { cc: [], bcc: [] };
     setText("");
     uploads.clear();
@@ -165,7 +173,7 @@ export function QuickReply({
     onClose();
   };
   const send = (sendAt?: number) => {
-    const body = text.trim();
+    const body = mode !== "note" && rich(text).bodyHtml ? text : text.trim();
     if (!canSend || scheduling) return;
     const later = sendAt !== undefined && mode !== "note";
     if (later && !schedulable.ok && sendAt! > Date.now() + LINK_SEND_AHEAD_MS) return notify(t("compose.scheduleBlocked"));
@@ -180,6 +188,7 @@ export function QuickReply({
       replyM({
         threadId,
         text: body,
+        ...rich(body),
         requestId,
         ...(sentCc.length ? { cc: sentCc } : {}),
         ...(sentBcc.length ? { bcc: sentBcc } : {}),
@@ -263,7 +272,7 @@ export function QuickReply({
 
   const expand = () => {
     void saver.flush();
-    const restore = keepUndoneCompose({ mailbox: thread.mailbox, threadId, text, cc, bcc: restored.current.bcc, to: [], subject: thread.subject, attachments: uploads.attachments });
+    const restore = keepUndoneCompose({ ...(mode === "note" ? {} : rich(text)), mailbox: thread.mailbox, threadId, text, cc, bcc: restored.current.bcc, to: [], subject: thread.subject, attachments: uploads.attachments });
     router.push({ pathname: "/compose", params: { threadId, mode, restore } });
     onExpand();
   };
@@ -328,6 +337,7 @@ export function QuickReply({
             onChange(text.trimEnd() + (text.trim() ? " " : "") + `@[${name}] `);
             input.current?.focus();
           } }))} /> : null}
+        {mode !== "note" && original?.html && !original.markdown && original.text === text ? <ThemedText variant="footnote" tone="secondary">{t("compose.foreign")}</ThemedText> : null}
         {suggestions?.length ? <MenuButton label={t("compose.savedReplies")} icon={Icons.note} items={suggestions.map((r) => ({ key: r._id, label: r.title, onPress: () => insert(r.text) }))} /> : null}
         {mode !== "note" ? <UploadStrip items={uploads.items} onRetry={uploads.retry} onRemove={removeFile} /> : null}
         <View style={styles.row}>

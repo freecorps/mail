@@ -84,3 +84,46 @@ export function fillSavedReply(template: string | { text: string; bodyHtml?: str
     return opts?.html ? escapeHtml(value) : value;
   });
 }
+
+/**
+ * Opt-in mobile formatting. Keep the readable Markdown source as text/plain and store the escaped HTML
+ * alongside it. Exact regeneration lets another device recognize editable drafts without guessing from text.
+ * Inline tokens are single-line and bounded. Only absolute HTTPS links can introduce an href.
+ */
+export function formattedBody(text: string): string {
+  const inline = (line: string) => {
+    const token = /\*\*([^*\n]{1,1000})\*\*|_([^_\n]{1,1000})_|\[([^\]\n]{1,300})\]\((https:\/\/[^\s()]{1,2048})\)/g;
+    let out = "";
+    let pos = 0;
+    for (const m of line.matchAll(token)) {
+      out += escapeHtml(line.slice(pos, m.index));
+      if (m[1]) out += "<strong>" + escapeHtml(m[1]) + "</strong>";
+      else if (m[2] && !/[\p{L}\p{N}]/u.test(line[m.index - 1] ?? "") && !/[\p{L}\p{N}]/u.test(line[m.index + m[0].length] ?? ""))
+        out += "<em>" + escapeHtml(m[2]) + "</em>";
+      else if (m[3] && m[4]) {
+        try {
+          const url = new URL(m[4]);
+          if (url.username || url.password || !url.hostname) throw new Error("invalid link");
+          out += '<a href="' + escapeHtml(url.href) + '">' + escapeHtml(m[3]) + "</a>";
+        } catch {
+          out += escapeHtml(m[0]);
+        }
+      } else out += escapeHtml(m[0]);
+      pos = m.index + m[0].length;
+    }
+    return out + escapeHtml(line.slice(pos));
+  };
+  let list = false;
+  let out = "";
+  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const item = line.startsWith("- ");
+    if (item !== list) out += item ? "<ul>" : "</ul>";
+    list = item;
+    out += item ? "<li>" + inline(line.slice(2)) + "</li>" : "<p>" + (inline(line) || "<br>") + "</p>";
+  }
+  return out + (list ? "</ul>" : "");
+}
+
+export function editableFormat(text: string, html?: string | null): boolean {
+  return !!html && html === formattedBody(text);
+}

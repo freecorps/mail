@@ -6,10 +6,10 @@ import { LINK_SEND_AHEAD_MS } from "@freecorps/mail-core";
 // text (with a switch for this message). Everything typed is the member's draft (autosaved, on every device);
 // closing a composer with something in it asks "Descartar rascunho?". Sending waits out the undo-send delay.
 //
-// Plain text on purpose: the email goes out as clean HTML from Ember (paragraphs, links), and an `expo-dom` rich editor
-// was not native enough on a phone (see the PR of this layer).
+// Optional Markdown formatting keeps the input native. A preview uses the same isolated reader as delivered mail.
+import { EmailHtmlView } from "../components/EmailHtmlView";
 import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
-import { fillSavedReply } from "@freecorps/mail-email-html/compose";
+import { COMPOSER_LIMITS, editableFormat, formattedBody, fillSavedReply } from "@freecorps/mail-email-html/compose";
 import { Switch } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
 import { router, Stack, useIsFocused, useLocalSearchParams, usePreventRemove } from "expo-router";
@@ -49,7 +49,10 @@ import { corner, disabledTint, hairline, inputAccent, radius, screenEdge, spacin
 type Params = { threadId?: string; mode?: string; forwardThread?: string; forwardMessage?: string; mailbox?: string; to?: string; draftId?: string; restore?: string };
 
 /** What the composer writes, and where it goes. */
+const NO_CID = {};
+
 type Init = {
+  bodyHtml?: string | undefined;
   replaceEmailId?: string;
   kind: DraftKind;
   mode: ReplyMode;
@@ -159,7 +162,7 @@ export function ComposeScreen() {
   return (
     <Composer
       key={frozen.current ?? key}
-      init={{ ...init, replaceEmailId: undone?.replaceEmailId }}
+      init={{ ...init, bodyHtml: undone && undone.text === init.text ? undone.bodyHtml : init.draft?.bodyHtml, replaceEmailId: undone?.replaceEmailId }}
       thread={detail?.thread ?? null}
       messages={detail?.messages ?? []}
       composeDrafts={p.threadId || p.forwardThread || p.draftId ? [] : list.filter((d) => d.kind === "compose")}
@@ -222,6 +225,15 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   }, [init.draft, mode, others]);
   const [subject, setSubject] = useState(init.subject);
   const [body, setBody] = useState(init.text);
+  const [original] = useState(() => ({ text: init.text, html: init.bodyHtml }));
+  const [markdown, setMarkdown] = useState(() => editableFormat(init.text, init.bodyHtml));
+  const [preview, setPreview] = useState(false);
+  const [details, setDetails] = useState(() => !!(init.cc.length || init.bcc?.length || mode === "all"));
+  const foreign = useMemo(() => original.html && !editableFormat(original.text, original.html) ? original.html : undefined, [original]);
+  const bodyHtml = useMemo(() => note ? undefined : markdown ? formattedBody(body) : body === original.text ? foreign : undefined,
+    [note, markdown, body, original.text, foreign]);
+  const rich = bodyHtml ? { bodyHtml } : {};
+  const tooLong = body.length > COMPOSER_LIMITS.text || (bodyHtml?.length ?? 0) > COMPOSER_LIMITS.body;
   const [withSignature, setWithSignature] = useState(true);
   // A recipients row with an address that is not valid (shown under that row).
   const [invalid, setInvalid] = useState<{ field: "to" | "cc" | "bcc"; message: string } | null>(null);
@@ -251,10 +263,10 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   useEffect(() => {
     if (init.draft) saver.adopt(init.draft._id);
   }, [init.draft, saver]);
-  const fields = { to: toNow, cc: ccNow, bcc: bccNow, subject, text: body, attachments: uploads.attachments };
+  const fields = { ...rich, to: toNow, cc: ccNow, bcc: bccNow, subject, text: body, attachments: uploads.attachments };
   const draftArgs = (): SaveDraftArgs =>
     (isReply || note) && init.threadId
-      ? replyDraftArgs({ kind: note ? "note" : "reply", threadId: init.threadId, text: body, cc: ccNow, autoCc: others, bcc: bccNow, bccShown: true, attachments: uploads.attachments })
+      ? { ...rich, ...replyDraftArgs({ kind: note ? "note" : "reply", threadId: init.threadId, text: body, cc: ccNow, autoCc: others, bcc: bccNow, bccShown: true, attachments: uploads.attachments }) }
       : {
           kind,
           ...(init.threadId ? { threadId: init.threadId } : {}),
@@ -267,7 +279,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
     // Only after the member changed something (not what was loaded), and never after the send.
     if (init.replaceEmailId || !touched.current || done.current) return;
     saver.update(draftArgs());
-  }, [to, cc, bcc, typed, subject, body, readyFiles, from]);
+  }, [to, cc, bcc, typed, subject, body, bodyHtml, readyFiles, from]);
   // A forward starts with the quoted original and its subject: it counts as written once anything the member controls
   // changed (text, any recipient row, subject, files).
   const forwardEdited = body !== init.text || toNow.length > 0 || ccNow.length > 0 || bccNow.length > 0 || subject !== init.subject || uploads.items.length > 0;
@@ -315,7 +327,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   // ---- Send --------------------------------------------------------------------------------------------------------
   const busy = !note && (uploads.busy || uploads.failed);
   // Send is offered once there is something to send; an address that is not valid stops it with an error on its row.
-  const ready = !!body.trim() && !busy && (isReply || note || toNow.length > 0) && (kind !== "compose" || !!from);
+  const ready = !tooLong && !!body.trim() && !busy && (isReply || note || toNow.length > 0) && (kind !== "compose" || !!from);
   // "Enviar mais tarde": files past 10 MB in all go as links, which a scheduled send can't carry (blocked here, before
   // the server would refuse it). A forward's own files count too.
   const forwarded = kind === "forward" && init.messageId ? forwardedFiles(messages.find((m) => m._id === init.messageId)?.attachments ?? []) : [];
@@ -336,6 +348,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
       const badCc = ccNow.find((x) => !validToken(x));
       const badBcc = bccNow.find((x) => !validToken(x));
       if (badTo !== undefined || badCc !== undefined || badBcc !== undefined) {
+        if (badCc !== undefined || badBcc !== undefined) setDetails(true);
         setInvalid({ field: badTo !== undefined ? "to" : badCc !== undefined ? "cc" : "bcc", message: t("compose.invalidAddress", { address: (badTo ?? badCc ?? badBcc)! }) });
         return;
       }
@@ -343,7 +356,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
     const to = toNow;
     const cc = ccNow;
     const bcc = bccNow;
-    const text = body.trim();
+    const text = bodyHtml ? body : body.trim();
     const files = uploads.attachments;
     if (init.replaceEmailId && !connected) return notify(t("common.offline"));
     if (later || init.replaceEmailId) return schedule(sendAt ?? 0, { to, cc, bcc, text, files });
@@ -354,6 +367,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
     // One id for this send, whatever its retries (the server sends it once).
     // A scheduled send carries its time; it goes through the same mutation (optimistic, queued offline, one requestId).
     const extra = {
+      ...rich,
       ...(files.length ? { attachments: files } : {}),
       ...(bcc.length ? { bcc } : {}),
       ...(withSignature ? {} : { signature: false }),
@@ -402,7 +416,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
           // Its draft's id may not be known yet (first save on its way, or queued offline): what it had comes back from
           // memory then, so the sheet never opens empty.
           const id = saver.id();
-          const restore = keepUndoneCompose({ mailbox: from, to: args.to, cc: cc, bcc, subject: args.subject, text, attachments: files });
+          const restore = keepUndoneCompose({ ...rich, mailbox: from, to: args.to, cc: cc, bcc, subject: args.subject, text, attachments: files });
           router.push({ pathname: "/compose", params: id ? { draftId: id, restore } : { mailbox: from, restore } });
         },
       );
@@ -422,6 +436,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
     saver.pause();
     const when = formatLater(sendAt, Date.now(), locale, clock24, deviceTimeZone());
     const extra = {
+      ...rich,
       ...(o.files.length ? { attachments: o.files } : {}),
       ...(o.bcc.length ? { bcc: o.bcc } : {}),
       ...(withSignature ? {} : { signature: false }),
@@ -576,6 +591,17 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
                 autoFocus={!to.length && kind === "compose"}
               />
             )}
+            <View style={styles.fromRow}>
+              <ThemedText variant="footnote" tone="secondary" style={styles.grow} numberOfLines={2}>
+                {details ? t("compose.ccBcc") : [
+                  ccNow.length ? t("compose.cc") + " (" + ccNow.length + ")" : "",
+                  bccNow.length ? t("compose.bcc") + " (" + bccNow.length + ")" : "",
+                  box?.address ?? from ?? "",
+                ].filter(Boolean).join(" · ")}
+              </ThemedText>
+              <IconButton variant="plain" icon={details ? Icons.previous : Icons.next} label={t(details ? "compose.collapse" : "compose.details")} onPress={() => setDetails(!details)} />
+            </View>
+            {details ? <>
             <TokenField
               label={`${t("compose.cc")}:`}
               tokens={cc}
@@ -608,6 +634,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
                 <ThemedText variant="body" tone="secondary" numberOfLines={1}>{`${t("compose.from")}: ${box?.address ?? from ?? ""}`}</ThemedText>
               </View>
             )}
+            </> : null}
             <Separator inset={screenEdge} />
             <View style={styles.subjectRow}>
               <ThemedText variant="body" tone="secondary">{`${t("compose.subject")}:`}</ThemedText>
@@ -622,6 +649,10 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
             <Separator inset={screenEdge} />
           </>
         )}
+        {foreign && body === original.text && !markdown ? <ThemedText variant="footnote" tone="secondary" style={styles.quoted}>{t("compose.foreign")}</ThemedText> : null}
+        {markdown && !note ? <ThemedText variant="footnote" tone="secondary" style={styles.quoted}>{t("compose.syntax")}</ThemedText> : null}
+        {tooLong ? <ThemedText variant="footnote" style={styles.quoted}>{t("compose.tooLong")}</ThemedText> : null}
+        {preview && bodyHtml && !tooLong ? <EmailHtmlView key={bodyHtml.length} messageId="draft-preview" html={bodyHtml} loadImages={false} cid={NO_CID} /> :
         <TextInput
           value={body}
           onChangeText={(v) => (setBody(v), touch())}
@@ -634,7 +665,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
           textAlignVertical="top"
           {...inputAccent(c)}
           style={[styles.body, { color: c.labelText }, note && { backgroundColor: c.noteBackground }]}
-        />
+        />}
         {quoted ? (
           <ThemedText variant="footnote" tone="secondary" style={styles.quoted}>
             {t("compose.quoted", { name: quoted.from.name || quoted.from.email })}
@@ -647,6 +678,10 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
         ) : null}
         {note ? null : <UploadStrip items={uploads.items} onRetry={uploads.retry} onRemove={(id) => (uploads.remove(id), touch())} />}
         <View style={styles.actions}>
+          {note ? null : <MenuButton variant="icon" icon={Icons.format} label={t("compose.format")} items={[
+            { key:"markdown", label:t("compose.markdown"), checked:markdown, onPress:() => {setMarkdown(!markdown); setPreview(false); touch();} },
+            ...(bodyHtml ? [{ key:"preview", label:t("compose.preview"), checked:preview, onPress:() => setPreview(!preview) }] : []),
+          ]} />}
           {note ? null : <AttachmentMenu add={uploads.add} onEdit={touch} />}
           {note && mentions.length ? <MenuButton label={t("thread.mention")} icon={Icons.account}
             items={mentions.map(({ userId, name }) => ({ key:userId, label:name, onPress: () => {
@@ -690,7 +725,7 @@ const styles = StyleSheet.create({
   subject: { flex: 1, fontSize: type.body.fontSize, paddingVertical: spacing.sm },
   body: { minHeight: 180, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, paddingHorizontal: screenEdge, paddingTop: spacing.md, paddingBottom: spacing.md, ...corner(radius.xs) },
   quoted: { paddingHorizontal: screenEdge, paddingBottom: spacing.sm },
-  actions: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm },
+  actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm },
   signature: { marginHorizontal: screenEdge, paddingTop: spacing.md, gap: spacing.sm, borderTopWidth: hairline },
   signatureHead: { flexDirection: "row", alignItems: "center" },
   off: { opacity: 0.4, textDecorationLine: "line-through" },
