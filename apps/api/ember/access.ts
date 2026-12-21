@@ -54,7 +54,8 @@ export function personalName(address: string, taken: ReadonlySet<string>): strin
  */
 export function planPersonal(ctx: MutationCtx, userId: string, rawAddress: string): { name: string; address: string } {
   const own = ctx.db.query("personal").withIndex("by_user", (q) => q.eq("userId", userId)).first();
-  if (own) throw new Error(`a member must not have two personal mailboxes (they own ${own.mailbox})`);
+  // Worded "must be …" like the other refusals, so the HTTP API answers 422 (src/api.ts errorResponse).
+  if (own) throw new Error(`the member must be without a personal mailbox: they already own ${own.mailbox}`);
   const address = rawAddress.trim().toLowerCase();
   if (!/^[^\s@+]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(address)) throw new Error(`the personal address must be an email address without + (got ${JSON.stringify(rawAddress)})`);
   const domain = address.slice(address.lastIndexOf("@") + 1);
