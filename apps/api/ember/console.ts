@@ -254,9 +254,13 @@ export const members = query({
   },
 });
 
-/** Grants (or answers a request): only the fields sent change. An admin cannot take their own admin away. */
+/**
+ * Grants (or answers a request): only the fields sent change. An admin cannot take their own admin away.
+ * `personalAddress`: also creates their personal mailbox at that address (the grant dialog suggests one), in the same
+ * transaction: the grant and the mailbox both happen or neither does.
+ */
 export const saveMember = mutation({
-  args: { userId: v.string(), name: v.optional(v.union(v.string(), v.null())), mailboxes: v.optional(v.array(v.string())), admin: v.optional(v.boolean()) },
+  args: { userId: v.string(), name: v.optional(v.union(v.string(), v.null())), mailboxes: v.optional(v.array(v.string())), admin: v.optional(v.boolean()), personalAddress: v.optional(v.string()) },
   handler: (ctx, a) => {
     const me = adminOf(ctx);
     if (a.userId === me.userId && a.admin === false) throw new Error("you cannot remove your own admin access");
@@ -273,6 +277,7 @@ export const saveMember = mutation({
       ...(a.name !== undefined ? { name: a.name?.trim() || null } : {}),
       ...(a.mailboxes !== undefined ? { mailboxes: [...new Set(a.mailboxes)] } : {}),
       ...(a.admin !== undefined ? { admin: a.admin } : {}),
+      ...(a.personalAddress !== undefined ? { personalAddress: a.personalAddress } : {}),
     }) as string;
   },
 });

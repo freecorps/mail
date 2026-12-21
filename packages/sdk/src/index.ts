@@ -572,7 +572,7 @@ export class EmberMail {
     setStatus: (id: string, status: Thread["status"]) => this.request<{ status: string }>("POST", `/inbox/threads/${encodeURIComponent(id)}/status`, { status }),
     markRead: (id: string) => this.request<{ ok: boolean }>("POST", `/inbox/threads/${encodeURIComponent(id)}/read`, {}),
     search: (q: string, mailbox?: string) => this.request<{ data: Array<{ threadId: string; subject: string; snippet: string; mailbox: string }> }>("GET", `/inbox/search?${new URLSearchParams({ q, ...(mailbox ? { mailbox } : {}) })}`),
-    addMember: (o: { user_id: string; mailboxes?: string[]; name?: string | null; admin?: boolean }) => this.request<{ id: string }>("POST", "/inbox/members", o),
+    addMember: (o: { user_id: string; mailboxes?: string[]; name?: string | null; admin?: boolean; personal_address?: string }) => this.request<{ id: string }>("POST", "/inbox/members", o),
     /**
      * Sender rules: `reject` (refused at SMTP), `spam` (filed in Spam) or `allow` (never spam, beats a broader rule),
      * on an address or a domain (covers its subdomains). `mailbox`: that mailbox's; absent: the rules for every
