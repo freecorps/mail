@@ -23,6 +23,7 @@
         "@freecorps/ember-runtime": "^0.11.0",
         "@freecorps/ember-server": "^0.11.0",
         "@freecorps/ember-values": "^0.11.0",
+        "@freecorps/mail-core": "workspace:*",
         "@freecorps/mail-email-html": "workspace:*",
         "tldts": "^7.5.6",
       },
@@ -44,6 +45,7 @@
         "@freecorps/ember-offline": "^0.11.0",
         "@freecorps/ember-react-native": "^0.11.0",
         "@freecorps/ember-server": "^0.11.0",
+        "@freecorps/mail-core": "workspace:*",
         "@freecorps/mail-email-html": "workspace:*",
         "@react-native-async-storage/async-storage": "2.2.0",
         "@react-native-community/netinfo": "12.0.1",
@@ -95,6 +97,7 @@
         "@fontsource-variable/geist-mono": "^5.2.7",
         "@freecorps/ember-client": "^0.11.0",
         "@freecorps/ember-react": "^0.11.0",
+        "@freecorps/mail-core": "workspace:*",
         "@freecorps/mail-email-html": "workspace:*",
         "@tanstack/react-virtual": "^3.13.12",
         "@tiptap/extension-bubble-menu": "^3.33.1",
@@ -131,6 +134,10 @@
         "vite-plus": "1.4.0",
         "wrangler": "^4.157.0",
       },
+    },
+    "packages/core": {
+      "name": "@freecorps/mail-core",
+      "version": "0.0.0",
     },
     "packages/email-html": {
       "name": "@freecorps/mail-email-html",
@@ -507,6 +514,8 @@
     "@freecorps/ember-values": ["@freecorps/ember-values@0.11.0", "", {}, "sha512-uLf8LCxxzpD1GwzCFyostFY9VCh5lZIrEp+Q/+ilOBj74DA03//p6gz5WocCt9VlxDja5vIxADYFHseEntXzog=="],
 
     "@freecorps/mail-api": ["@freecorps/mail-api@workspace:apps/api"],
+
+    "@freecorps/mail-core": ["@freecorps/mail-core@workspace:packages/core"],
 
     "@freecorps/mail-email-html": ["@freecorps/mail-email-html@workspace:packages/email-html"],
 

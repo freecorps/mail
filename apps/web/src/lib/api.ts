@@ -5,10 +5,8 @@ import { makeFunctionReference } from "@freecorps/ember-client";
 export type ThreadStatus = "open" | "waiting" | "closed" | "spam";
 export type Direction = "inbound" | "outbound" | "note";
 
-export interface Address {
-  email: string;
-  name?: string;
-}
+import type { Address, PageOpts, ThreadsArgs, ContactData } from "@freecorps/mail-core";
+export type { Address, PageOpts, ThreadsArgs } from "@freecorps/mail-core";
 
 export interface Attachment {
   filename: string;
@@ -272,8 +270,6 @@ export interface PresenceRow {
 /** What a send takes on top of the composer's: when it goes (`sendAt`, ms, ≤ 366 days) and its blind copies. */
 export type SendExtras = { requestId?: string; sendAt?: number; bcc?: string[] };
 
-export type PageOpts = { numItems: number; cursor: string | null };
-
 // ---------------------------------------------------------------------------------------------- composer (#38)
 
 /** A file the member uploaded (`inbox:generateUploadUrl`), sent with a reply, a new conversation or a forward. */
@@ -343,7 +339,6 @@ export interface SavedReply {
 type SendResult = { emailId: string; messageId: string; status: string };
 type CancelResult = { ok: true; status: "canceled"; messageId?: string; threadDeleted?: boolean } | { ok: false; status: string };
 type NewThreadResult = SendResult & { threadId: string; number: number };
-export type ThreadsArgs = { mailbox: string; status?: string; paginationOpts?: PageOpts };
 
 // ---------------------------------------------------------------------------------------------- admin (console:*)
 
@@ -529,6 +524,7 @@ export const api = {
     views: q<"query", Record<string, never>, ViewCounts>("inbox:views"),
     thread: q<"query", { threadId: string }, ThreadDetail>("inbox:thread"),
     search: q<"query", { query: string; mailbox?: string }, SearchHit[]>("inbox:search"),
+    contacts: q<"query", Record<string, never>, ContactData>("inbox:contacts"),
     recent: q<"query", { threads?: number }, { threads: Thread[]; messages: Message[] }>("inbox:recent"),
     members: q<"query", { mailbox: string }, Member[]>("inbox:members"),
     attachments: q<"query", { threadId: string }, Record<string, string | null>>("inbox:attachments"),

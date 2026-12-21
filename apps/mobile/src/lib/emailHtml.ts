@@ -50,11 +50,11 @@ export const HEIGHT_PROBE = `(function(){
     var vw = d.clientWidth, w = d.scrollWidth;
     if (vw > 0 && w > vw + 1) b.style.zoom = String(Math.max(0.3, vw / w));
   }
-  function post(){ try { fit(); window.ReactNativeWebView.postMessage(String(Math.ceil(document.documentElement.scrollHeight))); } catch (e) {} }
+  function post(){ try { fit(); window.ReactNativeWebView.postMessage(String(Math.ceil(document.body.getBoundingClientRect().height))); } catch (e) {} }
   post();
   window.addEventListener('load', post);
   Array.prototype.forEach.call(document.images, function(i){ i.addEventListener('load', post); i.addEventListener('error', post); });
-  setTimeout(post, 300); setTimeout(post, 1200);
+  if (window.ResizeObserver) new ResizeObserver(post).observe(document.body);
 })(); true;`;
 
 /** Navigation requests the WebView may perform itself: only the initial string document. */

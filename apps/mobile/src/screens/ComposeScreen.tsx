@@ -1,3 +1,4 @@
+import { LINK_SEND_AHEAD_MS } from "@freecorps/mail-core";
 // The full composer: a reply (expanded from the quick reply bar), a forward, or a new message. A form sheet with
 // detents on iOS (pull it to half to read the conversation behind), the Material full-screen dialog on Android (close
 // and send in its top app bar). Mail's layout: Para / Cc as token rows with suggestions from the mail on the device,
@@ -40,7 +41,7 @@ import { haptics } from "../lib/haptics";
 import { formatLater, laterChoices } from "../lib/when";
 import { deviceTimeZone } from "../prefs";
 import { usePresence } from "../presence";
-import { RECENT_THREADS } from "../offline/replica";
+
 import { corner, disabledTint, hairline, inputAccent, radius, screenEdge, spacing, type, useColors } from "../theme";
 
 type Params = { threadId?: string; mode?: string; forwardThread?: string; forwardMessage?: string; mailbox?: string; to?: string; draftId?: string; restore?: string };
@@ -171,7 +172,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   const ios = process.env.EXPO_OS === "ios";
   const mailboxes = useQuery(api.inbox.mailboxes, {}) ?? [];
   const me = useQuery(api.inbox.me, {});
-  const recent = useQuery(api.inbox.recent, { threads: RECENT_THREADS });
+  const recent = useQuery(api.inbox.contacts, {});
   const saveDraft = useMutation(api.inbox.saveDraft);
   const deleteDraft = useMutation(api.inbox.deleteDraft);
   const replyM = useMutation(api.inbox.reply);
@@ -309,7 +310,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   const send = (sendAt?: number) => {
     if (!ready || scheduling) return;
     const later = sendAt !== undefined;
-    if (later && !schedulable.ok && sendAt! > Date.now() + 6 * 86400000) return notify(t("compose.scheduleBlocked"));
+    if (later && !schedulable.ok && sendAt! > Date.now() + LINK_SEND_AHEAD_MS) return notify(t("compose.scheduleBlocked"));
     // What is still being typed becomes a token (so a bad address shows as one, in red).
     if (typed.to.trim() || typed.cc.trim() || typed.bcc.trim()) {
       setTo(toNow);

@@ -421,6 +421,8 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
         keyboardShouldPersistTaps="handled"
         data={showRows ? vm.rows : []}
         keyExtractor={(r) => r.key}
+        windowSize={9}
+        maxToRenderPerBatch={8}
         extraData={editing}
         itemLayoutAnimation={still ? undefined : ROW_LAYOUT}
         ListHeaderComponent={header}

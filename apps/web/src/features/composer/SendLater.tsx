@@ -1,3 +1,4 @@
+import { LINK_SEND_AHEAD_MS } from "@freecorps/mail-core";
 // "Enviar mais tarde": the arrow next to Enviar (a split button), with tomorrow morning, tomorrow afternoon, Monday
 // morning and a date and time (⌘/Ctrl+Shift+Enter opens that one from the editor). Blocked ahead of time, with why,
 // when the files would go as links (past 10 MB in all): the server refuses those for a scheduled send.
@@ -65,7 +66,7 @@ export function SendLaterButton({ check, disabled, onPick }: { check: SendLaterC
           </p>
         )}
         {sendPresets(now).map((p) => (
-          <DropdownMenuItem key={p.id} disabled={blocked && p.at > now + 6 * 86400000} onSelect={() => onPick(p.at)}>
+          <DropdownMenuItem key={p.id} disabled={blocked && p.at > now + LINK_SEND_AHEAD_MS} onSelect={() => onPick(p.at)}>
             <Clock aria-hidden="true" />
             <span className="flex-1">{t(`schedule.${p.id}`)}</span>
             <span className="pl-3 text-xs text-muted-foreground">{formatAt(p.at, now, locale)}</span>

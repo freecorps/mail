@@ -6,7 +6,8 @@ import type { ScheduledSend } from "../api";
 import type { AttachmentArg } from "../lib/uploads";
 
 /** Bytes that go as attachments (apps/api `ATTACH_LIMIT`). Past it, files become links, and a send can't be scheduled. */
-export const ATTACH_LIMIT = 10 * 1024 * 1024;
+import { ATTACH_LIMIT } from "@freecorps/mail-core";
+export { ATTACH_LIMIT };
 
 /** A file of the send, with its size when known (a file restored from a draft may not say). */
 export type SizedFile = { size?: number | null };

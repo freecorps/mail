@@ -6,7 +6,7 @@
 // row's own width (measured: the iPad split's list column is a third of the window).
 // Screen readers get the same actions as accessibility actions on the row (ThreadsScreen), not through this gesture.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, useWindowDimensions, View, type ColorValue, type LayoutChangeEvent } from "react-native";
+import { Pressable, StyleSheet, View, type ColorValue, type LayoutChangeEvent } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { ReduceMotion, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -42,14 +42,14 @@ export interface SwipeGroup {
   settled(close: () => void, open: boolean): void;
   closeAll(): void;
   /** Some row is open: every row lays a tap-to-close layer over its content. */
-  anyOpen: boolean;
+  anyOpen: SharedValue<boolean>;
 }
 
 const GroupCtx = createContext<SwipeGroup | null>(null);
 
 export function useSwipeGroup(): SwipeGroup {
   const current = useRef<(() => void) | null>(null);
-  const [anyOpen, setAnyOpen] = useState(false);
+  const anyOpen = useSharedValue(false);
   const methods = useMemo(
     () => ({
       claim(close: () => void) {
@@ -58,27 +58,27 @@ export function useSwipeGroup(): SwipeGroup {
         if (current.current && current.current !== close) {
           const previous = current.current;
           current.current = null;
-          setAnyOpen(false);
+          anyOpen.set(false);
           previous();
         }
       },
       settled(close: () => void, open: boolean) {
         if (open) {
           current.current = close;
-          setAnyOpen(true);
+          anyOpen.set(true);
         } else if (current.current === close) {
           current.current = null;
-          setAnyOpen(false);
+          anyOpen.set(false);
         }
       },
       closeAll() {
         const c = current.current;
         current.current = null;
-        setAnyOpen(false);
+        anyOpen.set(false);
         c?.();
       },
     }),
-    [],
+    [anyOpen],
   );
   return useMemo(() => ({ ...methods, anyOpen }), [methods, anyOpen]);
 }
@@ -87,16 +87,13 @@ export const SwipeGroupProvider = GroupCtx.Provider;
 
 export function SwipeRow({ leading, trailing, enabled = true, children }: { leading: SwipeAction | null; trailing: SwipeAction[]; enabled?: boolean; children: ReactNode }) {
   const group = useContext(GroupCtx);
-  // The window until the row is measured (its first layout comes before any drag can start).
-  const windowWidth = useWindowDimensions().width;
-  const [rowWidth, setRowWidth] = useState(windowWidth);
-  const w = useSharedValue(windowWidth);
+  const w = useSharedValue(0);
   const onLayout = useCallback(
     (e: LayoutChangeEvent) => {
       const next = e.nativeEvent.layout.width;
       if (next > 0) {
         w.set(next);
-        setRowWidth(next);
+
       }
     },
     [w],
@@ -136,14 +133,19 @@ export function SwipeRow({ leading, trailing, enabled = true, children }: { lead
 
   const claim = group?.claim;
   const began = useCallback(() => claim?.(close), [claim, close]);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(resetTimer.current), []);
+  const anyOpen = group?.anyOpen;
+  const shield = useAnimatedStyle(() => ({ pointerEvents: (open || anyOpen?.get()) ? "auto" : "none" }));
   const run = useCallback(
     (side: "leading" | "trailing") => {
       const action = side === "leading" ? leading : trailing[0];
       setOpen(false);
       action?.onPress();
       // A removed row usually leaves the list; if it stays (a filter that still shows it), it comes back.
+      clearTimeout(resetTimer.current);
       if (action?.removes)
-        setTimeout(() => {
+        resetTimer.current = setTimeout(() => {
           progress.set(0);
           settle(0);
         }, 350);
@@ -225,26 +227,26 @@ export function SwipeRow({ leading, trailing, enabled = true, children }: { lead
     <GestureDetector gesture={pan}>
       <View style={styles.clip} onLayout={onLayout}>
         {leading ? (
-          <Animated.View style={[styles.panel, { width: rowWidth, backgroundColor: leading.color }, leadPanel]}>
+          <Animated.View style={[styles.panel, { width: "100%", backgroundColor: leading.color }, leadPanel]}>
             <Pressable style={styles.leadButton} onPress={tap(leading)} accessible={false} importantForAccessibility="no">
               <ActionFace action={leading} />
             </Pressable>
           </Animated.View>
         ) : null}
         {T ? (
-          <Animated.View style={[styles.panel, { width: rowWidth }, trailPanel]}>
+          <Animated.View style={[styles.panel, { width: "100%" }, trailPanel]}>
             {/* The edge action last, drawn on top: armed, it grows over the others. */}
             {[...trailing.keys()].reverse().map((i) => (
-              <TrailButton key={trailing[i]!.key} action={trailing[i]!} index={i} count={T} width={rowWidth} x={x} progress={progress} onPress={tap(trailing[i]!)} />
+              <TrailButton key={trailing[i]!.key} action={trailing[i]!} index={i} count={T} x={x} progress={progress} onPress={tap(trailing[i]!)} />
             ))}
           </Animated.View>
         ) : null}
         <Animated.View style={content}>
           {children}
           {/* While a row is open, a tap on any row closes it instead of opening a conversation. */}
-          {open || group?.anyOpen ? (
+          <Animated.View style={[StyleSheet.absoluteFill, shield]}>
             <Pressable style={StyleSheet.absoluteFill} onPress={() => (group ? group.closeAll() : close())} accessible={false} importantForAccessibility="no" />
-          ) : null}
+          </Animated.View>
         </Animated.View>
       </View>
     </GestureDetector>
@@ -256,7 +258,7 @@ export function SwipeRow({ leading, trailing, enabled = true, children }: { lead
  * width starts (Mail's spread: each button takes 1/count of what the finger revealed). The one nearer the edge is drawn
  * over it, so each shows only its share. Armed, the edge button's leading edge slides to the panel's start.
  */
-function TrailButton({ action, index, count, width, x, progress, onPress }: { action: SwipeAction; index: number; count: number; width: number; x: SharedValue<number>; progress: SharedValue<number>; onPress(): void }) {
+function TrailButton({ action, index, count, x, progress, onPress }: { action: SwipeAction; index: number; count: number; x: SharedValue<number>; progress: SharedValue<number>; onPress(): void }) {
   const style = useAnimatedStyle(() => {
     const revealed = Math.max(0, -x.get());
     const start = (revealed * (count - 1 - index)) / count;
@@ -264,7 +266,7 @@ function TrailButton({ action, index, count, width, x, progress, onPress }: { ac
     return { transform: [{ translateX: start }], opacity: 1 - progress.get() };
   });
   return (
-    <Animated.View style={[styles.trailButton, { width, backgroundColor: action.color }, style]}>
+    <Animated.View style={[styles.trailButton, { width: "100%", backgroundColor: action.color }, style]}>
       <Pressable style={styles.fill} onPress={onPress} accessible={false} importantForAccessibility="no">
         <ActionFace action={action} />
       </Pressable>

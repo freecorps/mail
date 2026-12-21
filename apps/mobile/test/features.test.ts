@@ -587,24 +587,24 @@ describe("presets in the device's time zone", () => {
   const spNow = Date.UTC(2026, 10, 11, 17, 30);
   const SP = "America/Sao_Paulo";
 
-  it("snooze: tonight 18:00, tomorrow 08:00, next Monday 08:00, as wall clock in the zone", () => {
+  it("snooze: tonight 19:00, tomorrow 08:00, next Monday 08:00, as wall clock in the zone", () => {
     const p = snoozePresets(spNow, SP);
     expect(p.map((x) => x.key)).toEqual(["tonight", "tomorrow", "nextWeek"]);
     expect(p.map((x) => wallClock(x.at, SP))).toMatchObject([
-      { day: 11, hour: 18, minute: 0 },
+      { day: 11, hour: 19, minute: 0 },
       { day: 12, hour: 8, minute: 0 },
       { day: 16, hour: 8, minute: 0, weekday: 1 },
     ]);
-    // Past 17:00 "Hoje à noite" is less than an hour away: not offered.
-    expect(snoozePresets(Date.UTC(2026, 10, 11, 20, 10), SP).map((x) => x.key)).toEqual(["tomorrow", "nextWeek"]);
+    // Past 18:00 "Hoje à noite" is less than an hour away: not offered.
+    expect(snoozePresets(Date.UTC(2026, 10, 11, 21, 10), SP).map((x) => x.key)).toEqual(["tomorrow", "nextWeek"]);
     // On a Sunday next Monday is tomorrow: one choice, not two.
     expect(snoozePresets(Date.UTC(2026, 10, 15, 13), SP).map((x) => x.key)).toEqual(["tonight", "tomorrow"]);
   });
 
   it("the same instant is a different day elsewhere (Tokyo), and DST keeps 08:00 at 08:00 (New York, Nov 1 2026)", () => {
-    // 14:30 in São Paulo is 02:30 Thursday in Tokyo: "tonight" is Thursday 18:00 there.
+    // 14:30 in São Paulo is 02:30 Thursday in Tokyo: "tonight" is Thursday 19:00 there.
     const tk = snoozePresets(spNow, "Asia/Tokyo");
-    expect(wallClock(tk[0]!.at, "Asia/Tokyo")).toMatchObject({ day: 12, hour: 18 });
+    expect(wallClock(tk[0]!.at, "Asia/Tokyo")).toMatchObject({ day: 12, hour: 19 });
     // Sat Oct 31 2026 12:00 EDT; tomorrow is Sunday Nov 1, after the clocks go back (EST, UTC-5).
     const NY = "America/New_York";
     const sat = Date.UTC(2026, 9, 31, 16);

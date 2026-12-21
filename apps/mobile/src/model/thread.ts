@@ -52,13 +52,20 @@ export interface MessageItem {
 }
 
 /** `Content-ID` → URL for the inline attachments whose URL is known. */
+const emptyCid = Object.freeze({});
+const cidCache = new WeakMap<Message, { urls: Record<string, string | null> | undefined; value: Record<string, string> }>();
 export function cidMap(m: Message, urls: Record<string, string | null> | undefined): Record<string, string> {
+  if (!m.attachments.length || !urls) return emptyCid;
+  const cached = cidCache.get(m);
+  if (cached && cached.urls === urls) return cached.value;
   const out: Record<string, string> = {};
   for (const a of m.attachments) {
     const u = urls?.[a.file];
     if (a.contentId && u) out[a.contentId.replace(/^<|>$/g, "")] = u;
   }
-  return out;
+  const value = Object.keys(out).length ? out : emptyCid;
+  cidCache.set(m, { urls, value });
+  return value;
 }
 
 export function messageItems(messages: readonly Message[], urls: Record<string, string | null> | undefined): MessageItem[] {
@@ -68,7 +75,7 @@ export function messageItems(messages: readonly Message[], urls: Record<string, 
 /** `markOnOpen: false` for a context-menu preview (iOS `Link.Preview`): peeking does not read the conversation. */
 export function useThread(threadId: string, { markOnOpen = true }: { markOnOpen?: boolean } = {}) {
   const s = useQuerySnapshot(api.inbox.thread, { threadId });
-  const urlsSnap = useQuerySnapshot(api.inbox.attachments, { threadId });
+  const urlsSnap = useQuerySnapshot(api.inbox.attachments, !isOptimisticId(threadId) && s.value?.messages.some((m) => m.attachments.length) ? { threadId } : "skip");
   const { online } = useConnectionState();
   const markRead = useMutation(api.inbox.markRead);
   const markUnread = useMutation(api.inbox.markUnread);

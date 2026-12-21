@@ -116,9 +116,12 @@ export function ThreadView({
   const tagActions = useTagActions();
   const snoozer = useSnooze();
   const activity = useActivity(threadId, vm.thread !== null);
-  const others_ = usePresence(threadId);
+  const boxes = useMailboxes().mailboxes;
+  const personal = isPersonal(boxes, vm.thread?.mailbox);
+  const shared = boxes.some((b) => b.name === vm.thread?.mailbox && !b.personal);
+  const others_ = usePresence(threadId, shared);
   const [replying, setReplying] = useState(false);
-  useOwnPresence(threadId, replying, vm.thread !== null);
+  useOwnPresence(threadId, replying, shared);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [allTags, setAllTags] = useState(false);
   const cancelM = useMutation(api.inbox.cancelScheduled);
@@ -134,9 +137,6 @@ export function ThreadView({
   );
   const actions = useThreadActions();
   const scheduled = useScheduled(threadId);
-  const boxes = useMailboxes().mailboxes;
-  // In your own mailbox there is nobody to assign to and nobody to leave a note for.
-  const personal = isPersonal(boxes, vm.thread?.mailbox);
   // Deleting is for admins (shared mailboxes) and for the owner (their own mailbox).
   const canDelete = personal || admin;
   const deleteThread = useMutation(api.inbox.deleteThread);
@@ -759,7 +759,9 @@ function MessageBlock({
   const { t, locale } = useI18n();
   const m = item.message;
   const name = authorOf(m);
-  const files = m.attachments.filter((a) => !(a.inline && a.contentId && item.cid[a.contentId.replace(/^<|>$/g, "")]));
+  const files = m.attachments.filter(
+    (a) => !(a.inline && a.contentId && m.html?.toLowerCase().includes("cid:" + a.contentId.replace(/^<|>$/g, "").toLowerCase())),
+  );
 
   if (m.direction === "note") {
     const noteHead = (
@@ -877,7 +879,7 @@ function MessageBlock({
           />
         )}
         {m.html && !item.pending ? (
-          <HtmlBody html={m.html} cid={item.cid} title={t("thread.messageFrame", { from: name })} />
+          <HtmlBody messageId={m._id} html={m.html} cid={item.cid} title={t("thread.messageFrame", { from: name })} />
         ) : (
           <MessageText text={m.text} />
         )}
@@ -943,18 +945,18 @@ function QuoteToggle({ open, onToggle: flip }: { open: boolean; onToggle: () => 
  * Like plain text: the body's frame stays as it is (no reload, same height, same scroll) and the quote opens in a
  * frame of its own under "•••", so the toggle stays where it was clicked. Loading images loads them in both.
  */
-function HtmlBody({ html, cid, title }: { html: string; cid: Record<string, string>; title: string }) {
+function HtmlBody({ messageId, html, cid, title }: { messageId: string; html: string; cid: Record<string, string>; title: string }) {
   const { t } = useI18n();
   const split = useMemo(() => splitQuotedHtml(html), [html]);
   const [quote, setQuote] = useState(false);
   const [load, setLoad] = useState(false);
   const images = useMemo(() => ({ load, onLoad: () => setLoad(true) }), [load]);
-  if (!split) return <EmailFrame html={html} cid={cid} title={title} images={images} />;
+  if (!split) return <EmailFrame messageId={messageId} html={html} cid={cid} title={title} images={images} />;
   return (
     <>
-      <EmailFrame html={split.body} cid={cid} title={title} images={images} />
+      <EmailFrame messageId={messageId} html={split.body} cid={cid} title={title} images={images} />
       <QuoteToggle open={quote} onToggle={() => setQuote((q) => !q)} />
-      {quote && <EmailFrame html={split.quote} cid={cid} title={`${title}: ${t("thread.quoted")}`} images={images} />}
+      {quote && <EmailFrame messageId={messageId} html={split.quote} cid={cid} title={`${title}: ${t("thread.quoted")}`} images={images} />}
     </>
   );
 }
