@@ -13,7 +13,7 @@
 //   POST   /suppressions { email } DELETE /suppressions/:email
 //   GET    /inbox/mailboxes        POST /inbox/mailboxes { name, address, display_name?, auto_reply?, owner?, catch_all?, retention? }
 //   GET    /inbox/threads?mailbox=&status=&cursor=   GET /inbox/threads/:id   POST /inbox/threads/:id/reply { text }
-//   GET    /inbox/search?q=&mailbox=                  POST /inbox/members { user_id, mailboxes, admin? }
+//   GET    /inbox/search?q=&mailbox=                  POST /inbox/members { user_id, mailboxes, admin?, personal_address? }
 //   DELETE /inbox/threads/:id (full_access: the conversation, its messages and files, for good)
 //   GET    /inbox/sent?mailbox=&before=&limit=     GET /inbox/members (members + access requests)
 //   GET    /inbox/sender-rules?mailbox=            POST /inbox/sender-rules { pattern, action, mailbox?, note? }
@@ -757,12 +757,14 @@ http.route({
   method: "POST",
   handler: route(async (ctx, request, p) => {
     need(p);
-    const b = await body<{ user_id?: string; name?: string | null; mailboxes?: string[]; admin?: boolean }>(request);
+    const b = await body<{ user_id?: string; name?: string | null; mailboxes?: string[]; admin?: boolean; personal_address?: string }>(request);
     if (typeof b.user_id !== "string" || !b.user_id) throw new ApiError(422, "missing_required_field", "user_id is required");
     if (b.mailboxes !== undefined && (!Array.isArray(b.mailboxes) || b.mailboxes.some((m) => typeof m !== "string"))) throw new ApiError(422, "validation_error", "mailboxes must be an array of names");
     if (b.admin !== undefined && typeof b.admin !== "boolean") throw new ApiError(422, "validation_error", "admin must be a boolean");
-    // Patch: only the fields sent change (admin: false revokes; name: null clears).
-    return json({ id: await ctx.runMutation(internal.admin.upsertMember, { userId: b.user_id, ...(b.mailboxes !== undefined ? { mailboxes: b.mailboxes } : {}), ...(b.name !== undefined ? { name: b.name || null } : {}), ...(b.admin !== undefined ? { admin: b.admin } : {}) }) }, 201);
+    if (b.personal_address !== undefined && typeof b.personal_address !== "string") throw new ApiError(422, "validation_error", "personal_address must be an email address");
+    // Patch: only the fields sent change (admin: false revokes; name: null clears). `personal_address`: their own
+    // mailbox too, created personal (refused if they have one, or the address is taken or not on a receiving domain).
+    return json({ id: await ctx.runMutation(internal.admin.upsertMember, { userId: b.user_id, ...(b.mailboxes !== undefined ? { mailboxes: b.mailboxes } : {}), ...(b.name !== undefined ? { name: b.name || null } : {}), ...(b.admin !== undefined ? { admin: b.admin } : {}), ...(b.personal_address !== undefined ? { personalAddress: b.personal_address } : {}) }) }, 201);
   }),
 });
 

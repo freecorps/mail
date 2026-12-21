@@ -1,14 +1,28 @@
 import { v } from "@freecorps/ember-server";
-import { internalMutation, internalQuery } from "./_generated/server";
+import { internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
+import { createPersonal, planPersonal } from "./access.ts";
 
 /**
  * Grants a user (identity subject) access to mailboxes (HTTP: POST /inbox/members, full_access keys). Patch
  * semantics: a field that is absent keeps its stored value (a new member starts with no mailboxes, not admin);
- * `name: null` clears the name.
+ * `name: null` clears the name. `personalAddress`: also a new mailbox at that address, personal to them (named after it,
+ * shown with their name); refused, with nothing written, when they already own one or the address cannot be theirs.
  */
 export const upsertMember = internalMutation({
-  args: { userId: v.string(), name: v.optional(v.union(v.null(), v.string())), mailboxes: v.optional(v.array(v.string())), admin: v.optional(v.boolean()) },
+  args: { userId: v.string(), name: v.optional(v.union(v.null(), v.string())), mailboxes: v.optional(v.array(v.string())), admin: v.optional(v.boolean()), personalAddress: v.optional(v.string()) },
   handler: (ctx, a) => {
+    const plan = a.personalAddress !== undefined ? planPersonal(ctx, a.userId, a.personalAddress) : null;
+    const id = writeMember(ctx, a);
+    if (plan) {
+      const name = ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", a.userId)).first()?.name ?? null;
+      createPersonal(ctx, a.userId, plan, name);
+    }
+    return id;
+  },
+});
+
+/** The member row (created from their access request, which is then answered, or patched). */
+function writeMember(ctx: MutationCtx, a: { userId: string; name?: string | null; mailboxes?: string[]; admin?: boolean }) {
     const prev = ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", a.userId)).first();
     if (prev) {
       ctx.db.patch(prev._id, {
@@ -24,8 +38,7 @@ export const upsertMember = internalMutation({
     // Absent `name`: the one they signed in with, from their request.
     const name = a.name !== undefined ? a.name : (asked?.name ?? null);
     return ctx.db.insert("members", { userId: a.userId, mailboxes: a.mailboxes ?? [], ...(name ? { name } : {}), ...(a.admin !== undefined ? { admin: a.admin } : {}) });
-  },
-});
+}
 
 /** Members (with their personal mailbox, if any) and the people waiting for access, newest first (GET /inbox/members). */
 export const listMembers = internalQuery({

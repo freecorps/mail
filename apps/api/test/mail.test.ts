@@ -779,6 +779,30 @@ describe("mail app", () => {
     expect((await as("mutation", "removeMember", { userId: "wolf" })).error.message).toMatch(/personal mailbox wolf/);
     expect((await as("mutation", "removeMember", { userId: "new-1" })).value).toBe(true);
 
+    // Granting with a personal address: the mailbox is made at once, personal to them, named after the address and
+    // shown with their name. A refused one (taken address, a domain that does not receive, a second one) writes nothing.
+    expect((await as("mutation", "saveMember", { userId: "new-2", name: "Júlia Prado", personalAddress: " Julia.Prado@acme.test " })).ok).toBe(true);
+    expect((await as("query", "members")).value.members.find((m: any) => m.userId === "new-2")).toMatchObject({ personalMailbox: "julia", mailboxes: [], admin: false });
+    expect((await as("query", "mailboxes")).value.find((b: any) => b.name === "julia")).toMatchObject({ address: "julia.prado@acme.test", displayName: "Júlia Prado", owner: "new-2", counts: null });
+    expect((await call("query", "inbox:me", {}, "user:new-2")).value).toMatchObject({ member: true, mailboxes: ["julia"] });
+    expect((await call("query", "inbox:threads", { mailbox: "julia" }, "user:root-1")).error).toBeTruthy();
+    expect((await as("mutation", "saveMember", { userId: "new-3", personalAddress: "support@acme.test" })).error.message).toMatch(/already belongs to mailbox support/);
+    expect((await as("mutation", "saveMember", { userId: "new-3", personalAddress: "new3@nowhere.test" })).error.message).toMatch(/receives mail here/);
+    expect((await as("mutation", "saveMember", { userId: "new-3", personalAddress: "new3+x@acme.test" })).error.message).toMatch(/without \+/);
+    expect((await as("query", "members")).value.members.some((m: any) => m.userId === "new-3")).toBe(false);
+    expect((await as("mutation", "saveMember", { userId: "new-2", personalAddress: "julia2@acme.test" })).error.message).toMatch(/already own julia/);
+    expect((await admin.inbox.addMember({ user_id: "new-2", personal_address: "julia2@acme.test" })).error).toMatchObject({ statusCode: 422, message: expect.stringMatching(/already own julia/) });
+    // acme.test has a catch-all mailbox (geral): an address a mailbox has still goes to that mailbox, not the catch-all.
+    const hi = inbound("bia@user.test", "julia.prado@acme.test", mime({ from: "bia@user.test", to: "julia.prado@acme.test", subject: "Oi Júlia", text: "x", id: "in-julia@user.test" }));
+    await worker.email(hi.msg as never, env as never, createExecutionContext());
+    expect(hi.out.rejected).toBeNull();
+    expect((await call("query", "inbox:threads", { mailbox: "julia" }, "user:new-2")).value.page.map((t: any) => t.subject)).toEqual(["Oi Júlia"]);
+    expect((await call("query", "inbox:threads", { mailbox: "geral" }, "user:root-1")).value.page.some((t: any) => t.subject === "Oi Júlia")).toBe(false);
+    // Same first word: the next free name. The HTTP API takes it as personal_address.
+    expect((await admin.inbox.addMember({ user_id: "new-4", personal_address: "julia@acme.test" })).error).toBeNull();
+    expect((await admin.inbox.members()).data!.data.find((m) => m.user_id === "new-4")).toMatchObject({ personal_mailbox: "julia-2" });
+    expect((await admin.inbox.addMember({ user_id: "new-5", personal_address: "not an address" })).error).toMatchObject({ statusCode: 422 });
+
     // Emails and suppressions by project; a personal mailbox's project is refused.
     const projects = (await as("query", "projects")).value as string[];
     expect(projects).toEqual(expect.arrayContaining(["default", "acme", "mailbox:support"]));
