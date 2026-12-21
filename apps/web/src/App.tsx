@@ -1,9 +1,10 @@
 // Providers and the session gate: signed out → sign-in; signed in but not a member → "ask an admin"; member → inbox.
-import { lazy, Suspense, useEffect, useState } from "react";
-import { EmberProvider, useEmberClient, useQuerySnapshot } from "@freecorps/ember-react";
+import { Component, lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { EmberProvider, useQuerySnapshot } from "@freecorps/ember-react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Inbox } from "@/features/Inbox";
+import { cancelAll } from "@/model/outbox";
+import { useI18n } from "@/i18n/context";
 import { Splash } from "@/features/Splash";
 import { I18nProvider } from "@/i18n";
 import { api } from "@/lib/api";
@@ -13,48 +14,92 @@ import { multiTab } from "@freecorps/ember-client/multitab";
 import { usePrefs } from "@/lib/prefs";
 
 // Signed-in members never see these: their own chunks (the splash covers the moment they load).
+const Inbox = lazy(() => import("@/features/Inbox").then((m) => ({ default: m.Inbox })));
 const SignIn = lazy(() => import("@/features/SignIn").then((m) => ({ default: m.SignIn })));
 const NotMember = lazy(() => import("@/features/NotMember").then((m) => ({ default: m.NotMember })));
 
 export function App() {
   const prefs = usePrefs();
-  const [client] = useState(() =>
-    createMailClient({
-      url: window.location.origin,
-      auth: emberToken,
-      // Ember 0.10: every tab of the inbox shares one socket (the tab holding the lock keeps it; the next one takes
-      // over), large snapshots come compressed, and each session reports real-user latency (no personal data; the
-      // runtime writes it to Analytics Engine only) through the same-origin proxy's /api/*.
-      multiTab: multiTab({ name: "ember-mail" }),
-      zframe: true,
-      rum: { sampleRate: 1 },
-    }),
-  );
   return (
     <I18nProvider locale={prefs.locale}>
-      <EmberProvider client={client}>
-        <TooltipProvider delayDuration={500} skipDelayDuration={300}>
-          <Suspense fallback={<Splash />}>
-            <Gate />
-          </Suspense>
-          <Toaster theme={prefs.theme} position="bottom-center" />
-        </TooltipProvider>
-      </EmberProvider>
+      <Root />
     </I18nProvider>
+  );
+}
+
+class Boundary extends Component<{ children: ReactNode; fallback: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+function Root() {
+  const { t } = useI18n();
+  const prefs = usePrefs();
+  return (
+    <Boundary
+      fallback={
+        <main role="alert" className="grid h-dvh place-content-center gap-4">
+          {t("common.error")}
+          <button onClick={() => location.reload()}>{t("common.retry")}</button>
+        </main>
+      }
+    >
+      <TooltipProvider delayDuration={500} skipDelayDuration={300}>
+        <Suspense fallback={<Splash />}>
+          <Gate />
+        </Suspense>
+        <Toaster theme={prefs.theme} position="bottom-center" />
+      </TooltipProvider>
+    </Boundary>
   );
 }
 
 function Gate() {
   const session = authClient.useSession();
-  const ember = useEmberClient();
-  const userId = session.data?.user.id ?? null;
-  // A new identity (sign-in, sign-out, another account): drop a token request in flight and re-authenticate the socket.
-  useEffect(() => {
-    ember.setAuth(userId ? emberToken : undefined);
-  }, [ember, userId]);
-  if (session.isPending && !session.data) return <Splash />;
-  if (!userId) return <SignIn />;
-  return <Member key={userId} />;
+  const account = useRef<string | null>(null);
+  const id = session.data?.user.id ?? null;
+  const changed = account.current !== null && account.current !== id && (!!id || !session.isPending);
+  useLayoutEffect(() => {
+    if (changed) {
+      cancelAll();
+      window.location.replace(window.location.pathname);
+    } else if (id) account.current = id;
+  }, [changed, id]);
+  if (changed) return <Splash />;
+  if (!session.data) return session.isPending ? <Splash /> : <SignIn />;
+  return <Account key={id} userId={session.data.user.id} />;
+}
+
+function Account({ userId }: { userId: string }) {
+  const [client, setClient] = useState<ReturnType<typeof createMailClient> | null>(null);
+  useLayoutEffect(() => {
+    const connection = createMailClient({
+      url: window.location.origin,
+      auth: emberToken,
+      multiTab: multiTab({ name: "ember-mail-" + userId }),
+      zframe: true,
+      rum: { sampleRate: 1 },
+    });
+    setClient(connection);
+    return () => {
+      cancelAll();
+      connection.close();
+    };
+  }, [userId]);
+  return client ? (
+    <EmberProvider client={client}>
+      <Suspense fallback={<Splash />}>
+        <Member />
+      </Suspense>
+    </EmberProvider>
+  ) : (
+    <Splash />
+  );
 }
 
 function Member() {

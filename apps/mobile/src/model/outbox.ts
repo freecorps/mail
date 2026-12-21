@@ -76,6 +76,11 @@ export function createOutbox(opts: { now?: () => number; setTimeout?: (fn: () =>
       return true;
     },
     /** Sends everything waiting now (the app is going to the background). */
+    cancelAll() {
+      for (const job of jobs.values()) clear(job.timer);
+      jobs.clear();
+      emit();
+    },
     flushAll() {
       for (const id of [...jobs.keys()]) take(id)?.run();
     },

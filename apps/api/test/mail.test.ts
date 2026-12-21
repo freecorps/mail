@@ -1269,7 +1269,7 @@ describe("mail app", () => {
     expect((await mu("inbox:saveDraft", { kind: "compose", mailbox: "cs", threadId: t._id, text: "x" }, "cia")).error.message).toMatch(/no thread/);
     expect((await mu("inbox:saveDraft", { kind: "reply", text: "x" }, "cia")).error.message).toMatch(/threadId: required/);
     expect((await mu("inbox:saveDraft", { kind: "forward", threadId: t._id, text: "x" }, "cia")).error.message).toMatch(/not found in this thread/);
-    expect((await mu("inbox:saveDraft", { kind: "reply", threadId: t._id, text: "x".repeat(200_001) }, "cia")).error.message).toMatch(/at most 200k/);
+    expect((await mu("inbox:saveDraft", { kind: "reply", threadId: t._id, text: "x".repeat(50_001) }, "cia")).error.message).toMatch(/at most 50k/);
     const many = Array.from({ length: 51 }, (_, i) => `p${i}@user.test`);
     expect((await mu("inbox:saveDraft", { kind: "compose", mailbox: "cs", to: many, text: "x" }, "cia")).error.message).toMatch(/at most 50 recipients/);
     // A file still uploading may wait in a draft (it is checked when sent).
@@ -1389,13 +1389,14 @@ describe("mail app", () => {
     expect(e.html).toMatch(/Arquivos para baixar[^<]*<br>\s*<a href="[^"]+">a&amp;b\.bin<\/a> \(10\.0 MB\)/);
     // Sent now, the links work 7 days from now.
     expect(e.text).toContain(`links válidos até ${new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)}`);
-    // Scheduled, they would have to work 7 days from the send, past what a signed URL lives (7 days from now): refused,
-    // with nothing sent. A scheduled send whose files all fit as attachments goes.
+    // Linked files remain usable for at least a day after the scheduled time.
     const later = Date.now() + 3_600_000;
     const sched = await call("mutation", "inbox:reply", { threadId: t._id, text: "Amanhã.", sendAt: later, signature: false, attachments: [{ file: big, filename: "a&b.bin", contentType: "application/octet-stream" }] }, "user:cia");
-    expect(sched.error.code).toBe("ValidationError");
-    expect(sched.error.message).toMatch(/a scheduled send can't link files: past 10\.0 MB in all, files go as download links, which work at most 7 days from now and must work 7 days from the send/);
-    expect(await call("query", "inbox:scheduled", { threadId: t._id }, "user:cia")).toMatchObject({ value: [] });
+    expect(sched.value.status).toBe("scheduled");
+    expect((await sentEmail(sched.value.emailId)).text).toContain("Arquivos para baixar");
+    await call("mutation", "inbox:cancelScheduled", { emailId: sched.value.emailId }, "user:cia");
+    const tooLate = await call("mutation", "inbox:reply", { threadId: t._id, text: "Later", sendAt: Date.now() + 7 * 86400000, attachments: [{ file: big, filename: "big.bin", contentType: "application/octet-stream" }] }, "user:cia");
+    expect(tooLate.error.message).toMatch(/6 days ahead/);
     const small = await upload("cia", new TextEncoder().encode("pequeno"), "text/plain");
     const ok = await call("mutation", "inbox:reply", { threadId: t._id, text: "Amanhã.", sendAt: later, signature: false, attachments: [{ file: small, filename: "p.txt", contentType: "text/plain" }] }, "user:cia");
     expect(ok.value).toMatchObject({ status: "scheduled" });

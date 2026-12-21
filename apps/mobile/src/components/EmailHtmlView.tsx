@@ -5,7 +5,7 @@ import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react
 import { buildEmailDocument, HEIGHT_PROBE, isExternalLink, isInitialLoad } from "../lib/emailHtml";
 import { paper, type } from "../theme";
 
-export function EmailHtmlView({ html, loadImages, cid, label }: { html: string; loadImages: boolean; cid: Record<string, string>; label: string }) {
+export function EmailHtmlView({ html, loadImages, cid }: { html: string; loadImages: boolean; cid: Record<string, string> }) {
   const [height, setHeight] = useState(80);
   // The body text size of the ramp, scaled with Dynamic Type (up to 2×) like native text.
   const fontSize = Math.round((type.callout.fontSize ?? 16) * Math.min(PixelRatio.getFontScale(), 2));
@@ -25,9 +25,8 @@ export function EmailHtmlView({ html, loadImages, cid, label }: { html: string; 
   };
 
   return (
-    <View style={[styles.box, { height }]} accessible accessibilityLabel={label}>
+    <View style={[styles.box, { height }]}>
       <WebView
-        key={loadImages ? "images" : "blocked"}
         source={source}
         originWhitelist={["about:*", "data:*"]}
         onShouldStartLoadWithRequest={onShouldStart}
