@@ -426,6 +426,15 @@ describe("mail app", () => {
     expect((await get("/inbox/search?q=lunch&mailbox=wolf")).status).toBe(403);
     expect(((await (await get("/inbox/search?q=lunch")).json()) as any).data).toEqual([]);
 
+    const scheduled = await call("mutation", "inbox:reply", { threadId: t._id, text: "Private", sendAt: Date.now() + 3600000 }, "user:wolf");
+    const id = scheduled.value.emailId;
+    expect((await admin.emails.list({ project: "mailbox:wolf" })).error?.statusCode).toBe(403);
+    expect((await admin.emails.get(id)).error?.statusCode).toBe(403);
+    expect((await admin.emails.events(id)).error?.statusCode).toBe(403);
+    expect((await admin.emails.cancel(id)).error?.statusCode).toBe(403);
+    expect((await admin.apiKeys.create({ name: "private", project: "mailbox:wolf" })).error?.statusCode).toBe(422);
+    expect((await call("mutation", "inbox:cancelScheduled", { emailId: id }, "user:wolf")).value.ok).toBe(true);
+
     // Shared again (owner: null): back to admins and its members (none), and the admin sees it.
     expect((await admin.inbox.upsertMailbox({ name: "wolf", address: "wolf@acme.test", owner: null })).error).toBeNull();
     expect(await names("heitor")).toEqual(["heitor*", "privacy", "support", "wolf"]);

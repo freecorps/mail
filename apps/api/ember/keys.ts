@@ -9,6 +9,7 @@ export const insert = internalMutation({
   args: { name: v.string(), prefix: v.string(), hash: v.string(), permission: v.string(), project: v.string(), domain: v.optional(v.string()) },
   handler: (ctx, a) => {
     if (!(PERMISSIONS as readonly string[]).includes(a.permission)) throw new Error(`permission must be one of ${PERMISSIONS.join(", ")}`);
+    if (a.project.startsWith("mailbox:")) throw new Error("Invalid project: mailbox projects belong to the inbox");
     return ctx.db.insert("apiKeys", { ...a, createdAt: ctx.now });
   },
 });
