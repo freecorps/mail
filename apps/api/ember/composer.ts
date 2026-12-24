@@ -51,7 +51,7 @@ export function checkSignature(text: string, html: string | undefined) {
  * the member's signature for the mailbox (unless `signature: false`) and, on a reply, the attribution line.
  */
 export function sendExtras(db: DatabaseReader, userId: string, mailbox: string, a: { text: string; bodyHtml?: string; signature?: boolean; quoteHeader?: string }) {
-  bounded(a.text, L.body, "text");
+  bounded(a.text, L.text, "text");
   if (a.bodyHtml !== undefined) bounded(a.bodyHtml, L.body, "bodyHtml");
   if (a.quoteHeader !== undefined) bounded(a.quoteHeader, L.quoteHeader, "quoteHeader");
   const sig = a.signature === false ? null : effectiveSignature(db, userId, mailbox);
@@ -96,7 +96,7 @@ export function checkDraft(d: { to: string[]; cc: string[]; bcc: string[]; subje
   if (all.length > L.recipients) fail(`at most ${L.recipients} recipients (to + cc + bcc)`);
   for (const r of all) bounded(r, L.address, "address");
   bounded(d.subject, L.subject, "subject");
-  bounded(d.text, L.body, "text");
+  bounded(d.text, L.text, "text");
   if (d.bodyHtml !== undefined) bounded(d.bodyHtml, L.body, "bodyHtml");
   if (d.attachments.length > L.attachments) fail(`at most ${L.attachments} attachments`);
   for (const f of d.attachments) {
@@ -113,6 +113,6 @@ export function checkSavedReply(d: { title: string; text: string; bodyHtml?: str
   if (!d.title.trim()) fail("title: required");
   bounded(d.title, L.title, "title");
   if (!d.text.trim()) fail("text: required");
-  bounded(d.text, L.body, "text");
+  bounded(d.text, L.text, "text");
   if (d.bodyHtml !== undefined) bounded(d.bodyHtml, L.body, "bodyHtml");
 }

@@ -65,14 +65,14 @@ export function SendLaterButton({ check, disabled, onPick }: { check: SendLaterC
           </p>
         )}
         {sendPresets(now).map((p) => (
-          <DropdownMenuItem key={p.id} disabled={blocked} onSelect={() => onPick(p.at)}>
+          <DropdownMenuItem key={p.id} disabled={blocked && p.at > now + 6 * 86400000} onSelect={() => onPick(p.at)}>
             <Clock aria-hidden="true" />
             <span className="flex-1">{t(`schedule.${p.id}`)}</span>
             <span className="pl-3 text-xs text-muted-foreground">{formatAt(p.at, now, locale)}</span>
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={blocked} onSelect={() => openPicker({ kind: "sendAt", onPick })}>
+        <DropdownMenuItem onSelect={() => openPicker({ kind: "sendAt", onPick })}>
           <CalendarClock aria-hidden="true" />
           {t("schedule.pick")}
         </DropdownMenuItem>

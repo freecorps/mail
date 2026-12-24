@@ -160,7 +160,7 @@ export const ExpandedMessage = memo(function ExpandedMessage({
     <View style={note ? { backgroundColor: c.noteBackground } : null} accessibilityLabel={`${note ? `${t("thread.note")}, ` : outbound ? `${t("thread.sentA11y")}, ` : ""}${who}, ${when}`}>
       {head}
       {html && !preview ? (
-        <EmailHtmlView html={m.html!} loadImages={loadImages} cid={item.cid} label={m.text.slice(0, 500)} />
+        <EmailHtmlView html={m.html!} loadImages={loadImages} cid={item.cid} />
       ) : (
         <ThemedText selectable variant="callout" style={styles.text}>
           {m.text}
