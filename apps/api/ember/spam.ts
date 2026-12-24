@@ -14,7 +14,7 @@ import { components, internalAction, internalMutation, internalQuery, type Datab
 import { internal } from "./_generated/api";
 import { MAX_TOKENS, spamProbability, tokensOf, type TokenCounts } from "../src/spam/bayes.ts";
 import { orgDomain, SHARED_DOMAINS } from "../src/spam/domain.ts";
-import { linkDomains, linksOf } from "../src/spam/extract.ts";
+import { linkDomains, linksOf, visibleText } from "../src/spam/extract.ts";
 import { WELL_KNOWN } from "../src/spam/lists.ts";
 import { lookUp } from "../src/spam/lookups.ts";
 import { score } from "../src/spam/score.ts";
@@ -132,7 +132,7 @@ export const screen = internalAction({
     const m = a.message as ScreenMessage;
     const now = Date.now();
     const links = linksOf(m);
-    const tokens = tokensOf({ subject: m.subject, text: m.text, fromEmail: m.from.email, ...(m.replyTo ? { replyTo: m.replyTo.email } : {}), links });
+    const tokens = tokensOf({ subject: m.subject, text: visibleText(m), fromEmail: m.from.email, ...(m.replyTo ? { replyTo: m.replyTo.email } : {}), links });
     const fromDomain = orgDomain(m.from.email);
     const candidates = [...new Set([fromDomain, ...(m.replyTo ? [orgDomain(m.replyTo.email)] : []), ...linkDomains(links)])].slice(0, 20);
     const c = await ctx.runQuery(internal.spam.context, { from: m.from.email, tokens, domains: candidates, now });
@@ -183,7 +183,7 @@ export function train(ctx: MCtx, messages: ThreadMessage[], as: "spam" | "ham" |
     if ((prev?.as ?? null) === as) continue;
     const fromEmail = msg.from?.email ?? msg.fromEmail;
     if (!fromEmail) continue;
-    const tokens = tokensOf({ subject: msg.subject ?? "", text: msg.text ?? "", fromEmail, ...(msg.replyTo ? { replyTo: msg.replyTo.email } : {}), links: linksOf({ text: msg.text ?? "", ...(msg.html ? { html: msg.html } : {}) }) });
+    const tokens = tokensOf({ subject: msg.subject ?? "", text: visibleText({ text: msg.text ?? "", ...(msg.html ? { html: msg.html } : {}) }), fromEmail, ...(msg.replyTo ? { replyTo: msg.replyTo.email } : {}), links: linksOf({ text: msg.text ?? "", ...(msg.html ? { html: msg.html } : {}) }) });
     // `spamTrained.as` is a plain string in the schema, written only as "spam" or "ham" (below): anything else counts
     // as never trained, so it is not taken back from the counts.
     const was = prev?.as === "spam" || prev?.as === "ham" ? prev.as : null;
