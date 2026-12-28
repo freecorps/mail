@@ -15,21 +15,21 @@
       "name": "@freecorps/mail-api",
       "version": "0.0.0",
       "dependencies": {
-        "@freecorps/ember-audit": "^0.12.2",
-        "@freecorps/ember-auth": "^0.12.2",
-        "@freecorps/ember-email": "^0.12.2",
-        "@freecorps/ember-push": "^0.12.2",
-        "@freecorps/ember-rate-limit": "^0.12.2",
-        "@freecorps/ember-runtime": "^0.12.2",
-        "@freecorps/ember-server": "^0.12.2",
-        "@freecorps/ember-values": "^0.12.2",
+        "@freecorps/ember-audit": "^0.12.3",
+        "@freecorps/ember-auth": "^0.12.3",
+        "@freecorps/ember-email": "^0.12.3",
+        "@freecorps/ember-push": "^0.12.3",
+        "@freecorps/ember-rate-limit": "^0.12.3",
+        "@freecorps/ember-runtime": "^0.12.3",
+        "@freecorps/ember-server": "^0.12.3",
+        "@freecorps/ember-values": "^0.12.3",
         "@freecorps/mail-email-html": "workspace:*",
         "tldts": "^7.5.6",
       },
       "devDependencies": {
         "@cloudflare/vitest-plugin": "^1.5.1",
         "@cloudflare/workers-types": "^5.20261104.1",
-        "@freecorps/ember-cli": "^0.12.2",
+        "@freecorps/ember-cli": "^0.12.3",
         "@freecorps/mail-sdk": "workspace:*",
         "wrangler": "^4.157.0",
       },
@@ -39,11 +39,11 @@
       "version": "1.0.0",
       "dependencies": {
         "@expo/ui": "~58.0.28",
-        "@freecorps/ember-email": "^0.12.2",
-        "@freecorps/ember-expo-push": "0.12.2",
-        "@freecorps/ember-offline": "^0.12.2",
-        "@freecorps/ember-react-native": "^0.12.2",
-        "@freecorps/ember-server": "^0.12.2",
+        "@freecorps/ember-email": "^0.12.3",
+        "@freecorps/ember-expo-push": "0.12.3",
+        "@freecorps/ember-offline": "^0.12.3",
+        "@freecorps/ember-react-native": "^0.12.3",
+        "@freecorps/ember-server": "^0.12.3",
         "@freecorps/mail-email-html": "workspace:*",
         "@react-native-async-storage/async-storage": "2.2.0",
         "@react-native-community/netinfo": "12.0.1",
@@ -79,7 +79,7 @@
         "react-native-worklets": "0.13.0",
       },
       "devDependencies": {
-        "@freecorps/ember-client": "^0.12.2",
+        "@freecorps/ember-client": "^0.12.3",
         "@testing-library/react": "^16.3.3",
         "@types/react": "19",
         "happy-dom": "^21.0.4",
@@ -93,8 +93,8 @@
       "dependencies": {
         "@fontsource-variable/geist": "^5.2.8",
         "@fontsource-variable/geist-mono": "^5.2.7",
-        "@freecorps/ember-client": "^0.12.2",
-        "@freecorps/ember-react": "^0.12.2",
+        "@freecorps/ember-client": "^0.12.3",
+        "@freecorps/ember-react": "^0.12.3",
         "@freecorps/mail-email-html": "workspace:*",
         "@tanstack/react-virtual": "^3.13.12",
         "@tiptap/extension-bubble-menu": "^3.33.1",
@@ -117,7 +117,7 @@
       },
       "devDependencies": {
         "@cloudflare/workers-types": "^5.20261104.1",
-        "@freecorps/ember-server": "^0.12.2",
+        "@freecorps/ember-server": "^0.12.3",
         "@tailwindcss/vite": "^4.1.16",
         "@testing-library/react": "^16.3.3",
         "@types/react": "19.3.0",
@@ -476,35 +476,35 @@
 
     "@fontsource-variable/geist-mono": ["@fontsource-variable/geist-mono@5.3.0", "", {}, "sha512-vBbuwDEo9AkrqADMXOrlAR3DFcJi4/JxeuU43FoiQERnNwsfXNnvxvReZG02cQKmyk4DZkZdBZX3oTDvy2zBAw=="],
 
-    "@freecorps/ember-audit": ["@freecorps/ember-audit@0.12.2", "", { "dependencies": { "@freecorps/ember-server": "0.12.2", "@freecorps/ember-values": "0.12.2" } }, "sha512-FmAuo9AgOE28xwT1/MPaRbxo1Sp/ryvrBya9nrGUXIKo6dTg5KMy54xtNaH65pESGO/YUTV3fJbY7da1ZQLCSw=="],
+    "@freecorps/ember-audit": ["@freecorps/ember-audit@0.12.3", "", { "dependencies": { "@freecorps/ember-server": "0.12.3", "@freecorps/ember-values": "0.12.3" } }, "sha512-dxRceYIlD6dbLiQDn9NGd1umy+4uJwTMKeTP2B2oCgw00+I3VQAbqdWzthePPRExbp161qDSdq9ikP6KLmIdEw=="],
 
-    "@freecorps/ember-auth": ["@freecorps/ember-auth@0.12.2", "", { "dependencies": { "@better-auth/api-key": "~1.7.28", "@better-auth/core": "~1.7.28", "@better-auth/utils": "0.5.1", "@freecorps/ember-server": "0.12.2", "@freecorps/ember-values": "0.12.2", "@noble/hashes": "2.4.0", "better-auth": "~1.7.28", "jose": "^6.2.3", "rou3": "^0.9.1", "tldts-core": "^7.4.3" }, "peerDependencies": { "@freecorps/ember-runtime": "^0.12.2", "@tanstack/react-start": ">=1.170.0", "react": ">=18" }, "optionalPeers": ["@freecorps/ember-runtime", "@tanstack/react-start", "react"] }, "sha512-CqC53jjrC0eHV0huW4BwiH4r+cr+NIno/qIkVlY6mhDhKzzuVm9xngsmo6YfnIaL/hJmFv2K9NgZHp/p2S18dw=="],
+    "@freecorps/ember-auth": ["@freecorps/ember-auth@0.12.3", "", { "dependencies": { "@better-auth/api-key": "~1.7.28", "@better-auth/core": "~1.7.28", "@better-auth/utils": "0.5.1", "@freecorps/ember-server": "0.12.3", "@freecorps/ember-values": "0.12.3", "@noble/hashes": "2.4.0", "better-auth": "~1.7.28", "jose": "^6.2.3", "rou3": "^0.9.1", "tldts-core": "^7.4.3" }, "peerDependencies": { "@freecorps/ember-runtime": "^0.12.3", "@tanstack/react-start": ">=1.170.0", "react": ">=18" }, "optionalPeers": ["@freecorps/ember-runtime", "@tanstack/react-start", "react"] }, "sha512-85xDuQNXurrC6scaS1snLqJVfAZmcAkyrvJUoJGZNnlj3moemiQPzl6flg0dnV2guqbEm6A1xObEBqddVNChPA=="],
 
-    "@freecorps/ember-cli": ["@freecorps/ember-cli@0.12.2", "", { "dependencies": { "@freecorps/ember-auth": "0.12.2", "@freecorps/ember-client": "0.12.2", "@freecorps/ember-runtime": "0.12.2", "@freecorps/ember-server": "0.12.2", "@freecorps/ember-values": "0.12.2", "esbuild": "0.28.2", "miniflare": "5.20261103.0-beta", "typescript": "^5.9.3" }, "peerDependencies": { "wrangler": ">=4.40.0" }, "optionalPeers": ["wrangler"], "bin": { "ember": "bin/ember.js" } }, "sha512-348TXhyTL56FglMJjpMNFS5+p6t+OQneTndXaKf6psAu7VuI85YSJkD19LBWa4wLgAm9lM+h5QVk1DKpuWF/Bw=="],
+    "@freecorps/ember-cli": ["@freecorps/ember-cli@0.12.3", "", { "dependencies": { "@freecorps/ember-auth": "0.12.3", "@freecorps/ember-client": "0.12.3", "@freecorps/ember-runtime": "0.12.3", "@freecorps/ember-server": "0.12.3", "@freecorps/ember-values": "0.12.3", "esbuild": "0.28.2", "miniflare": "5.20261103.0-beta", "typescript": "^5.9.3" }, "peerDependencies": { "wrangler": ">=4.40.0" }, "optionalPeers": ["wrangler"], "bin": { "ember": "bin/ember.js" } }, "sha512-P1GCxaUhHDeGfpVv1xcQgtlH2rRBs6hZQ93zgjBJZEgcY//xjUephEuqysfokju6zzhp4LUTrmCM1mpL8vtArw=="],
 
-    "@freecorps/ember-client": ["@freecorps/ember-client@0.12.2", "", { "dependencies": { "@freecorps/ember-values": "0.12.2" } }, "sha512-5XAtHePx0RpXFOpKXHtW12CPQGKWMM6w/HQAuny64g/8LmaF95aQS9iXRijJVMMs3lqRtTIwG0j9BoSmopx6GQ=="],
+    "@freecorps/ember-client": ["@freecorps/ember-client@0.12.3", "", { "dependencies": { "@freecorps/ember-values": "0.12.3" } }, "sha512-N3R0WumV0OQkn9aDUO2o+EYZokqOdHeMpLTGlP22iHDfaPwbwA0sx/7qLSl9MQQGkVi5n6JTBxIsj8UxmDO3oA=="],
 
-    "@freecorps/ember-dashboard-sdk": ["@freecorps/ember-dashboard-sdk@0.12.2", "", {}, "sha512-n8gMv8nwVDlEwUXJTzogJyKzstwbMptaFEjW8leT44WtoyhokgD8tJ1lU9MlPNfGoTNprhAuZ1h8l3gX8uRcOg=="],
+    "@freecorps/ember-dashboard-sdk": ["@freecorps/ember-dashboard-sdk@0.12.3", "", {}, "sha512-cU/B7eRP1PTTKwis5YjC81lgKKGotpIKi+jojyQr6sEJUlnnXHJE8iQDB0x25yB9CHgftZ0cxNhOMlsCAklRSg=="],
 
-    "@freecorps/ember-email": ["@freecorps/ember-email@0.12.2", "", { "dependencies": { "@freecorps/ember-dashboard-sdk": "0.12.2", "@freecorps/ember-rate-limit": "0.12.2", "@freecorps/ember-server": "0.12.2", "@freecorps/ember-values": "0.12.2", "postal-mime": "^4.1.4" }, "peerDependencies": { "@freecorps/ember-e2ee": "^0.12.2" }, "optionalPeers": ["@freecorps/ember-e2ee"] }, "sha512-Nw66AZOnJY9gpfA/WGL9RRT+ZHpz9uBx3CmYvgw2tJLxG1KsP7Z058n7FXDJxUnEmHlg4C7rYRV6nWKF1JHqBg=="],
+    "@freecorps/ember-email": ["@freecorps/ember-email@0.12.3", "", { "dependencies": { "@freecorps/ember-dashboard-sdk": "0.12.3", "@freecorps/ember-rate-limit": "0.12.3", "@freecorps/ember-server": "0.12.3", "@freecorps/ember-values": "0.12.3", "postal-mime": "^4.1.4" }, "peerDependencies": { "@freecorps/ember-e2ee": "^0.12.3" }, "optionalPeers": ["@freecorps/ember-e2ee"] }, "sha512-b3UfE0LFV8BTWnCzpFypjnuFcK46sjWZZtYVnkXdFobVL5WYCKZxcwa04sbptL9myEZjlbq9bc/DiCNDiXdQTw=="],
 
-    "@freecorps/ember-expo-push": ["@freecorps/ember-expo-push@0.12.2", "", { "dependencies": { "@noble/ciphers": "^2.4.0", "@noble/curves": "^2.4.0", "@noble/hashes": "^2.4.0" }, "peerDependencies": { "expo": "*", "expo-constants": "*", "expo-crypto": "*", "expo-notifications": "*", "expo-secure-store": "*", "expo-task-manager": "*" }, "optionalPeers": ["expo", "expo-constants", "expo-crypto", "expo-notifications", "expo-secure-store", "expo-task-manager"] }, "sha512-hiohSrKQFLzpZMRPlAsFTL5CWoLWxWExuv7EzqBu7c5MxEju4dwjGbepfXMH58rqagz6vbXNzcrIb4TLb3yETA=="],
+    "@freecorps/ember-expo-push": ["@freecorps/ember-expo-push@0.12.3", "", { "dependencies": { "@noble/ciphers": "^2.4.0", "@noble/curves": "^2.4.0", "@noble/hashes": "^2.4.0" }, "peerDependencies": { "expo": "*", "expo-constants": "*", "expo-crypto": "*", "expo-notifications": "*", "expo-secure-store": "*", "expo-task-manager": "*" }, "optionalPeers": ["expo", "expo-constants", "expo-crypto", "expo-notifications", "expo-secure-store", "expo-task-manager"] }, "sha512-WGAURDdapJ9X+rQe4Yhv55+0CRBT+d/f+KMiEQijO/uPPNOGNyGPxHUVD+JPIjjT2e3jWBpolBB72+HpNNuVmQ=="],
 
-    "@freecorps/ember-offline": ["@freecorps/ember-offline@0.12.2", "", { "dependencies": { "@freecorps/ember-client": "0.12.2", "@freecorps/ember-server": "0.12.2", "@freecorps/ember-values": "0.12.2" }, "peerDependencies": { "@sqlite.org/sqlite-wasm": ">=3.50.0", "expo-sqlite": ">=15", "tinybase": ">=5" }, "optionalPeers": ["@sqlite.org/sqlite-wasm", "expo-sqlite", "tinybase"] }, "sha512-DjWGsSvy88DSaeDJ/4RM4zxzupeaNHcWgfw+AzNVWxCN0sgxF87ZYRXddSxOhjj392aEIYHiH26nfRMOGXuuEA=="],
+    "@freecorps/ember-offline": ["@freecorps/ember-offline@0.12.3", "", { "dependencies": { "@freecorps/ember-client": "0.12.3", "@freecorps/ember-server": "0.12.3", "@freecorps/ember-values": "0.12.3" }, "peerDependencies": { "@sqlite.org/sqlite-wasm": ">=3.50.0", "expo-sqlite": ">=15", "tinybase": ">=5" }, "optionalPeers": ["@sqlite.org/sqlite-wasm", "expo-sqlite", "tinybase"] }, "sha512-L5m14ymI8xkqkFauY77bRYWs5cTb6f8id/1Kc210VN1Rbxn+QrEpdUnGwFscmWRPDqjd5VZYEuEeSiA9KkT5sQ=="],
 
-    "@freecorps/ember-push": ["@freecorps/ember-push@0.12.2", "", { "dependencies": { "@freecorps/ember-server": "0.12.2", "@freecorps/ember-values": "0.12.2" } }, "sha512-xncqk7fJGUiaMP11BGSk3hLhVJHaWBkql0kD7J2ny9gzC8VA+MdHsZfiGmPg/ZMgSlyvcmVhGDylDRPJC5RC/w=="],
+    "@freecorps/ember-push": ["@freecorps/ember-push@0.12.3", "", { "dependencies": { "@freecorps/ember-server": "0.12.3", "@freecorps/ember-values": "0.12.3" } }, "sha512-0CU4nQTIoXXgGjI3VH2MgzDFXqULa8CqtzKO9eWZNTelLUoUctRVIbf36OL8zikq8kNv8S2m94dsrSR/gmxtIg=="],
 
-    "@freecorps/ember-rate-limit": ["@freecorps/ember-rate-limit@0.12.2", "", { "dependencies": { "@freecorps/ember-server": "0.12.2", "@freecorps/ember-values": "0.12.2" } }, "sha512-rEd8gPS1T4UPBaUUvoE6qfl0kHPsadUOI4zs9KZworpdcb0HdPgKEgkqKf2dWBG716izrLkQm01Iur98bMoahQ=="],
+    "@freecorps/ember-rate-limit": ["@freecorps/ember-rate-limit@0.12.3", "", { "dependencies": { "@freecorps/ember-server": "0.12.3", "@freecorps/ember-values": "0.12.3" } }, "sha512-nSoZFCpy0cK2SpvzpBFN4VMOcFEjbtnwEYVf3AC9FK2reTESkJjq8YAD+Y+OsRq6ZQZsBGZfab77diTFu8SMFg=="],
 
-    "@freecorps/ember-react": ["@freecorps/ember-react@0.12.2", "", { "dependencies": { "@freecorps/ember-client": "0.12.2" }, "peerDependencies": { "react": ">=18" } }, "sha512-g5Gphu6qWAdpqwrSwbHfu3+qDCIJxiewhbU5VmlhOEiWrM9OrWLcq+hQT76gmCmhhEyIE9YG7jJtW5IiaTf+GA=="],
+    "@freecorps/ember-react": ["@freecorps/ember-react@0.12.3", "", { "dependencies": { "@freecorps/ember-client": "0.12.3" }, "peerDependencies": { "react": ">=18" } }, "sha512-c7DdMZ2A+jLa3rEIFuKUBLYy9zV+s4gxZTaE8rZDRb+MLuRQPZ5honiiUViogcO0N+lsrZU/KVNAebZ34rM4aA=="],
 
-    "@freecorps/ember-react-native": ["@freecorps/ember-react-native@0.12.2", "", { "dependencies": { "@freecorps/ember-client": "0.12.2", "@freecorps/ember-react": "0.12.2", "@freecorps/ember-values": "0.12.2" }, "peerDependencies": { "@react-native-async-storage/async-storage": ">=1.21", "@react-native-community/netinfo": ">=11", "expo-constants": "*", "expo-device": "*", "expo-notifications": "*", "expo-secure-store": "*", "react": ">=18", "react-native": "*" }, "optionalPeers": ["@react-native-async-storage/async-storage", "@react-native-community/netinfo", "expo-constants", "expo-device", "expo-notifications", "expo-secure-store", "react-native"] }, "sha512-QrDMyDqCMrniBoEoHcT0cmcIF0SUKFFGflBldOis0I1AMXircuqbcVU2JcbNFqilpwTEEwrvc/L/wepaZC97YQ=="],
+    "@freecorps/ember-react-native": ["@freecorps/ember-react-native@0.12.3", "", { "dependencies": { "@freecorps/ember-client": "0.12.3", "@freecorps/ember-react": "0.12.3", "@freecorps/ember-values": "0.12.3" }, "peerDependencies": { "@react-native-async-storage/async-storage": ">=1.21", "@react-native-community/netinfo": ">=11", "expo-constants": "*", "expo-device": "*", "expo-notifications": "*", "expo-secure-store": "*", "react": ">=18", "react-native": "*" }, "optionalPeers": ["@react-native-async-storage/async-storage", "@react-native-community/netinfo", "expo-constants", "expo-device", "expo-notifications", "expo-secure-store", "react-native"] }, "sha512-nOKCHzw5KZJxeN+VVOszz8sV6ozfMiz/0X2hatLKJt0PwBJ/kVaRMP1rwnK3cSkz7xZnYeWREKia8zSL25ZdEQ=="],
 
-    "@freecorps/ember-runtime": ["@freecorps/ember-runtime@0.12.2", "", { "dependencies": { "@freecorps/ember-server": "0.12.2", "@freecorps/ember-values": "0.12.2" } }, "sha512-EnbNXsseAkIRl16kT86B0885hrrpIXyLa1VOOviMLB7DPGtY1pljudxzi4zvESw4l9S9dloqOQyg7CBYCDmlvA=="],
+    "@freecorps/ember-runtime": ["@freecorps/ember-runtime@0.12.3", "", { "dependencies": { "@freecorps/ember-server": "0.12.3", "@freecorps/ember-values": "0.12.3" } }, "sha512-BmlFDByY8yLLQMmCFkn+eZ0+CU4ZFAJAqCsGMRkV3JkfoHwVZzQWbjwQHGW5RC9GF+Z7RXU5jrGuiBRbrSM1+A=="],
 
-    "@freecorps/ember-server": ["@freecorps/ember-server@0.12.2", "", { "dependencies": { "@freecorps/ember-values": "0.12.2" } }, "sha512-DcAerSDaZnuMTnVyAMEDfl7loc3DcaEIXvqF5WFRnj+rKkuSJKvFcwsBmskVHdNNkfNzRrDNsUt/WWf2RMXJmw=="],
+    "@freecorps/ember-server": ["@freecorps/ember-server@0.12.3", "", { "dependencies": { "@freecorps/ember-values": "0.12.3" } }, "sha512-/hpPk2w4YjsTiO1myZ036D093Tx3cDdcGBPXP7ovvn/oeYhBbcmAbN6jCnBylxj/4J+I0w7d6AGo51CeFPNvGQ=="],
 
-    "@freecorps/ember-values": ["@freecorps/ember-values@0.12.2", "", {}, "sha512-un9KH9AnWJf5lmRhy34msi224KuJiX1DSiYeQEK4LtieRPpf8+RWMucYOmWa8Y+XFNFevkUZIJ+02nZn2ua/pA=="],
+    "@freecorps/ember-values": ["@freecorps/ember-values@0.12.3", "", {}, "sha512-weW0BOQE9mugvfWVVQyVMbKcYG22QAHCZIUzOookw6nDtdHmYdcivs0aUjLxP4ZgHnc698IWjACejKdc3JTt8A=="],
 
     "@freecorps/mail-api": ["@freecorps/mail-api@workspace:apps/api"],
 
