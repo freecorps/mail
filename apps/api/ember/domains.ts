@@ -3,6 +3,7 @@
 import { v } from "@freecorps/ember-server";
 import { components, internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { isEphemeralAddress } from "../src/ephemeral.ts";
 import { destroyDomain, emailResources, syncDomain, type CfCreds, type DomainState } from "@freecorps/ember-email/cloudflare";
 
 const recordV = v.object({ type: v.string(), name: v.string(), value: v.string(), priority: v.optional(v.number()), ttl: v.optional(v.number()), purpose: v.string() });
@@ -22,6 +23,8 @@ export const list = internalQuery({ args: {}, handler: (ctx) => ctx.db.query("do
 
 /** Whether a mailbox of `domain` is its catch-all (then the zone's catch-all rule → this Worker). */
 export const hasCatchAll = (boxes: Array<{ address: string; catchAll?: boolean }>, domain: string) => boxes.some((b) => b.catchAll && b.address.toLowerCase().endsWith(`@${domain}`));
+/** The addresses that get a routing rule. Not the ephemeral inboxes: the catch-all brings their mail, and a rule would outlive them. */
+export const routedAddresses = (boxes: Array<{ address: string }>) => boxes.map((b) => b.address).filter((a) => !isEphemeralAddress(a));
 
 export const save = internalMutation({
   args: {
@@ -63,7 +66,7 @@ export const sync = internalAction({
     // `domains.status` is a plain string in the schema; only syncDomain writes it, as a DomainState status.
     const prev = (await ctx.runQuery(internal.domains.get, { name })) as DomainState | null;
     const boxes = await ctx.runQuery(components.email.lib.mailboxes, {});
-    const mailboxes = boxes.map((b) => b.address);
+    const mailboxes = routedAddresses(boxes);
     const state = await syncDomain(
       creds(ctx.env),
       { name, ...(a.enableRouting ? { enableRouting: true } : {}), ...(a.sending !== undefined ? { sending: a.sending } : {}), ...(a.receiving !== undefined ? { receiving: a.receiving } : {}) },
