@@ -342,7 +342,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
     const text = body.trim();
     const files = uploads.attachments;
     if (init.replaceEmailId && !connected) return notify(t("common.offline"));
-    if (later || init.replaceEmailId) return schedule(sendAt ?? Date.now(), { to, cc, bcc, text, files });
+    if (later || init.replaceEmailId) return schedule(sendAt ?? 0, { to, cc, bcc, text, files });
     // The pending save goes first (an undone send gets the text back from the draft); then no more saves.
     void saver.flush();
     saver.pause();
@@ -421,7 +421,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
       ...(o.files.length ? { attachments: o.files } : {}),
       ...(o.bcc.length ? { bcc: o.bcc } : {}),
       ...(withSignature ? {} : { signature: false }),
-      sendAt,
+      ...(sendAt ? { sendAt } : {}),
       ...(init.replaceEmailId ? { replaceEmailId: init.replaceEmailId } : {}),
       requestId: newRequestId(),
     };

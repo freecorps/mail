@@ -434,6 +434,17 @@ function withDelivery(ctx: QueryCtx, t: NonNullable<FunctionReturnType<typeof em
 
 export const thread = query({ args: { threadId: v.string() }, handler: (ctx, a) => withDelivery(ctx, threadOf(ctx, a.threadId).t) });
 
+/** Issue one short-lived download only after resolving the message inside an accessible conversation. */
+export const original = query({
+  args: { threadId: v.string(), messageId: v.string() },
+  handler: (ctx, a) => {
+    const { t } = threadOf(ctx, a.threadId);
+    const message = t.messages.find((msg) => msg._id === a.messageId);
+    if (!message?.raw || message.direction !== "inbound") throw new Error("original not available");
+    return ctx.storage.getUrl(message.raw, { download: "message.eml", expiresIn: 300 });
+  },
+});
+
 type SearchHit = FunctionReturnType<typeof email.search>[number];
 /** What a search over several mailboxes may read: past half of it, it stops looking for more. */
 const SEARCH_LIMITS = { bytesRead: 64 * 1024 * 1024 };
@@ -603,6 +614,7 @@ export const reply = mutation({
       const draft = draftOf(ctx, m, a.draftId);
       const extras = sendExtras(ctx.db, m.userId, t.thread.mailbox, a);
       const at = sendAtOf(ctx, a.sendAt);
+      if (a.replaceEmailId && a.sendAt !== undefined && !at.sendAt) throw new EmberError("ValidationError", "new time already passed");
       const w = withAttachments(ctx, m, a.text, a.attachments, [], extras.bodyHtml, at.sendAt);
       // An answered conversation was wanted: its mail teaches the filter what is not spam, and its contact is known.
       if (t.thread.status !== "spam") {
@@ -644,6 +656,7 @@ export const forward = mutation({
       const original = msg.attachments.filter((f) => !(f.inline && f.contentId)).map((f) => ({ file: f.file, filename: f.filename, contentType: f.contentType }));
       const extras = sendExtras(ctx.db, m.userId, t.thread.mailbox, a);
       const at = sendAtOf(ctx, a.sendAt);
+      if (a.replaceEmailId && a.sendAt !== undefined && !at.sendAt) throw new EmberError("ValidationError", "new time already passed");
       const w = withAttachments(ctx, m, a.text, a.attachments, original, extras.bodyHtml, at.sendAt);
       const sent = ctx.runMutation(email.compose, {
         mailbox: t.thread.mailbox,
@@ -769,6 +782,7 @@ export const compose = mutation({
       const draft = draftOf(ctx, m, a.draftId);
       const extras = sendExtras(ctx.db, m.userId, a.mailbox, a);
       const at = sendAtOf(ctx, a.sendAt);
+      if (a.replaceEmailId && a.sendAt !== undefined && !at.sendAt) throw new EmberError("ValidationError", "new time already passed");
       const w = withAttachments(ctx, m, a.text, a.attachments, [], extras.bodyHtml, at.sendAt);
       noteContacts(ctx, a.to);
       const sent = ctx.runMutation(email.compose, {

@@ -4,6 +4,7 @@
 import { useMemo, useState } from "react";
 import { Check, Copy, Download, FileText, X } from "lucide-react";
 import { useQuerySnapshot } from "@freecorps/ember-react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Avatar } from "@/components/Avatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -195,17 +196,39 @@ export function Files({
   className?: string;
 }) {
   const { t, locale } = useI18n();
+  const [preview, setPreview] = useState<Attachment | null>(null);
   return (
     <div className={className}>
+      {preview && urls[preview.file] && (
+        <Dialog
+          open
+          onOpenChange={(v) => {
+            if (!v) setPreview(null);
+          }}
+        >
+          <DialogContent className="max-w-[90vw]" closeLabel={t("common.close")} aria-describedby={undefined}>
+            <DialogTitle className="truncate">{preview.filename}</DialogTitle>
+            <img
+              alt={preview.filename}
+              referrerPolicy="no-referrer"
+              src={urls[preview.file]!}
+              className="mx-auto max-h-[75dvh] object-contain"
+            />
+          </DialogContent>
+        </Dialog>
+      )}
       <h3 className="sr-only">{t("thread.attachments")}</h3>
       <ul className={cn("flex gap-2", stacked ? "flex-col" : "flex-wrap")}>
         {files.map((a, i) => {
           const url = urls[a.file];
+          const image = url && /^image\/(?:png|jpe?g|webp|gif|avif)$/i.test(a.contentType) && (a.size ?? Infinity) <= 10 * 1024 * 1024;
           const body = (
             <>
-              <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-                <FileText className="size-4" aria-hidden="true" />
-              </span>
+              {!image && (
+                <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+                  <FileText className="size-4" aria-hidden="true" />
+                </span>
+              )}
               <span className="min-w-0 flex-1">
                 <span className={cn("block truncate text-ui font-medium", !stacked && "max-w-48")}>{a.filename}</span>
                 <span className="block text-xs text-muted-foreground">{fileSize(a.size, locale) || a.contentType}</span>
@@ -214,14 +237,31 @@ export function Files({
             </>
           );
           return (
-            <li key={`${a.file}:${i}`}>
+            <li className="flex min-w-0 items-center gap-1" key={`${a.file}:${i}`}>
+              {image && url && (
+                <button
+                  type="button"
+                  className="shrink-0 rounded-md focus-visible:ring-2"
+                  aria-label={t("thread.preview") + " " + a.filename}
+                  onClick={() => setPreview(a)}
+                >
+                  <img
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="size-12 rounded-md object-cover"
+                    src={url}
+                  />
+                </button>
+              )}
               {url ? (
                 <a
                   href={url}
                   download={a.filename}
                   rel="noopener noreferrer"
                   aria-label={t("thread.download", { name: a.filename })}
-                  className="pressable flex items-center gap-2.5 rounded-lg border bg-background py-1.5 pr-3 pl-1.5 hover:bg-accent"
+                  className="pressable flex min-w-0 flex-1 items-center gap-2.5 rounded-lg border bg-background py-1.5 pr-3 pl-1.5 hover:bg-accent"
                 >
                   {body}
                 </a>
