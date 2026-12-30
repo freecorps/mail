@@ -516,6 +516,11 @@ const q = makeFunctionReference;
 export const api = {
   inbox: {
     me: q<"query", Record<string, never>, Me | null>("inbox:me"),
+    setDisplayName: q<"mutation", { name: string }, null>("inbox:setDisplayName"),
+    notifications: q<"query", Record<string, never>, { muted: string[]; preview: boolean }>("inbox:notifications"),
+    setNotifications: q<"mutation", { mailbox?: string; enabled?: boolean; preview?: boolean }, { muted: string[]; preview: boolean }>(
+      "inbox:setNotifications",
+    ),
     requestAccess: q<"mutation", Record<string, never>, null>("inbox:requestAccess"),
     mailboxes: q<"query", Record<string, never>, Mailbox[]>("inbox:mailboxes"),
     threads: q<"query", ThreadsArgs, Page<Thread>>("inbox:threads"),

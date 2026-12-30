@@ -32,7 +32,9 @@ import { escapeStep, isTextField, moveSelection, shortcutFor } from "@/model/key
 import { cachedStatus, toTarget, useThreadActions } from "@/model/actions";
 import { extendSelection, selectable, selectRange, toggleSelected, visibleSelection, type CanSelect } from "@/model/listItems";
 import { useRoute, useSearchBox } from "@/model/route";
-import { useMailboxes, useThreadList } from "@/model/threads";
+import { MailboxFilters } from "./MailboxFilters";
+import { useDesktopAlerts } from "@/model/desktopAlerts";
+import { useMailboxes, useThreadList, type ListFilters } from "@/model/threads";
 import { DataToggle } from "@/dev/DataToggle";
 import { Slot } from "@/components/Reparent";
 import { useHost } from "@/lib/host";
@@ -52,6 +54,7 @@ import { Today } from "./Today";
 
 // Split out of the main bundle: the palette loads while the browser is idle after the inbox shows (it opens with no
 // animation, so it must be there by the first ⌘K), and the admin screen only for admins who open it.
+const AccountDialog = lazy(() => import("./AccountDialog"));
 const FolderDialog = lazy(() => import("./FolderDialog"));
 const loadPalette = () => import("./CommandPalette");
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
@@ -116,7 +119,11 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
   const tag = tagDoc?._id ?? (route.tag && tagsLoading ? route.tag : null);
   const view = route.view ?? (tag ? "all" : null);
   const folder: Folder | null = !view && (route.filter === "sent" || route.filter === "spam") ? route.filter : null;
-  const list_ = useThreadList({ mailbox: mailbox ?? "", view, tag, filter: route.filter, query: route.query });
+  const [accountOpen, setAccountOpen] = useState(false);
+  const alerts = useDesktopAlerts(me.userId, boxes.mailboxes);
+  const [narrow, setNarrow] = useState<{ mailbox: string; filters: ListFilters } | null>(null);
+  const filters = !view && !folder && !route.query.trim() && mailbox && narrow?.mailbox === mailbox ? narrow.filters : undefined;
+  const list_ = useThreadList({ filters, mailbox: mailbox ?? "", view, tag, filter: route.filter, query: route.query });
   const rows = mailbox || view ? list_.rows : NO_ROWS;
   const counts = useViewCounts();
   const hasSpam = useHasSpam(view ? null : mailbox);
@@ -205,7 +212,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
   const personal = useMemo(() => new Set(boxes.mailboxes.filter((b) => b.personal).map((b) => b.name)), [boxes.mailboxes]);
 
   // Multi-select, per list: going to another view, mailbox, status or search starts with nothing selected.
-  const listPlace = `${view ?? ""}\u0000${tag ?? ""}\u0000${mailbox ?? ""}\u0000${route.filter}\u0000${route.query}`;
+  const listPlace = `${JSON.stringify(filters)}|${view ?? ""}\u0000${tag ?? ""}\u0000${mailbox ?? ""}\u0000${route.filter}\u0000${route.query}`;
   const [selection, setSelection] = useState<{ place: string; ids: ReadonlySet<string> }>({ place: listPlace, ids: new Set() });
   const selected = selection.place === listPlace ? selection.ids : EMPTY_SET;
   const anchor = useRef<string | null>(null);
@@ -532,6 +539,11 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
             </>
           )}
         </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => setAccountOpen(true)}>
+          <Settings aria-hidden="true" />
+          {t("account.profile")}
+        </DropdownMenuItem>
         {/* Phones have no sidebar: the admin screen opens from here. */}
         {me.admin && (
           <>
@@ -548,6 +560,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
 
   const sidebar = (
     <Sidebar
+      onAccount={() => setAccountOpen(true)}
       onGlobal={setFolderDialog}
       me={me}
       mailboxes={boxes.mailboxes}
@@ -615,7 +628,22 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
       empty={empty}
       mailboxNames={view && !tag ? mailboxNames : undefined}
       personal={personal}
-      actions={layoutMenu}
+      actions={
+        <>
+          {current && !view && !folder && !route.query.trim() && (
+            <MailboxFilters
+              mailbox={current}
+              filters={filters ?? {}}
+              tags={allTags.filter((x) => x.mailbox === current.name)}
+              change={(next) => {
+                setCursor(null);
+                setNarrow({ mailbox: current.name, filters: next });
+              }}
+            />
+          )}
+          {layoutMenu}
+        </>
+      }
       wide={roomy && mode === "focus"}
       rows={rows}
       dated={list_.dated}
@@ -771,6 +799,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
         </Button>
       )}
       <Suspense fallback={null}>
+        {accountOpen && <AccountDialog name={me.name} mailboxes={boxes.mailboxes} alerts={alerts} close={() => setAccountOpen(false)} />}
         {folderDialog && (
           <FolderDialog
             key={folderDialog}

@@ -47,6 +47,20 @@ function setup() {
 /** Desfazer on the toast as first shown. */
 const undo = () => toasts[0]!.action!.onClick();
 
+it("combines assignment and unread filters and drops a newly read row immediately", async () => {
+  const { wrapper, a } = setup();
+  const { result } = renderHook(
+    () => ({
+      list: useThreadList({ mailbox: "support", filter: "open", query: "", filters: { assignee: null, unread: true } }),
+      actions: useThreadActions(),
+    }),
+    { wrapper },
+  );
+  await waitFor(() => expect(result.current.list.rows.map((r) => r.threadId)).toContain(a.threadId));
+  act(() => result.current.actions.toggleRead([{ threadId: a.threadId, status: "open", unread: true }]));
+  expect(result.current.list.rows.map((r) => r.threadId)).not.toContain(a.threadId);
+});
+
 describe("archive undo", () => {
   it("a search hit (no status on the row) that was waiting goes back to waiting", async () => {
     const { srv, a, wrapper, status } = setup();

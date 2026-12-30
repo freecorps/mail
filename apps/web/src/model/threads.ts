@@ -134,12 +134,20 @@ export const viewTakesTabs = (view: View | null) => view === null || view === "a
  * The list: a view across mailboxes (`view`), or one mailbox's list (`filter`: a status, Sent, Spam); a search query of
  * two characters or more replaces either (across every mailbox in a view, in the mailbox otherwise).
  */
-export function useThreadList(o: { mailbox: string; view?: View | null; tag?: string | null; filter: ThreadFilter; query: string }) {
+export type ListFilters = { unread?: boolean; assignee?: string | null; tag?: string };
+export function useThreadList(o: {
+  filters?: ListFilters;
+  mailbox: string;
+  view?: View | null;
+  tag?: string | null;
+  filter: ThreadFilter;
+  query: string;
+}) {
   // A tag's list is the "all" view narrowed to it.
   const tag = o.tag ?? null;
   const view = o.view ?? (tag ? "all" : null);
   const [limit, setLimit] = useState({ key: "", n: PAGE });
-  const key = `${view ?? o.mailbox}\u0000${tag ?? ""}\u0000${o.filter}`;
+  const key = `${JSON.stringify(o.filters)}|${view ?? o.mailbox}\u0000${tag ?? ""}\u0000${o.filter}`;
   const n = limit.key === key ? limit.n : PAGE;
   const q = o.query.trim();
   const searching = q.length >= MIN_QUERY;
@@ -151,7 +159,7 @@ export function useThreadList(o: { mailbox: string; view?: View | null; tag?: st
     api.inbox.threads,
     searching || sentView || view || none
       ? "skip"
-      : { mailbox: o.mailbox, ...(status ? { status } : {}), paginationOpts: { numItems: n, cursor: null } },
+      : { mailbox: o.mailbox, ...o.filters, ...(status ? { status } : {}), paginationOpts: { numItems: n, cursor: null } },
   );
   const sent = useQuerySnapshot(api.inbox.sent, !searching && sentView && !none ? { mailbox: o.mailbox, limit: n } : "skip");
   const across = useQuerySnapshot(

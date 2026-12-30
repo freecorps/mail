@@ -72,6 +72,8 @@ function listKeeps(args: ThreadsArgs & { snoozed?: boolean; tag?: string }, t: T
   return (
     args.mailbox === t.mailbox &&
     (args.status === undefined || args.status === t.status) &&
+    (args.unread === undefined || args.unread === t.unreadCount > 0) &&
+    (args.assignee === undefined || args.assignee === (t.assignee ?? null)) &&
     isSnoozed(t) === (args.snoozed === true) &&
     tagged(t, args.tag)
   );
