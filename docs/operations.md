@@ -238,6 +238,13 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
     supressão da prova foram apagadas.
   - Web: `ember-mail-web` republicado do mesmo commit com a config de produção (`web-wrangler.json`, fora do
     repositório), conferida antes contra o Worker no ar.
+- **Terceiro deploy de 2026-12-30** (#109: MCP das caixas efêmeras em `POST /mcp`; Ember 0.12.3, sem mudança).
+  - Preflight: 2 passos (as tabelas `rateLimit$rateLimits` e `rateLimit$gc`, do limite de chamadas). `ops deploy` do
+    `main`: 30 s, sem `migrationError`. Inventário: só adição. `e2e`: ok.
+  - Prova com os clientes MCP oficiais (`@modelcontextprotocol/sdk` 1.x e `@modelcontextprotocol/client` 2.x na revisão
+    2026-07-28): cada um criou uma caixa, recebeu um email real de `teste-a@` em 3 a 4 s, com o link e o código, e a
+    apagou. A chave da prova foi revogada e passou a receber 401.
+  - A web não mudou.
 - **Ember 0.11.0** (do 0.10.0). Se partir do 0.9.0, valem também os passos do 0.10.0 acima.
   - O Worker pode responder a `/api/auth/token` e `/api/auth/get-session` com uma autorização temporária
     vinculada à sessão (grant). A web a recebe num cookie HttpOnly e o app a mantém em memória.
