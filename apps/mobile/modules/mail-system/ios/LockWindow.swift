@@ -67,17 +67,18 @@ final class LockWindows {
       observers = [
         center.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { [weak self] _ in self?.cover() },
         // A screen that opens under the lock may focus a field: nothing is typed into what cannot be seen.
-        center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in self?.takeKeyboard() },
+        center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in self?.silenceOthers() },
       ]
     }
     cover()
-    takeKeyboard()
+    silenceOthers()
   }
 
   func hide() {
     observers.forEach(NotificationCenter.default.removeObserver)
     observers = []
     let scenes = windows.compactMap(\.windowScene)
+    for scene in scenes { scene.windows.forEach { $0.accessibilityElementsHidden = false } }
     windows.forEach { $0.isHidden = true; $0.rootViewController = nil }
     windows = []
     for scene in scenes { scene.windows.first { !$0.isHidden && $0.windowLevel == .normal }?.makeKey() }
@@ -96,9 +97,12 @@ final class LockWindows {
     }
   }
 
-  private func takeKeyboard() {
+  private func silenceOthers() {
     for window in windows {
-      window.windowScene?.windows.filter { $0 !== window }.forEach { $0.endEditing(true) }
+      window.windowScene?.windows.filter { $0 !== window }.forEach {
+        $0.endEditing(true)
+        $0.accessibilityElementsHidden = true // VoiceOver: only the lock.
+      }
       window.makeKey()
     }
   }
