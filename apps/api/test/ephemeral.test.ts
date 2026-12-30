@@ -50,7 +50,7 @@ async function deliver(to: string, o: { from?: string; subject?: string; text?: 
   await worker.email(msg as never, env as never, createExecutionContext());
   return rejected;
 }
-const objects = async () => (await (env as any).EMBER_FILES.list()).objects.length as number;
+const objects = async (): Promise<string[]> => (await (env as any).EMBER_FILES.list()).objects.map((o: any) => o.key);
 
 type Inbox = { id: string; address: string; token: string; expires_at: string };
 let agent: string;
@@ -142,6 +142,10 @@ describe("ephemeral inboxes", () => {
     const name = a.address.split("@")[0]!;
     expect(await deliver(a.address, { subject: "zebracrossing" })).toBeNull();
     expect((await http("GET", `/webhooks/${hook}/deliveries`, ADMIN)).body.data).toHaveLength(0);
+    // The same webhook does get a shared mailbox's mail.
+    expect(await deliver("support@acme.test", { subject: "for the webhook" })).toBeNull();
+    expect((await http("GET", `/webhooks/${hook}/deliveries`, ADMIN)).body.data).toHaveLength(1);
+    expect((await http("DELETE", `/webhooks/${hook}`, ADMIN)).status).toBe(200);
     const inboxKey = (await newKey("inbox")).token;
     for (const t of [ADMIN, inboxKey]) {
       expect(JSON.stringify((await http("GET", "/inbox/mailboxes", t)).body)).not.toContain("tmp-");
@@ -238,17 +242,19 @@ describe("ephemeral inboxes", () => {
   });
 
   it("the end: at its time the scheduled job deletes the mailbox, the conversations, the .eml and the attachments", async () => {
-    const before = await objects();
+    // By key: the collector may still be removing what the tests above deleted.
+    const before = new Set(await objects());
+    const mine = async () => (await objects()).filter((k) => !before.has(k)).length;
     const made = (await call("mutation", "testing:ephemeral", { ttlMs: 2500 })).value as { id: string; address: string; mailbox: string };
     expect(await deliver(made.address, { subject: "first", attachment: "one" })).toBeNull();
     expect(await deliver(made.address, { subject: "second", attachment: "two" })).toBeNull();
     expect(await deliver(made.address, { subject: "second", attachment: "three" })).toBeNull();
-    expect(await objects()).toBe(before + 6);
+    expect(await mine()).toBe(6);
     expect((await call("query", "testing:left", made)).value).toEqual({ row: true, mailbox: true, threads: 2 });
     // Nobody deletes it: only its time passes.
     const left = await until(async () => (await call("query", "testing:left", made)).value, (x) => !x.row);
     expect(left).toEqual({ row: false, mailbox: false, threads: 0 });
-    expect(await until(objects, (x) => x === before)).toBe(before);
+    expect(await until(mine, (x) => x === 0)).toBe(0);
   });
 
   it("past its time, access ends before the job runs, and late mail is refused instead of reaching the catch-all", async () => {

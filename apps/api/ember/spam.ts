@@ -127,7 +127,7 @@ export function lookupTargets(m: ScreenMessage, own: string[]): string[] {
  */
 export const screen = internalAction({
   args: { message: v.any() },
-  handler: async (ctx, a): Promise<Verdict> => {
+  handler: async (ctx, a): Promise<Verdict | { action: "reject"; category: "ephemeral" }> => {
     const env: Record<string, unknown> = ctx.env ?? {};
     const m = a.message as ScreenMessage;
     // Before the switch below: an ephemeral inbox that is gone or full refuses its mail, filter or no filter.

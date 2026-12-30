@@ -69,6 +69,12 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   lidas. Use em toda caixa criada só para teste; um catch-all nunca é silencioso. Nada na mensagem (remetente, assunto, cabeçalho) tem esse efeito. A
   marca é da caixa, não do nome: apagada e criada de novo, ela volta a notificar. Quem marcou fica no log de auditoria.
   Os webhooks continuam recebendo essas mensagens.
+- **Caixas efêmeras** (`/ephemeral-inboxes`, ver o README): vivem em `tmp-<16 letras e números>@freecorps.com.br`
+  (`EPHEMERAL_DOMAINS` em `ember.json`) e chegam pelo catch-all da zona, sem regra nem DNS novo. Não aparecem no inbox,
+  no app nem na administração. `GET /ephemeral-inboxes` com o token admin lista as ativas (nunca o conteúdo) e
+  `DELETE /ephemeral-inboxes/:id` apaga uma. Para dar acesso a um agente, crie uma chave "Caixas temporárias (agentes)" em
+  Administração › Chaves. Email para um endereço `tmp-…` vencido é recusado. Exceção: um remetente com regra de
+  "permitir" ou de spam não passa pelo filtro que recusa, então o atrasado dele cai no catch-all (`geral@`).
 - A saída é redigida: id da conta, subdomínio workers.dev, token admin e caminhos.
 - O token admin é lido do Keychain para uma variável e nunca é impresso.
 - Para usar o token admin à mão, leia-o numa variável sem ecoar:
