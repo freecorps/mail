@@ -9,12 +9,11 @@ import { combineDateTime, formatAgo, formatLater, fromWallClock, sendPresets, sn
 import { describe as describeEntry, mergeTimeline, quiet } from "../src/model/activity";
 import { keepsArchived, keepsSnoozed, parseListPrefs, swipeKinds } from "../src/model/list-actions";
 import { createPresence, effectiveState, presenceLine } from "../src/model/presence";
-import { ATTACH_LIMIT, canSchedule, draftStep, editPlan, isLinkRefusal, releaseDraft, runScheduled, scheduledOf } from "../src/model/schedule";
+import { ATTACH_LIMIT, canSchedule, canUndoReplace, draftStep, editPlan, isLinkRefusal, releaseDraft, runScheduled, scheduledOf } from "../src/model/schedule";
 import { createDraftSaver } from "../src/model/draft-saver";
 import { pruneForwards } from "../src/model/scheduled-forwards";
 import { menuEntryEnabled, menuEntryKind } from "../src/components/native/menu-items";
 import { canAddTag, createBlock, moveTag, tagSearch, threadTags, tagIndex, toggleTag, visibleChips, THREAD_TAGS_MAX } from "../src/model/tags";
-import { writtenText } from "../src/model/thread-view";
 import { filtersFor, threadRow } from "../src/model/threads";
 import { inboxOptimisticUpdates } from "../src/offline/optimistic";
 import { setReplicaUser, threadsKeeps, viewKeeps } from "../src/offline/replica";
@@ -551,7 +550,7 @@ describe("scheduled sends", () => {
     const sent = "Veja abaixo.\n\n---------- Mensagem encaminhada ----------\nDe: Ana <a@x>\nAssunto: Fatura\n\nO valor está errado.\n\n-- \nBia";
     const remembered = { forwardThread: "email$threads_orig", forwardMessage: "email$messages_orig", text: "Veja abaixo.\n\n---------- Mensagem encaminhada ----------\nDe: Ana <a@x>", attachments: [mine], at: 1 };
     // Scheduled on this device: a forward again, of the same message, with the body as written and only the member's files.
-    expect(editPlan({ text: sent, attachments: [theirs, mine] }, { others: false, forward: remembered, written: writtenText })).toEqual({
+    expect(editPlan({ text: sent, attachments: [theirs, mine] }, { others: false, forward: remembered })).toEqual({
       as: "forward",
       forwardThread: "email$threads_orig",
       forwardMessage: "email$messages_orig",
@@ -559,13 +558,14 @@ describe("scheduled sends", () => {
       attachments: [mine],
     });
     // Scheduled elsewhere: a new message that keeps the forwarded original (never cut at its header) and the files.
-    const plan = editPlan({ text: sent, attachments: [theirs, mine] }, { others: false, forward: null, written: writtenText });
+    const plan = editPlan({ text: sent, attachments: [theirs, mine] }, { others: false, forward: null });
     expect(plan).toMatchObject({ as: "compose", attachments: [theirs, mine] });
     expect(plan.text).toContain("O valor está errado.");
-    expect(editPlan({ text: "Fwd sent in English\n\n---------- Forwarded message ----------\nFrom: a", attachments: [] }, { others: false, forward: null, written: writtenText }).text).toContain("From: a");
+    expect(editPlan({ text: "Fwd sent in English\n\n---------- Forwarded message ----------\nFrom: a", attachments: [] }, { others: false, forward: null }).text).toContain("From: a");
     // A plain new message and a reply: what was written.
-    expect(editPlan({ text: "Oi\n\n-- \nBia", attachments: [] }, { others: false, forward: null, written: writtenText })).toEqual({ as: "compose", text: "Oi", attachments: [] });
-    expect(editPlan({ text: "Ok\n\nEm 5 de nov., Ana <a@x> escreveu:\n> antes", attachments: [] }, { others: true, forward: remembered, written: writtenText })).toEqual({ as: "reply", text: "Ok" });
+    const typed = "Ok\n\n--\n> como você disse\n\nEm 5 de nov. ele escreveu:\nfim";
+    expect(editPlan({ text: typed, attachments: [] }, { others: false, forward: null })).toEqual({ as: "compose", text: typed, attachments: [] });
+    expect(editPlan({ text: typed, attachments: [] }, { others: true, forward: remembered })).toEqual({ as: "reply", text: typed });
     // The device's record keeps 200 at most, newest first, and drops what is past a send's furthest time.
     const day = 86_400_000;
     const many = Object.fromEntries(Array.from({ length: 205 }, (_, i) => [`e${i}`, { ...remembered, at: 1000 * day + i }]));
@@ -576,9 +576,12 @@ describe("scheduled sends", () => {
     expect(kept.e0).toBeUndefined();
   });
 
-  it("Editar reopens what was written: no signature, no quoted history", () => {
-    expect(writtenText("Oi Ana,\n\nResolvido.\n\n-- \nBia\nAcme\n\nEm 5 de nov., Ana <a@x> escreveu:\n> antes")).toBe("Oi Ana,\n\nResolvido.");
-    expect(writtenText("Só isso")).toBe("Só isso");
+  it("Enviar on an edited one waits for Desfazer only while the original cannot go out meanwhile", () => {
+    const now = 1_000_000;
+    expect(canUndoReplace({ originalAt: now + 3_600_000, now, delayMs: 5000 })).toBe(true);
+    expect(canUndoReplace({ originalAt: now + 20_000, now, delayMs: 5000 })).toBe(false);
+    expect(canUndoReplace({ originalAt: now + 3_600_000, now, delayMs: 0 })).toBe(false);
+    expect(canUndoReplace({ originalAt: undefined, now, delayMs: 5000 })).toBe(false);
   });
 });
 

@@ -132,3 +132,22 @@ export function formattedBody(text: string): string {
 export function editableFormat(text: string, html?: string | null): boolean {
   return !!html && html === formattedBody(text);
 }
+
+/**
+ * The block a send appends for the files that went as links (over the size an email carries): `head` is its first line.
+ * Only the API writes it (`withAttachments`); `withoutFileLinks` takes it off again.
+ */
+export const fileLinksHead = (until: string) => `Arquivos para baixar (links válidos até ${until}):`;
+const LINKS_HEAD = "Arquivos para baixar \\(links válidos até \\d{4}-\\d{2}-\\d{2}\\):";
+const LINKS_TEXT = new RegExp(`\\n\\n—\\n${LINKS_HEAD}\\n(?:.* \\([\\d.]+ [KM]B\\): \\S+(?:\\n|$))+$`);
+const LINKS_HTML = new RegExp(`<p>—<br\\s*/?>${LINKS_HEAD}<br\\s*/?>(?:(?!</p>)[\\s\\S])*</p>\\s*$`);
+
+/**
+ * A sent body as the member wrote it, to edit it: without the links of its files, which the new send writes again with
+ * fresh ones. For a message that has linked files (`attachments` with `link`); any other is returned as it is.
+ */
+export function withoutFileLinks(m: { text: string; html?: string | undefined; attachments: ReadonlyArray<{ link?: boolean }> }): { text: string; html?: string } {
+  const html = m.html === undefined ? {} : { html: m.html };
+  if (!m.attachments.some((a) => a.link)) return { text: m.text, ...html };
+  return { text: m.text.replace(LINKS_TEXT, ""), ...(m.html === undefined ? {} : { html: m.html.replace(LINKS_HTML, "") }) };
+}

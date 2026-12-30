@@ -33,7 +33,7 @@ import type { Message, Thread } from "../api";
 import { useThreadNeighbors } from "../model/thread-order";
 import type { OrderEntry } from "../model/thread-view";
 import { useShortcuts } from "../keys";
-import { collapsedCount, imagesAllowed, isExpanded, keepOpened, latestId, senderKey, STATUS_CHOICES, writtenText } from "../model/thread-view";
+import { collapsedCount, imagesAllowed, isExpanded, keepOpened, latestId, senderKey, STATUS_CHOICES } from "../model/thread-view";
 import { useOutbox, type OutboxEntry } from "../model/outbox";
 import { isPersonal, useMailboxes } from "../model/threads";
 import { notify, offerUndoArchive, undoStore } from "../model/undo";
@@ -45,6 +45,7 @@ import { TagChips } from "../components/tag-chips";
 import { describe, groupTagRuns, mergeTimeline, quiet, type TimelineItem } from "../model/activity";
 import { presenceLine } from "../model/presence";
 import { editPlan, scheduledOf } from "../model/schedule";
+import { withoutFileLinks } from "@freecorps/mail-email-html/compose";
 import { scheduledForward } from "../model/scheduled-forwards";
 import { useSnooze } from "../model/snooze";
 import { threadTags } from "../model/tags";
@@ -364,9 +365,13 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
     const addr = (a: { email: string; name?: string }) => (a.name ? `${a.name} <${a.email}>` : a.email);
     const others = vm.items.some((i) => i.message._id !== m._id);
     // A forward this device scheduled reopens as a forward of the same original (`editPlan`).
-    const plan = editPlan({ text: m.text, attachments: files }, { others, forward: others ? null : await scheduledForward(emailId), written: writtenText });
+    // Without the links of its large files: the server writes them again, with the new date.
+    const written = withoutFileLinks(m);
+    const plan = editPlan({ text: written.text, attachments: files }, { others, forward: others ? null : await scheduledForward(emailId) });
     const restore = keepUndoneCompose({
       replaceEmailId: emailId,
+      ...(m.scheduledFor !== undefined ? { replaceAt: m.scheduledFor } : {}),
+      ...(m.signed === false ? { signature: false } : {}),
       mailbox: thread.mailbox,
       ...(plan.as === "reply" ? { threadId } : {}),
       to: m.to.map(addr),
@@ -375,7 +380,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
       subject: m.subject,
       text: plan.text,
       // Its formatting, while the text is the one that HTML was written with.
-      ...(m.html && plan.text === m.text ? { bodyHtml: m.html } : {}),
+      ...(written.html && plan.text === written.text ? { bodyHtml: written.html } : {}),
       attachments: plan.as === "reply" ? files : plan.attachments,
     });
     if (plan.as === "reply") router.push({ pathname: "/compose", params: { threadId, mode: m.cc.length ? "all" : "reply", restore } });

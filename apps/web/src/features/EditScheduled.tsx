@@ -8,6 +8,7 @@ import { useNow } from "@/lib/now";
 import { useI18n } from "@/i18n/context";
 import { api, type Message } from "@/lib/api";
 import { textToHtml } from "@/lib/editorText";
+import { withoutFileLinks } from "@freecorps/mail-email-html/compose";
 
 import { LazyEditor } from "./editor/LazyEditor";
 
@@ -35,7 +36,12 @@ export function EditScheduled({
   const compose = useMutation(api.inbox.compose);
   const respond = useMutation(api.inbox.reply);
   const [time, setTime] = useState(() => localTime(m.scheduledFor!));
-  const [body, setBody] = useState({ text: m.text, html: m.html ?? textToHtml(m.text) });
+  // The links of its large files are off: the server writes them again, with the new date.
+  const [initial] = useState(() => {
+    const written = withoutFileLinks(m);
+    return { text: written.text, html: written.html ?? textToHtml(written.text) };
+  });
+  const [body, setBody] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const sendAt = new Date(time).getTime();
@@ -51,6 +57,7 @@ export function EditScheduled({
       requestId: crypto.randomUUID(),
       bodyHtml: body.html,
       text: body.text,
+      ...(m.signed === false ? { signature: false } : {}),
       cc: m.cc.map((a) => a.email),
       bcc: m.bcc?.map((a) => a.email) ?? [],
       attachments: m.attachments.map(({ file, filename, contentType }) => ({ file, filename, contentType })),
@@ -96,7 +103,7 @@ export function EditScheduled({
           </div>
           <div className="rounded-md border">
             <LazyEditor
-              initialHtml={m.html ?? textToHtml(m.text)}
+              initialHtml={initial.html}
               onChange={setBody}
               label={t("schedule.edit")}
               placeholder={t("schedule.edit")}
