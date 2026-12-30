@@ -8,6 +8,7 @@ import { action, components, internalQuery, mutation, query, type DatabaseReader
 import { internal } from "./_generated/api";
 import { isDomainName } from "@freecorps/ember-email/cloudflare";
 import { newToken, sha256Hex } from "../src/api.ts";
+import { isEphemeralAddress } from "../src/ephemeral.ts";
 import { newSecret } from "../src/webhooks.ts";
 import { isEphemeralOwner, owners, type Member } from "./access.ts";
 import { PERMISSIONS } from "./keys.ts";
@@ -231,6 +232,7 @@ export const saveMailbox = mutation({
     adminOf(ctx);
     const name = a.name.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name)) throw new Error("name: lowercase letters, digits, _ and - (up to 64)");
+    if (isEphemeralAddress(a.address.trim()) || isEphemeralAddress(`${name}@`)) throw new Error("tmp-… addresses belong to ephemeral inboxes");
     const retention = a.retention === undefined ? undefined : a.retention && (a.retention.closedDays || a.retention.spamDays) ? a.retention : null;
     return ctx.runMutation(email.upsertMailbox, {
       name,

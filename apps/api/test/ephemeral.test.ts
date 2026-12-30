@@ -161,6 +161,7 @@ describe("ephemeral inboxes", () => {
     // No route turns it into something else, nor takes its kind of address.
     expect((await http("POST", "/inbox/mailboxes", ADMIN, { name, address: a.address, auto_reply: { subject: "s", text: "t" } })).status).toBe(422);
     expect((await http("POST", "/inbox/mailboxes", ADMIN, { name: "x", address: `${newLocalPart()}@acme.test` })).status).toBe(422);
+    for (const box of [{ name, address: a.address }, { name: "x", address: `${newLocalPart()}@acme.test` }]) expect((await call("mutation", "console:saveMailbox", box, "user:boss")).error).toMatchObject({ message: expect.stringContaining("ephemeral") });
     await http("DELETE", `/ephemeral-inboxes/${a.id}`, a.token);
   });
 
