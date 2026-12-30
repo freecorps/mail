@@ -7,7 +7,6 @@ export const lockKey = (id: string) => "mail.lock." + Array.from(id, (c) => c.co
  */
 export const PICKER_GRACE_MS = 2 * 60_000;
 let pickers = 0;
-export const pickerOpen = () => pickers > 0;
 export async function withPicker<T>(run: () => Promise<T>): Promise<T> {
   pickers++;
   try { return await run(); }
@@ -18,7 +17,7 @@ export function lockState(initiallyEnabled: boolean) {
   let enabled = initiallyEnabled;
   let locked = enabled;
   let epoch = 0;
-  let left: number | null = null;
+  let leftAt: number | null = null;
   return {
     snapshot: () => ({enabled,locked}),
     begin: () => epoch,
@@ -26,12 +25,15 @@ export function lockState(initiallyEnabled: boolean) {
       epoch++;
       locked = enabled;
     },
-    /** Left for a picker of ours: the lock waits for the return. */
-    picking(now: number) { left = now; },
+    /** The app left the screen. For a picker of ours on Android, the lock waits for the return. */
+    left(now: number, os = process.env.EXPO_OS) {
+      if (os === "android" && pickers > 0) leftAt = now;
+      else this.background();
+    },
     /** Back on screen: locks if the picker took longer than the grace. */
     returned(now: number) {
-      if (left !== null && now - left > PICKER_GRACE_MS) this.background();
-      left = null;
+      if (leftAt !== null && now - leftAt > PICKER_GRACE_MS) this.background();
+      leftAt = null;
     },
     // A result that arrives after backgrounding must not release a new lock.
     authenticated(at: number, next = enabled) {
