@@ -9,7 +9,7 @@ import { limiter } from "./limits.ts";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { toFileId, toThreadId } from "./ids.ts";
-import { escapeHtml, type EmailComponentApi } from "@freecorps/ember-email";
+import { escapeHtml, senderPattern, type EmailComponentApi } from "@freecorps/ember-email";
 import { editableFormat } from "@freecorps/mail-email-html/compose";
 import { Audit } from "@freecorps/ember-audit";
 import { PushNotifications } from "@freecorps/ember-push";
@@ -1323,6 +1323,21 @@ export const pruneSendRequests = internalMutation({
   },
 });
 
+/** The stars and pins (with the subject they copy) of conversations their mailbox's retention deleted: the component
+ * purges those by itself, without `deleteThread` (daily, ember/crons.ts), 50 at a time. */
+export const pruneBookmarks = internalMutation({
+  args: { cursor: v.optional(v.string()) },
+  handler: (ctx, a): number => {
+    const purged = new Set(ctx.runQuery(email.mailboxes, {}).filter((b) => b.retention).map((b) => b.name));
+    if (!purged.size) return 0;
+    const page = ctx.db.query("bookmarks").withIndex("by_thread_user").paginate({ numItems: 50, cursor: a.cursor ?? null });
+    const gone = new Set(page.page.filter((b) => purged.has(b.mailbox)).map((b) => b.threadId).filter((threadId) => !ctx.runQuery(email.thread, { threadId: toThreadId(threadId) })));
+    for (const threadId of gone) clearThreadState(ctx, threadId);
+    if (!page.isDone) ctx.scheduler.runAfter(0, internal.inbox.pruneBookmarks, { cursor: page.continueCursor });
+    return gone.size;
+  },
+});
+
 /** Push devices not registered this long are removed by the daily `inbox:prunePushDevices`. The app registers on every
  * launch and the push component refreshes `updatedAt` at most once a day, so 60 days is an app not opened in two months. */
 export const PUSH_DEVICE_TTL_MS = 60 * 24 * 3600 * 1000;
@@ -1651,9 +1666,22 @@ function saveRule(ctx: MutationCtx, args: FunctionArgs<typeof email.setSenderRul
   return rule;
 }
 
-function deleteRule(ctx: MutationCtx, args: FunctionArgs<typeof email.removeSenderRule>, actor: string) {
+/** The id of the rule on `input`, read before a removal (which only answers whether there was one). */
+function ruleIdOf(ctx: MutationCtx, mailbox: string | null, input: string): string | undefined {
+  let p: ReturnType<typeof senderPattern>;
+  try {
+    p = senderPattern(input);
+  } catch {
+    return undefined; // `removeSenderRule` refuses it, with its own error.
+  }
+  const match = ctx.runQuery(email.matchSender, { mailbox: mailbox ?? "", email: p.kind === "domain" ? `x@${p.pattern}` : p.pattern });
+  return (match.rules as SenderRuleDoc[]).find((r) => r.mailbox === mailbox && r.pattern === p.pattern)?._id;
+}
+
+function deleteRule(ctx: MutationCtx, args: { mailbox: string | null; pattern: string }, actor: string) {
+  const target = ruleIdOf(ctx, args.mailbox, args.pattern);
   const deleted = ctx.runMutation(email.removeSenderRule, args);
-  if (deleted) audit.log(ctx, { actor, action: "senderRule.delete" });
+  if (deleted) audit.log(ctx, { actor, action: "senderRule.delete", ...(target ? { target } : {}) });
   return deleted;
 }
 

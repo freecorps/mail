@@ -100,6 +100,25 @@ describe("mail app", () => {
     expect((await new EmberMail("em_nope_x", { baseUrl: BASE, fetch: f }).emails.get("x")).error).toMatchObject({ statusCode: 401 });
   });
 
+  it("invalid keys are limited per address: past the limit a 429 with retry-after, on a route and on /mcp; valid keys and other addresses go on", async () => {
+    const from = (ip: string, path: string, token: string) => SELF.fetch(`${BASE}${path}`, { method: path === "/mcp" ? "POST" : "GET", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "cf-connecting-ip": ip }, ...(path === "/mcp" ? { body: "{}" } : {}) });
+    for (const [path, ip, other] of [["/api-keys", "192.0.2.1", "192.0.2.2"], ["/mcp", "192.0.2.3", "192.0.2.4"]] as const) {
+      // 30 a minute (ember/limits.ts), one more every 2 s: 60 at once are past it on a slow machine too.
+      const statuses = (await Promise.all(Array.from({ length: 60 }, () => from(ip, path, "em_nope_x")))).map((r) => r.status);
+      expect(statuses.filter((s) => s === 401).length).toBeGreaterThanOrEqual(30);
+      expect(new Set(statuses)).toEqual(new Set([401, 429]));
+      let r = await from(ip, path, "em_nope_x");
+      for (let i = 0; r.status === 401 && i < 30; i++) r = await from(ip, path, "em_nope_x"); // a token that came back since
+      expect(r.status).toBe(429);
+      const wait = Number(r.headers.get("retry-after"));
+      expect(Number.isInteger(wait) && wait >= 1 && wait <= 2).toBe(true);
+      expect(await r.json()).toMatchObject({ statusCode: 429, name: "rate_limit_exceeded" });
+      // The same address with a valid key is served ("{}" is no MCP message, so /mcp answers it 400).
+      expect((await from(ip, path, "admin-secret")).status).toBe(path === "/mcp" ? 400 : 200);
+      expect((await from(other, path, "em_nope_x")).status).toBe(401);
+    }
+  });
+
   it("emails.send → Email Service (simulated binding) → sent; Idempotency-Key replays; unknown domains refused", async () => {
     const r = await sender.emails.send({ from: "Acme <hello@acme.test>", to: "ana@user.test", subject: "Hi", html: "<p>Hello</p>", tags: [{ name: "kind", value: "welcome" }] }, { idempotencyKey: "welcome-ana" });
     expect(r.error).toBeNull();
@@ -1162,6 +1181,7 @@ describe("mail app", () => {
     expect((await call("mutation", "inbox:deleteThread", { threadId: own._id }, "user:wolf")).value).toMatchObject({ deleted: true });
     // HTTP, full_access: a shared conversation yes, a personal one never.
     const byKey = (await admin.inbox.threads({ mailbox: "support" })).data!.page.find((t) => t.subject === "Delete by key")!;
+    expect(await fetch_(`/inbox/threads/${byKey._id}/status`, "POST", { status: "waiting" })).toMatchObject({ status: 200, body: { status: "waiting" } });
     const del = await SELF.fetch(`${BASE}/inbox/threads/${byKey._id}`, { method: "DELETE", headers: { authorization: "Bearer admin-secret" } });
     expect(await del.json()).toMatchObject({ object: "thread", deleted: true });
     const audit = (await call("query", "console:auditLog", { cursor:null }, "user:root-1")).value.page;
@@ -1174,6 +1194,7 @@ describe("mail app", () => {
     const again = await find("wolf", "wolf", "Personal again");
     const refused = await SELF.fetch(`${BASE}/inbox/threads/${again._id}`, { method: "DELETE", headers: { authorization: "Bearer admin-secret" } });
     expect(refused.status).toBe(403);
+    expect((await fetch_(`/inbox/threads/${again._id}/status`, "POST", { status: "closed" })).status).toBe(403);
   });
   it("views: all, assigned to me, unread and waiting across the member's mailboxes, with counts; personal ones only to their owner", async () => {
     // Two shared mailboxes and two personal ones: Lia sees va, vb and her own; Rui sees va and his own.
@@ -1202,6 +1223,20 @@ describe("mail app", () => {
     expect((await view("lia", { view: "unread" })).page.some((t) => t._id === ids.a1)).toBe(true);
     expect((await batch([ids.a1!, ids.a1!, ids.b1!], true)).value).toBe(2);
     expect((await batch([ids.a1!, ids.b1!], false)).value).toBe(2);
+    // The other bulk mutations too: one refused conversation, after an allowed one, leaves the allowed one as it was.
+    const thread = async (id: string) => (await call("query", "inbox:thread", { threadId: id }, "user:lia")).value?.thread;
+    const urgent = (await call("mutation", "inbox:createTag", { mailbox: "va", name: "Urgente" }, "user:lia")).value as string;
+    const untouched = await thread(ids.a1!);
+    for (const [fn, args] of [["bulkSetStatus", { status: "closed" }], ["bulkAssign", { userId: "lia" }], ["bulkTag", { tag: urgent, add: true }], ["bulkSnooze", { until: Date.now() + 3_600_000 }]] as const) {
+      expect((await call("mutation", `inbox:${fn}`, { threadIds: [ids.a1!, ids.p2!], ...args }, "user:lia")).error?.message, fn).toMatch(/no access/);
+      expect(await thread(ids.a1!), fn).toEqual(untouched);
+    }
+    expect((await call("mutation", "inbox:bulkDelete", { threadIds: [ids.p1!, ids.a1!] }, "user:lia")).error.message).toMatch(/only an admin/);
+    expect(await thread(ids.p1!)).toBeTruthy();
+    expect((await call("mutation", "inbox:bulkTag", { threadIds: [ids.a1!], tag: urgent, add: true }, "user:lia")).value).toBe(1);
+    const byKey = async (qs: string) => (await fetch_(`/inbox/threads?mailbox=va&${qs}`, "GET")).body.page.map((t: any) => t.subject.slice(5));
+    expect(await byKey(`tag=${encodeURIComponent(urgent)}`)).toEqual(["a1"]);
+    expect((await call("mutation", "inbox:deleteTag", { tagId: urgent }, "user:lia")).error ?? null).toBeNull();
     const contacts = (await call("query", "inbox:contacts", {}, "user:lia")).value;
     expect(contacts.messages).toHaveLength(6);
     expect(contacts.messages.every((m: any) => !("html" in m || "text" in m || "searchText" in m))).toBe(true);
@@ -1217,6 +1252,13 @@ describe("mail app", () => {
     expect((await call("mutation", "inbox:setStatus", { threadId: ids.b1, status: "closed" }, "user:lia")).ok).toBe(true);
     expect((await call("mutation", "inbox:setStatus", { threadId: ids.a1, status: "waiting" }, "user:lia")).ok).toBe(true);
     for (const t of ["a3", "p1"]) expect((await call("mutation", "inbox:markRead", { threadId: ids[t] }, "user:lia")).ok).toBe(true);
+
+    // The same filters over HTTP; an empty assignee is nobody.
+    expect(await byKey("assignee=lia")).toEqual(["a2"]);
+    expect(await byKey("assignee=")).toEqual(["a1"]);
+    expect(await byKey("unread=false")).toEqual(["a3"]);
+    expect(await byKey("unread=true")).toEqual(["a2", "a1"]);
+    expect((await fetch_("/inbox/threads?mailbox=va&unread=yes", "GET")).status).toBe(422);
 
     // Assigned to me: open and waiting ones (b1 is archived), or the status asked for.
     expect(keys(await view("lia", { view: "assigned" }))).toEqual(["a2"]);
@@ -1591,6 +1633,30 @@ describe("mail app", () => {
     expect(await q("inbox:me", {}, "edu")).toEqual(before);
     expect(await refused("mutation", "inbox:setDisplayName", { name: "A\nB" }, "profile-user")).toMatch(/invalid display/);
     expect(await refused("mutation", "inbox:setDisplayName", { name: "A" }, "stranger")).toMatch(/not a member/);
+  });
+
+  it("stars and pins go with the member, and with a conversation the mailbox's retention deleted", async () => {
+    await stateSetup();
+    const member = () => admin.inbox.addMember({ user_id: "mara", name: "Mara", mailboxes: ["ea"] });
+    const list = async (who: string) => (await q("inbox:folder", { kind: "starred" }, who)).rows.map((r: { id: string }) => r.id);
+    const star = (threadId: string, who: string) => mu("inbox:setMark", { threadId, kind: "starred", enabled: true }, who);
+    const kept = await threadIn("ea", "marked and kept");
+    const purged = await threadIn("ea", "marked and purged");
+    expect((await member()).error).toBeNull();
+    await star(kept, "mara");
+    await star(purged, "mara");
+    await mu("console:removeMember", { userId: "mara" }, "root-1");
+    expect((await member()).error).toBeNull();
+    expect(await list("mara")).toEqual([]);
+
+    await star(kept, "mara");
+    await star(purged, "mara");
+    expect((await admin.inbox.upsertMailbox({ name: "ea", address: "ea@acme.test", retention: { closed_days: 1 } })).error).toBeNull();
+    expect((await call("mutation", "testing:purgeThread", { threadId: purged })).value).toBe(1);
+    expect(await list("mara")).toEqual([kept]);
+    expect((await admin.inbox.upsertMailbox({ name: "ea", address: "ea@acme.test", retention: null })).error).toBeNull();
+    await mu("console:removeMember", { userId: "mara" }, "root-1");
+    await mu("inbox:deleteThread", { threadId: kept }, "root-1");
   });
 
   it("stars and pins are private, idempotent, scoped to visible mailboxes and removed with the conversation", async () => {
@@ -2009,12 +2075,18 @@ describe("mail app", () => {
     expect((await fetch_(`/inbox/sender-rules?mailbox=ea`, "GET")).body.data.map((x: any) => x.pattern)).toEqual(["hotelx.com.br", "fulano@gmail.com"]);
     expect((await fetch_(`/inbox/sender-rules?mailbox=eia`, "GET")).status).toBe(403);
     expect((await fetch_(`/inbox/sender-rules`, "POST", { pattern: "not a domain", action: "spam", mailbox: "ea" })).status).toBe(422);
-    expect((await fetch_(`/inbox/sender-rules?pattern=golpe.test`, "DELETE")).body).toMatchObject({ deleted: true });
+    expect((await fetch_(`/inbox/sender-rules?pattern=${encodeURIComponent("*.golpe.test")}`, "DELETE")).body).toMatchObject({ deleted: true });
     expect(await mail("eb", "x@golpe.test", "golpe ok")).toBeNull();
     // The owner manages their personal mailbox's rules.
-    expect((await mu("inbox:setSenderRule", { mailbox: "eia", pattern: "chato@user.test", action: "spam" }, "eva")).mailbox).toBe("eia");
+    const own = await mu("inbox:setSenderRule", { mailbox: "eia", pattern: "chato@user.test", action: "spam" }, "eva");
+    expect(own.mailbox).toBe("eia");
     expect(await refused("mutation", "inbox:setSenderRule", { mailbox: "eia", pattern: "x@user.test", action: "spam" }, "edu")).toMatch(/no access/);
     expect(await mu("inbox:removeSenderRule", { mailbox: "eia", pattern: "chato@user.test" }, "eva")).toBe(true);
+    // The audit log names the rule that went, never its pattern.
+    const removals = (await q("console:auditLog", { cursor: null }, "root-1")).page.filter((x: any) => x.table === "senderRule.delete");
+    expect(removals).toContainEqual(expect.objectContaining({ actor: "key:admin", docId: key.body.id }));
+    expect(removals).toContainEqual(expect.objectContaining({ actor: "eva", docId: own._id }));
+    expect(JSON.stringify(removals)).not.toMatch(/golpe|chato/);
   });
 
   it("spam filter: a lure is filed in Spam with why, a customer is not; Spam / Não é spam / a reply teach it", async () => {
@@ -2078,6 +2150,29 @@ describe("mail app", () => {
     expect((await call("mutation", "testing:relabel", {})).value).toBe(1);
     const learned = await until(async () => (await call("query", "testing:learned", {})).value, (v) => !!v);
     expect(learned).toMatchObject({ spam: 0, ham: 1 });
+  });
+
+  it("a message labeled spam, ham and then neither before the job runs leaves no trained word", async () => {
+    expect((await call("mutation", "testing:relabelToNull", {})).value).toBe(1);
+    const left = await until(async () => (await call("query", "testing:forgotten", {})).value, (v) => v.pending === 0);
+    expect(left.pending).toBe(0);
+    expect(left.word).toBeNull();
+    expect(left.sender?.spam ?? 0).toBe(0);
+    expect(left.sender?.ham ?? 0).toBe(0);
+  });
+
+  it("a delivery event writes the thread's marker, and deleting the conversation removes it", async () => {
+    await stateSetup();
+    const threadId = await threadIn("ea", "marcador de entrega");
+    const { emailId } = await mu("inbox:reply", { threadId, text: "Resposta" }, "eva");
+    const markers = async () => (await call("query", "testing:deliveryMarkers", { threadId })).value;
+    const sent = await until(async () => (await call("query", "testing:email", { id: emailId })).value, (e) => !!e?.messageId);
+    expect(await markers()).toEqual([]);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("delivered", sent.messageId, "ev-marker", { recipient: "rita@user.test" }));
+    expect(await until(markers, (m) => m.length > 0)).toMatchObject([{ emailId, status: "delivered" }]);
+    expect((await q("inbox:thread", { threadId }, "eva")).messages.find((m: any) => m.emailId === emailId).delivery).toMatchObject({ status: "delivered" });
+    await mu("inbox:deleteThread", { threadId }, "root-1");
+    expect(await markers()).toEqual([]);
   });
 
   it("presence: who else is viewing or replying on a thread, for who sees it; never oneself", async () => {
