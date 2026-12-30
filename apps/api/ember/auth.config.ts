@@ -11,4 +11,6 @@ export default defineAuth({
   // shortest feed window. Mailbox access is still checked against members on every operation.
   ember: { refresh: { mode: "worker", feedMaxAge: "2s" } },
   emailAndPassword: { enabled: true },
+  // The Auth object reads the session from its database, not from a copy in a cookie.
+  session: { cookieCache: { enabled: false } },
 });
