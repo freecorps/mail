@@ -1,6 +1,7 @@
 // Snooze: a thread leaves every list and count but "Adiadas" until `until`, then comes back on top, unread and open
 // (an answer from the contact wakes it sooner). Optimistic (lib/optimistic.ts), with "Desfazer" in the toast: the
 // threads go back to how they were (awake, or snoozed until their earlier time).
+import { inSteps } from "@freecorps/mail-core";
 import { useCallback } from "react";
 import { useMutation } from "@freecorps/ember-react";
 import { toast } from "sonner";
@@ -33,6 +34,7 @@ const report = (p: Promise<unknown>) => void p.catch((e: unknown) => toast.error
 
 export function useSnooze() {
   const { t, locale } = useI18n();
+  const bulk = useMutation(api.inbox.bulkSnooze);
   const snoozeM = useMutation(api.inbox.snooze);
   const unsnoozeM = useMutation(api.inbox.unsnooze);
 
@@ -40,7 +42,14 @@ export function useSnooze() {
     (targets: readonly SnoozeTarget[], until: number) => {
       if (!targets.length) return;
       const before = targets.map((x) => ({ threadId: x.threadId, until: x.snoozedUntil ?? null }));
-      for (const x of targets) report(snoozeM({ threadId: x.threadId, until }));
+      if (targets.length > 1)
+        report(
+          inSteps(
+            targets.map((x) => x.threadId),
+            (threadIds) => bulk({ threadIds, until }),
+          ),
+        );
+      else for (const x of targets) report(snoozeM({ threadId: x.threadId, until }));
       const when = formatAt(until, Date.now(), locale);
       const n = targets.length;
       toast(n === 1 ? t("snooze.done", { when }) : t(plural(locale, "snooze.doneMany", n), { count: n, when }), {
@@ -55,7 +64,7 @@ export function useSnooze() {
         },
       });
     },
-    [snoozeM, t, locale],
+    [bulk, snoozeM, t, locale],
   );
 
   const unsnooze = useCallback(

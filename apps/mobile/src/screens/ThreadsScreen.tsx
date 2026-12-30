@@ -7,6 +7,7 @@
 // navigation bar and the header search bar; on Android FilterChips, a select action in the top app bar and a FAB.
 // A wide window (iPad, a large Android screen) shows the list and the selected conversation side by side: a tap selects
 // (highlighted), the detail pane shows it (ThreadPane), J/K and the arrows move the selection.
+import { inSteps } from "@freecorps/mail-core";
 import { useMutation } from "@freecorps/ember-react-native";
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from "expo-router";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -125,6 +126,8 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
   const vm = useThreadList({ ...source, filter, query: debounced, searchOnly } as ListSource & { filter: ThreadFilter; query: string; searchOnly: boolean });
   const markRead = useMutation(api.inbox.markRead);
   const markUnread = useMutation(api.inbox.markUnread);
+  const bulkStatus = useMutation(api.inbox.bulkSetStatus);
+  const bulkRead = useMutation(api.inbox.bulkMarkRead);
   const setStatus = useMutation(api.inbox.setStatus);
   const reportSpam = useMutation(api.inbox.reportSpam);
   const notSpam = useMutation(api.inbox.notSpam);
@@ -167,7 +170,8 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
       archive: (rows) => {
         const records = archivable(rows);
         mark(records.map((r) => r.threadId));
-        for (const r of records) quiet(setStatus({ threadId: r.threadId, status: "closed" }));
+        if (records.length > 1) quiet(inSteps(records.map((r) => r.threadId), (threadIds) => bulkStatus({ threadIds, status: "closed" })));
+        else for (const r of records) quiet(setStatus({ threadId: r.threadId, status: "closed" }));
         offerUndoArchive(t("undo.archived", { count: records.length }), records, (threadId, status) => quiet(setStatus({ threadId, status })));
       },
       unarchive: (row) => (mark([row.threadId]), quiet(setStatus({ threadId: row.threadId, status: "open" }))),
@@ -212,7 +216,7 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
         router.push({ pathname: "/assign", params: { threadId: first.threadId, threadIds: rows.map((r) => r.threadId).join(","), mailbox: first.mailbox, current } });
       },
     };
-  }, [t, c, prefs, keeps, personal, markRead, markUnread, setStatus, reportSpam, notSpam, removeRule, setRule, source, filter, tagIndex, snoozer]);
+  }, [t, c, prefs, keeps, personal, markRead, markUnread, bulkStatus, setStatus, reportSpam, notSpam, removeRule, setRule, source, filter, tagIndex, snoozer]);
 
   // ---- Edit mode -------------------------------------------------------------------------------------------------
   const [editing, setEditing] = useState(false);
@@ -468,7 +472,9 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
           onDone={stopEditing}
           onArchive={bulk(() => ops.archive(selectedRows))}
           onRead={bulk(() => {
-            for (const r of selectedRows) if (r.unread === (readTarget === "read")) ops.toggleRead(r);
+            const read = readTarget === "read";
+            const threadIds = selectedRows.filter(r => r.unread === read).map(r => r.threadId);
+            if (threadIds.length) void inSteps(threadIds, (step) => bulkRead({ threadIds: step, read })).catch(() => notify(t("common.error")));
           })}
           onAssign={() => {
             ops.assign(selectedRows);

@@ -42,6 +42,8 @@ describe("EmberMail", () => {
     await mail.inbox.threads({ mailbox: "support", snoozed: true });
     await mail.inbox.reply("t1", "thanks");
     await mail.apiKeys.remove("k1");
+    await mail.inbox.threads({ mailbox: "support", assignee: null, unread: false, tag: "order" });
+    await mail.inbox.deleteThread("t/1", { timeoutMs: 1000 });
     expect(calls[0]!.headers.get("idempotency-key")).toMatch(/^[0-9a-f-]{32,36}$/); // made up for the batch
     expect(calls.map((c) => `${c.method} ${c.url.slice("https://mail.test".length)}`)).toEqual([
       "POST /emails/batch",
@@ -50,6 +52,8 @@ describe("EmberMail", () => {
       "GET /inbox/threads?mailbox=support&snoozed=true",
       "POST /inbox/threads/t1/reply",
       "DELETE /api-keys/k1",
+      "GET /inbox/threads?mailbox=support&assignee=&unread=false&tag=order",
+      "DELETE /inbox/threads/t%2F1",
     ]);
   });
 
@@ -220,6 +224,7 @@ describe("EmberMail", () => {
       new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))))) as typeof fetch;
     const mail = new EmberMail("em_x", { baseUrl: "https://mail.test", fetch: hang, retries: 0 });
     expect((await mail.emails.get("e1", { timeoutMs: 20 })).error).toMatchObject({ name: "timeout", statusCode: 0, outcome: "unknown" });
+    expect((await mail.inbox.deleteThread("t1", { timeoutMs: 20 })).error).toMatchObject({ name: "timeout" });
     const ctl = new AbortController();
     const p = mail.emails.send({ from: "a@acme.test", to: "b@x.test", subject: "s", text: "t" }, { signal: ctl.signal });
     ctl.abort();

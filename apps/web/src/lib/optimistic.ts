@@ -556,5 +556,17 @@ export function inboxOptimisticUpdates(now: () => number = Date.now): InboxUpdat
     const mailbox = mailboxOf(store, args.threadId);
     if (mailbox) updates["inbox:compose"]!(store, { mailbox, to: args.to, subject: args.subject, text: args.text }, rec);
   };
+  for (const [action, single] of Object.entries({
+    bulkSetStatus: "setStatus",
+    bulkAssign: "assign",
+    bulkSnooze: "snooze",
+    bulkTag: "addTag",
+    bulkMarkRead: "markRead",
+  })) {
+    updates["inbox:" + action] = (store, args, record) => {
+      const method = single === "addTag" && !args.add ? "removeTag" : single === "markRead" && !args.read ? "markUnread" : single;
+      for (const threadId of new Set<string>(args.threadIds)) updates["inbox:" + method]!(store, { ...args, threadId }, record);
+    };
+  }
   return updates;
 }

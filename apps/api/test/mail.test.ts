@@ -1150,12 +1150,14 @@ describe("mail app", () => {
     expect((await call("mutation", "inbox:deleteThread", { threadId: own._id }, "user:wolf")).value).toMatchObject({ deleted: true });
     // HTTP, full_access: a shared conversation yes, a personal one never.
     const byKey = (await admin.inbox.threads({ mailbox: "support" })).data!.page.find((t) => t.subject === "Delete by key")!;
+    expect(await fetch_(`/inbox/threads/${byKey._id}/status`, "POST", { status: "waiting" })).toMatchObject({ status: 200, body: { status: "waiting" } });
     const del = await SELF.fetch(`${BASE}/inbox/threads/${byKey._id}`, { method: "DELETE", headers: { authorization: "Bearer admin-secret" } });
     expect(await del.json()).toMatchObject({ object: "thread", deleted: true });
     await send("wolf@acme.test", "Personal again", "del-4@user.test");
     const again = await find("wolf", "wolf", "Personal again");
     const refused = await SELF.fetch(`${BASE}/inbox/threads/${again._id}`, { method: "DELETE", headers: { authorization: "Bearer admin-secret" } });
     expect(refused.status).toBe(403);
+    expect((await fetch_(`/inbox/threads/${again._id}/status`, "POST", { status: "closed" })).status).toBe(403);
   });
   it("views: all, assigned to me, unread and waiting across the member's mailboxes, with counts; personal ones only to their owner", async () => {
     // Two shared mailboxes and two personal ones: Lia sees va, vb and her own; Rui sees va and his own.
@@ -1177,6 +1179,38 @@ describe("mail app", () => {
     const view = async (who: string, args: Record<string, unknown>) => (await call("query", "inbox:view", args, `user:${who}`)).value as { page: any[]; isDone: boolean; partial: boolean };
     const keys = (v: { page: any[] }) => v.page.map((t) => t.subject.slice(5));
 
+    const batch = (threadIds: string[], read: boolean) => call("mutation", "inbox:bulkMarkRead", { threadIds, read }, "user:lia");
+    expect((await batch([ids.a1!, ids.p2!], true)).error.message).toMatch(/no access/);
+    expect((await view("lia", { view: "unread" })).page.some((t) => t._id === ids.a1)).toBe(true);
+    expect((await batch([ids.a1!, ids.a1!, ids.b1!], true)).value).toBe(2);
+    expect((await batch([ids.a1!, ids.b1!], false)).value).toBe(2);
+    // The other bulk mutations too: one refused conversation, after an allowed one, leaves the allowed one as it was.
+    const thread = async (id: string) => (await call("query", "inbox:thread", { threadId: id }, "user:lia")).value?.thread;
+    const urgent = (await call("mutation", "inbox:createTag", { mailbox: "va", name: "Urgente" }, "user:lia")).value as string;
+    const untouched = await thread(ids.a1!);
+    for (const [fn, args] of [["bulkSetStatus", { status: "closed" }], ["bulkAssign", { userId: "lia" }], ["bulkTag", { tag: urgent, add: true }], ["bulkSnooze", { until: Date.now() + 3_600_000 }]] as const) {
+      expect((await call("mutation", `inbox:${fn}`, { threadIds: [ids.a1!, ids.p2!], ...args }, "user:lia")).error?.message, fn).toMatch(/no access/);
+      expect(await thread(ids.a1!), fn).toEqual(untouched);
+    }
+    expect((await call("mutation", "inbox:bulkDelete", { threadIds: [ids.p1!, ids.a1!] }, "user:lia")).error.message).toMatch(/only an admin/);
+    expect(await thread(ids.p1!)).toBeTruthy();
+    expect((await call("mutation", "inbox:bulkTag", { threadIds: [ids.a1!], tag: urgent, add: true }, "user:lia")).value).toBe(1);
+    // Heavy mail: more than the 16 MiB a transaction reads by default, in one step of what the clients send.
+    const filler = "conteudo da mensagem ".repeat(12_000);
+    await Promise.all(Array.from({ length: 45 }, (_, i) => worker.email(inbound("ana@user.test", "va@acme.test", mime({ from: `heavy${i}@user.test`, to: "va@acme.test", subject: `heavy ${i}`, text: filler, id: `heavy-${i}@user.test` })).msg as never, env as never, createExecutionContext())));
+    const heavy = (await call("query", "inbox:view", { view: "all", limit: 100 }, "user:lia")).value.page.filter((t: any) => t.subject.startsWith("heavy")).map((t: any) => t._id);
+    expect(heavy).toHaveLength(45);
+    expect(await call("mutation", "inbox:bulkMarkRead", { threadIds: heavy, read: true }, "user:lia")).toMatchObject({ value: 45 });
+    expect(await call("mutation", "inbox:bulkSetStatus", { threadIds: heavy, status: "closed" }, "user:lia")).toMatchObject({ value: 45 });
+    expect((await admin.inbox.addMember({ user_id: "lia", admin: true })).error).toBeNull();
+    expect(await call("mutation", "inbox:bulkDelete", { threadIds: heavy }, "user:lia")).toMatchObject({ value: 45 });
+    expect((await admin.inbox.addMember({ user_id: "lia", admin: false })).error).toBeNull();
+    const byKey = async (qs: string) => (await fetch_(`/inbox/threads?mailbox=va&${qs}`, "GET")).body.page.map((t: any) => t.subject.slice(5));
+    expect(await byKey(`tag=${encodeURIComponent(urgent)}`)).toEqual(["a1"]);
+    expect((await call("mutation", "inbox:deleteTag", { tagId: urgent }, "user:lia")).error ?? null).toBeNull();
+    const contacts = (await call("query", "inbox:contacts", {}, "user:lia")).value;
+    expect(contacts.messages).toHaveLength(6);
+    expect(contacts.messages.every((m: any) => !("html" in m || "text" in m || "searchText" in m))).toBe(true);
     // All: merged newest first across va, vb and her own mailbox; never Rui's.
     expect(keys(await view("lia", { view: "all" }))).toEqual(["p1", "b2", "a3", "b1", "a2", "a1"]);
     expect(await view("lia", { view: "all", limit: 2 })).toMatchObject({ isDone: false, partial: false });
@@ -1189,6 +1223,13 @@ describe("mail app", () => {
     expect((await call("mutation", "inbox:setStatus", { threadId: ids.b1, status: "closed" }, "user:lia")).ok).toBe(true);
     expect((await call("mutation", "inbox:setStatus", { threadId: ids.a1, status: "waiting" }, "user:lia")).ok).toBe(true);
     for (const t of ["a3", "p1"]) expect((await call("mutation", "inbox:markRead", { threadId: ids[t] }, "user:lia")).ok).toBe(true);
+
+    // The same filters over HTTP; an empty assignee is nobody.
+    expect(await byKey("assignee=lia")).toEqual(["a2"]);
+    expect(await byKey("assignee=")).toEqual(["a1"]);
+    expect(await byKey("unread=false")).toEqual(["a3"]);
+    expect(await byKey("unread=true")).toEqual(["a2", "a1"]);
+    expect((await fetch_("/inbox/threads?mailbox=va&unread=yes", "GET")).status).toBe(422);
 
     // Assigned to me: open and waiting ones (b1 is archived), or the status asked for.
     expect(keys(await view("lia", { view: "assigned" }))).toEqual(["a2"]);
