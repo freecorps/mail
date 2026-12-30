@@ -1,6 +1,6 @@
-// The app's iOS system glue (the local module `modules/mail-system`). Android needs neither: its push task runs until
-// its promise settles, and expo-quick-actions reads its launch shortcut from the activity's intent. (The module's
-// Android side holds the home-screen widgets: src/widgets/store.android.ts.)
+// The app's system glue (the local module `modules/mail-system`), iOS only but for `setCover`. Android needs none of
+// the rest: its push task runs until its promise settles, and expo-quick-actions reads its launch shortcut from the
+// activity's intent. (The module's Android side also holds the home-screen widgets: src/widgets/store.android.ts.)
 import { requireOptionalNativeModule } from "expo";
 
 type MailSystem = {
@@ -9,11 +9,13 @@ type MailSystem = {
   takeShortcut(): Promise<string | null>;
   showLock(options: LockScreen): Promise<void>;
   hideLock(): Promise<void>;
+  setCover(on: boolean): Promise<void>;
   addListener(event: "onLockUnlock" | "onLockSignOut", listener: () => void): { remove(): void };
 };
 /** The lock screen's words (iOS draws it natively, in a window above every sheet). */
 export type LockScreen = { title: string; unlock: string; signOut: string; signOutConfirm: string; cancel: string; message: string | null; tint: string };
-const native = process.env.EXPO_OS === "ios" ? requireOptionalNativeModule<MailSystem>("MailSystem") : null;
+const system = requireOptionalNativeModule<MailSystem>("MailSystem");
+const native = process.env.EXPO_OS === "ios" ? system : null;
 
 /** Keeps iOS from suspending the app while `work` runs (a notification action): UIApplication.beginBackgroundTask. */
 export async function withBackgroundTime<T>(name: string, work: () => Promise<T>): Promise<T> {
@@ -40,4 +42,12 @@ export function hideLock(): void {
 export function onLock(event: "onLockUnlock" | "onLockSignOut", listener: () => void): () => void {
   const sub = native?.addListener(event, listener);
   return () => sub?.remove();
+}
+
+/**
+ * Hides the inbox in the app switcher (both platforms) for as long as it is on: iOS shows a cover from the moment the
+ * app stops being active; Android leaves the thumbnail empty.
+ */
+export function setCover(on: boolean): void {
+  system?.setCover(on).catch((e: unknown) => console.warn("[lock]", e));
 }

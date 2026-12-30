@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, AppState, Platform, View } from "react-native";
 import { LockScreen } from "./components/native/lock-screen";
 import { useI18n } from "./i18n";
+import { setCover } from "./lib/system";
 import { Lock } from "./lock-context";
 import { lockKey, lockState, withPicker } from "./model/lock";
 import { useSession } from "./session";
@@ -32,6 +33,13 @@ function AccountLock({ storageKey, children }: { storageKey: string; children: R
     });
     return () => { sub.remove(); state.background(); };
   }, [state]);
+
+  // The app switcher shows no mail while the lock is on.
+  useEffect(() => {
+    if (!view.enabled) return;
+    setCover(true);
+    return () => setCover(false);
+  }, [view.enabled]);
 
   async function authenticate(next?: boolean) {
     if (busy.current) return;
