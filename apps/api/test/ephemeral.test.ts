@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import worker from "./worker.ts";
 import { screen } from "../ember/spam.ts";
 import { routedAddresses } from "../ember/domains.ts";
-import { findCodes, findLinks, isEphemeralAddress, MAX_ACTIVE, newLocalPart } from "../src/ephemeral.ts";
+import { findCodes, findLinks, isEphemeralAddress, MAX_ACTIVE, MAX_UNCHECKED, newLocalPart } from "../src/ephemeral.ts";
 
 const http = async (method: string, path: string, token: string, body?: unknown) => {
   const r = await SELF.fetch(`http://mail.test${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -278,21 +278,40 @@ describe("ephemeral inboxes", () => {
 
     expect((await http("DELETE", `/ephemeral-inboxes/${box.id}`, box.token)).status).toBe(200);
 
-    // A sender with an "allow" rule skips the check (the component decides before the hook). In one conversation, larger
-    // than a transaction reads by default: the inbox closes by itself while it can still be deleted.
-    const other = await create();
-    const send = () => deliver(other.address, { subject: "big", from: "a@friend.test", ...big });
-    for (let i = 0; i < 12; i++) expect(await send()).toBeNull();
-    await http("POST", "/inbox/sender-rules", ADMIN, { pattern: "friend.test", action: "allow" });
-    for (let i = 0; i < 29; i++) expect(await send()).toBeNull();
-    expect((await http("GET", `/ephemeral-inboxes/${other.id}`, other.token)).body.messages).toBe(41);
-    expect(await send()).toBeNull();
-    for (const b of [box, other]) {
+    // A sender with an "allow" rule skips the check (the component decides before the hook). On top of all the checked mail
+    // an inbox takes, in one conversation and in many: the inbox closes by itself while it can still be deleted.
+    const [one, many] = [await create(), await create()];
+    const send = (b: Inbox, i: number) => deliver(b.address, { subject: "big", from: `${b === one ? "a" : `p${i}`}@friend.test`, ...big });
+    for (const b of [one, many]) {
+      for (let i = 0; i < taken; i++) expect(await send(b, i)).toBeNull();
+      expect(await send(b, taken)).toBe("Message rejected");
+    }
+    expect((await http("POST", "/inbox/sender-rules", ADMIN, { pattern: "friend.test", action: "allow" })).status).toBeLessThan(300);
+    for (const b of [one, many]) {
+      for (let i = 1; i < MAX_UNCHECKED; i++) expect(await send(b, taken + i)).toBeNull();
+      expect((await http("GET", `/ephemeral-inboxes/${b.id}`, b.token)).body.messages).toBe(taken + MAX_UNCHECKED - 1);
+      const { threads } = (await call("query", "testing:left", { id: b.id, mailbox: b.address.split("@")[0]! })).value;
+      expect(threads).toBe(b === one ? 1 : taken + MAX_UNCHECKED - 1);
+      expect(await send(b, taken + MAX_UNCHECKED)).toBeNull();
+    }
+    for (const b of [box, one, many]) {
       expect((await http("GET", `/ephemeral-inboxes/${b.id}`, b.token)).status).toBe(404);
       const at = { id: b.id, mailbox: b.address.split("@")[0]! };
       expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual({ row: false, notes: 0, mailbox: false, threads: 0 });
     }
     expect(await until(mine, (x) => x === 0)).toBe(0);
+  });
+
+  it("an inbox filled with mail that skipped the check: other mail is refused, and one more of the first closes it", async () => {
+    const box = await create();
+    await call("mutation", "testing:fillInbox", { id: box.id, upTo: 100, admitted: 90 });
+    expect(await deliver(box.address, { subject: "checked" })).toBe("Message rejected");
+    expect((await http("GET", `/ephemeral-inboxes/${box.id}`, box.token)).body.messages).toBe(100);
+    await http("POST", "/inbox/sender-rules", ADMIN, { pattern: "ruled.test", action: "spam" });
+    expect(await deliver(box.address, { subject: "unchecked", from: "a@ruled.test" })).toBeNull();
+    expect((await http("GET", `/ephemeral-inboxes/${box.id}`, box.token)).status).toBe(404);
+    const at = { id: box.id, mailbox: box.address.split("@")[0]! };
+    expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual({ row: false, notes: 0, mailbox: false, threads: 0 });
   });
 
   it("many conversations go too, in steps; and the job does nothing before the inbox's time", async () => {
