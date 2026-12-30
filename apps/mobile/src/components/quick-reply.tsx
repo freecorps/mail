@@ -25,6 +25,7 @@ import { corner, hairline, inputAccent, radius, spacing, type, useColors } from 
 import { Icons, type IconSpec } from "./icons";
 import { IconButton, MenuButton, type MenuItem } from "./native";
 import { canSchedule, draftStep, isLinkRefusal, releaseDraft, runScheduled } from "../model/schedule";
+import { mentionChoices } from "@freecorps/mail-core";
 import { notify } from "../model/undo";
 import { setWhenRequest } from "../model/when-request";
 import { haptics } from "../lib/haptics";
@@ -233,7 +234,7 @@ export function QuickReply({
     saver.pause();
     if (mode === "note") {
       const draftId = saver.id();
-      void noteM({ threadId, text: body, ...(draftId ? { draftId } : {}) }).catch(() => {});
+      void noteM({ threadId, text: body, ...(draftId ? { draftId } : {}) }).catch(() => notify(t("common.error")));
       saver.sent(draftId);
       // The files picked for the reply are not the note's: sending it (or it failing) leaves them alone. With some, the
       // bar stays open as the reply they belong to, and saves it as that reply's draft.
@@ -270,7 +271,9 @@ export function QuickReply({
   const slash = /(?:^|\s)\/([^\s/]*)$/.exec(text);
   const saved = useQuery(api.inbox.savedReplies, slash ? { mailbox: thread.mailbox } : "skip");
   const boxes = useQuery(api.inbox.mailboxes, slash ? {} : "skip");
-  const me = useQuery(api.inbox.me, slash ? {} : "skip");
+  const me = useQuery(api.inbox.me, slash || mode === "note" ? {} : "skip");
+  const team = useQuery(api.inbox.members, mode === "note" ? { mailbox: thread.mailbox } : "skip");
+  const mentions = me ? mentionChoices(team ?? [], me.userId) : [];
   const fold = (v: string) => v.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const suggestions = slash ? saved?.filter((r) => fold(r.title).includes(fold(slash[1] ?? ""))).slice(0, 6) : null;
   const insert = (template: string) => {
@@ -320,6 +323,11 @@ export function QuickReply({
         onLayout={onLayout}
         style={[styles.bar, { backgroundColor: c.surface, borderTopColor: c.separator, paddingBottom: Math.max(insets.bottom, spacing.sm) }]}
       >
+        {mode === "note" && mentions.length ? <MenuButton label={t("thread.mention")} icon={Icons.account}
+          items={mentions.map(({userId,name}) => ({ key:userId, label:name, onPress: () => {
+            onChange(text.trimEnd() + (text.trim() ? " " : "") + `@[${name}] `);
+            input.current?.focus();
+          } }))} /> : null}
         {suggestions?.length ? <MenuButton label={t("compose.savedReplies")} icon={Icons.note} items={suggestions.map((r) => ({ key: r._id, label: r.title, onPress: () => insert(r.text) }))} /> : null}
         {mode !== "note" ? <UploadStrip items={uploads.items} onRetry={uploads.retry} onRemove={removeFile} /> : null}
         <View style={styles.row}>

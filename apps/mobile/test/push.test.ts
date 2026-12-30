@@ -139,6 +139,9 @@ describe("badge and Android channels", () => {
     const quiet = androidNotification({ ...opened, body: "" }, { serverChannel: "mail", hasChannel: () => false });
     expect(quiet.channelId).toBe("mail");
     expect("body" in quiet.content).toBe(false);
+    const mention = androidNotification({ data: { threadId: "t1", mailbox: "support", mention: true } }, { hasChannel: () => false });
+    expect(mention.content.data).toMatchObject({ threadId: "t1" });
+    expect(mention.content).not.toHaveProperty("categoryIdentifier");
     // Not mail: as it is, no actions.
     const other = androidNotification({ title: "x" }, { tag: "tg", hasChannel: () => true });
     expect(other).toEqual({ identifier: "tg", channelId: "mail", content: { title: "x", data: {}, sound: "default" } });
