@@ -22,7 +22,7 @@ no repositório.
 | Email Routing (apex) | `freecorps.com.br` saiu do Openship em 2026-11-10: MX `route1–3.mx.cloudflare.net`, SPF `v=spf1 include:_spf.mx.cloudflare.net ~all` (o DMARC `p=quarantine` ficou; os relatórios para `postmaster@` caem no catch-all) | troca do MX, abaixo |
 | Regras do apex | `heitor@`, `wolf.stievano@`, `geral@` → Worker `ember-mail-prod`; **catch-all da zona** → Worker `ember-mail-prod`. O resto do apex vai para `geral@`. O catch-all é da zona: um endereço sem regra num subdomínio roteado (`atendimento.`, `nfe.`) também chega à Worker, que o recusa (`Address not found`, sem catch-all nesse domínio), como a zona fazia antes com o catch-all desligado. As regras literais desses subdomínios continuam valendo primeiro | `bun run domains add freecorps.com.br` com a mailbox `geral` `catch_all` |
 | Assinatura de eventos (apex) | `ember-mail-prod-email-events freecorps.com.br` | o mesmo onboarding |
-| Mailboxes | pessoais: `heitor@freecorps.com.br` (dono Heitor) e `wolf.stievano@freecorps.com.br` (dono Wolf); compartilhada: `geral@freecorps.com.br` ("FreeCorps", catch-all do domínio, vista pelos admins) | `POST /inbox/mailboxes`, 2026-11-10 |
+| Mailboxes | pessoais: `heitor@freecorps.com.br` (dono Heitor), `wolf.stievano@freecorps.com.br` (dono Wolf) e `vinicius.menis@freecorps.com.br` (`vini`, dono Vinicius, 2026-12-21). Quem recebe acesso pela tela Pessoas ganha a sua já na mesma hora (ligado por padrão, endereço sugerido `nome.sobrenome@`; HTTP: `personal_address` em `POST /inbox/members`); compartilhada: `geral@freecorps.com.br` ("FreeCorps", catch-all do domínio, vista pelos admins) | `POST /inbox/mailboxes`, 2026-11-10 |
 | Worker web | `ember-mail-web` em `mail.freecorps.com.br` (custom domain) e workers.dev: assets + proxy de `/api/*` e `/ws`, binding `API` → `ember-mail-prod` | `wrangler deploy` com uma config temporária fora do repositório, 2026-11-10 |
 | API pública | `mail-api.freecorps.com.br` (custom domain → `ember-mail-prod`), a URL que os apps clientes usam no SDK | `PUT /accounts/{a}/workers/domains`, 2026-11-10 |
 | GroceryOps | `groceryops.app` (envio e recebimento no apex); regras `support@`, `privacy@`, `security@`, `postmaster@`, `abuse@` e o catch-all da zona → Worker `ember-mail-prod`; mailboxes compartilhadas `grocery-support` ("GroceryOps Support", catch-all do domínio: recebe também `postmaster@` e `abuse@`), `grocery-privacy`, `grocery-security`; chave `groceryops` (`sending_access`, só `groceryops.app`) no Keychain (`ember-mail-groceryops-key`) e no Convex do GroceryOps (`MAIL_API_URL`, `MAIL_API_KEY`). A caixa de suporte do painel do GroceryOps foi aposentada em 2026-11-10 (freecorps/groceryops#1226) | `bun run domains add groceryops.app`, `POST /inbox/mailboxes`, regras movidas de `groceryops-prod` |
@@ -52,11 +52,35 @@ export MAIL_PROD_OUT=~/mail-ops   # fora do repositório: snapshots de inventár
 bun run ops inventory antes       # snapshot de tudo que a conta tem (Workers, filas, R2, D1, assinaturas, Email Sending/Routing, regras, DNS público)
 bun run ops diff antes depois     # compara dois snapshots ("additions only" = nada existente mudou)
 bun run ops status                # domínios e mailboxes, pela API do serviço
-bun run ops e2e                   # prova ponta a ponta entre support@ e privacy@ (nenhum destinatário externo)
+bun run ops e2e                   # prova ponta a ponta entre duas caixas de teste silenciosas (nenhum destinatário externo, nenhuma notificação)
 bun run ops onboard               # mailboxes + onboarding do domínio (idempotente)
 bun run ops deploy                # publica apps/api como ember-mail-prod (ver "Deploy")
 ```
 
+- **O `e2e` não notifica ninguém.** Ele cria e usa as caixas `teste-a@` e `teste-b@atendimento.freecorps.com.br`, marcadas
+  como silenciosas, e para antes de enviar se a API não disser que elas são. No fim apaga as conversas que criou (se algo
+  falhar, elas ficam para investigar: apague depois). O email delas chega pelo catch-all da zona, ou por regras próprias
+  depois do próximo onboarding do domínio. `support@` e `privacy@` não entram no trajeto, então o script confere que as
+  duas caixas existem, não são silenciosas e têm a regra na Cloudflare apontando para o Worker. Se um envio voltar com
+  bounce definitivo, o endereço de teste fica suprimido e as próximas execuções falham até você liberá-lo em
+  Administração › Supressões, no projeto do envio: `default` para os dois primeiros, `mailbox:teste-b` e
+  `mailbox:teste-a` para as respostas (`DELETE /suppressions/<endereço>` só alcança o projeto da própria chave).
+- **Caixa silenciosa** (`POST /inbox/mailboxes { name, address, quiet: true }`, chave `full_access`; `quiet: false`
+  desfaz): as mensagens entram e aparecem como sempre, mas não geram push para ninguém nem somam nos contadores de não
+  lidas. Use em toda caixa criada só para teste; um catch-all nunca é silencioso, e a caixa que vira catch-all perde a
+  marca de vez. Nada na mensagem (remetente, assunto, cabeçalho) tem esse efeito. A
+  marca é da caixa, não do nome: apagada e criada de novo, ela volta a notificar. Quem marcou fica no log de auditoria.
+  Os webhooks continuam recebendo essas mensagens.
+- **Caixas efêmeras** (`/ephemeral-inboxes`, ver o README): vivem em `tmp-<16 letras e números>@freecorps.com.br`
+  (`EPHEMERAL_DOMAINS` em `ember.json`) e chegam pelo catch-all da zona, sem regra nem DNS novo. Não aparecem no inbox,
+  no app nem na administração. `GET /ephemeral-inboxes` com o token admin lista as ativas (nunca o conteúdo) e
+  `DELETE /ephemeral-inboxes/:id` apaga uma. Para dar acesso a um agente, crie uma chave "Caixas temporárias (agentes)" em
+  Administração › Chaves de API. Email para um endereço `tmp-…` vencido, apagado ou cheio é
+  recusado, venha de quem vier (`hooks.onRoute`). Um remetente com regra de "permitir" ou de spam não passa pelo filtro
+  que conta o tamanho das mensagens, então a caixa fecha sozinha na 20ª mensagem assim. Se essas mensagens trouxerem listas
+  enormes de `Cc` (milhares de endereços), a caixa pode ficar grande demais para apagar. O mesmo vale se ele mandar dezenas
+  de mensagens grandes para uma caixa em que dezenas de outras, aceitas pelo filtro, não chegaram a ser guardadas. Nos dois
+  casos o conteúdo segue escondido de todos e o cron diário tenta de novo.
 - A saída é redigida: id da conta, subdomínio workers.dev, token admin e caminhos.
 - O token admin é lido do Keychain para uma variável e nunca é impresso.
 - Para usar o token admin à mão, leia-o numa variável sem ecoar:
@@ -198,6 +222,43 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
     repositório), conferida antes contra o Worker no ar (var, binding `API`, data de compatibilidade iguais).
   - `ember-dashboard` republicado com o CLI 0.11.0 (`ember dashboard deploy`), que ligou também `ember-prunae-prod`
     (sem token admin: só métricas dela).
+- **Deploy de 2026-12-30** (#105: caixas silenciosas e o `e2e` que não notifica ninguém; Ember 0.12.3, sem mudança).
+  - Ensaio com `ember deploy --preflight --env prod`: `global:main` aceitaria, 1 passo (a tabela `quietMailboxes`). Num
+    checkout sem deploy anterior, o comando pede `--url https://<url do serviço>` e `CLOUDFLARE_ACCOUNT_ID`.
+  - `ops deploy` do `main`: 20 s, shard pronto no schema novo, sem `migrationError`. Inventário antes e depois: só
+    adição. O `e2e` novo criou `teste-a@` e `teste-b@` já silenciosas e passou: entregas em 2–3 s, SPF, DKIM e DMARC
+    `pass`, respostas nas threads certas, conversas apagadas no fim.
+- **Segundo deploy de 2026-12-30** (#107: caixas efêmeras, API e a permissão da chave na web; Ember 0.12.3, sem mudança).
+  - Preflight: `global:main` aceitaria, 3 passos (as tabelas `ephemeralInboxes`, `ephemeralMessages` e
+    `ephemeralAdmitted`). `ops deploy` do `main`: 41 s, shard pronto no schema novo. Inventário: só adição. `e2e`: ok.
+  - Prova com email real, de `teste-a@` para uma caixa nova: chegou em 2,6 s com o link e o código, SPF, DKIM e DMARC
+    `pass`. O token da caixa e a chave `ephemeral` não abriram nenhuma outra rota testada, e nada apareceu na busca nem na
+    lista de caixas. Depois de apagada, a leitura deu 404 e um email atrasado voltou com bounce. Chave, caixa e
+    supressão da prova foram apagadas.
+  - Web: `ember-mail-web` republicado do mesmo commit com a config de produção (`web-wrangler.json`, fora do
+    repositório), conferida antes contra o Worker no ar.
+- **Terceiro deploy de 2026-12-30** (#109: MCP das caixas efêmeras em `POST /mcp`; Ember 0.12.3, sem mudança).
+  - Preflight: 2 passos (as tabelas `rateLimit$rateLimits` e `rateLimit$gc`, do limite de chamadas). `ops deploy` do
+    `main`: 30 s, sem `migrationError`. Inventário: só adição. `e2e`: ok.
+  - Prova com os clientes MCP oficiais (`@modelcontextprotocol/sdk` 1.x e `@modelcontextprotocol/client` 2.x na revisão
+    2026-07-28): cada um criou uma caixa, recebeu um email real de `teste-a@` em 3 a 4 s, com o link e o código, e a
+    apagou. A chave da prova foi revogada e passou a receber 401.
+  - A web não mudou.
+- **Quarto deploy de 2026-12-30** (#112: Ember 0.12.3 → 0.13.5; caixa efêmera vencida, apagada ou cheia recusa todo email).
+  - Preflight: 1 passo (a tabela `email$sensitive`, vazia). `ops deploy` do `main`: 52 s, shard pronto no schema novo, sem
+    `migrationError`. Inventário: só adição. `e2e`: ok.
+  - Prova das caixas efêmeras por HTTP e por MCP: ok. Com uma regra de "permitir" para `teste-a@`, o email atrasado dele
+    voltou com bounce e não entrou em nenhuma caixa. A chave, a caixa, a regra e a supressão da prova foram apagadas.
+  - Web: `ember-mail-web` republicado do mesmo commit, porque parte da correção de segurança do Ember 0.12.3 fica no
+    cliente. O app sai pelo `mobile.yml`, sem build nativo (`ember-expo-push` continua em 0.12.3).
+  - **Para voltar ao 0.12:** o `ops deploy` do commit anterior deve parar na checagem de volta de schema (a tabela nova).
+    Em `apps/api`, no commit 284d28b, com `bun install` feito e as variáveis da Cloudflare, rode
+    `EMBER_ADMIN_TOKEN="$(security find-generic-password -a ember -s ember-mail-prod-admin -w)" bunx ember deploy --env prod --wait --allow-schema-rollback`.
+    Isso só vale enquanto o `defineApp` tiver `storage: { compactFormat: 3 }`: sem ele, as tabelas novas passam a um
+    formato que o 0.12 recusa. A ida e a volta foram ensaiadas localmente, com poucos dados. Tire o `compactFormat` num
+    deploy seguinte, quando o 0.13 tiver rodado sem problema.
+  - `ember deploy` sem `--env` agora é recusado, porque o `ember.json` tem mais de um ambiente. O script `deploy` de
+    `apps/api` saiu: a produção é publicada pelo `ops deploy`.
 - **Ember 0.11.0** (do 0.10.0). Se partir do 0.9.0, valem também os passos do 0.10.0 acima.
   - O Worker pode responder a `/api/auth/token` e `/api/auth/get-session` com uma autorização temporária
     vinculada à sessão (grant). A web a recebe num cookie HttpOnly e o app a mantém em memória.
