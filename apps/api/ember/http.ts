@@ -935,7 +935,7 @@ http.route({
     const server = mailServer({
       create: (o) => createInbox(ctx, p, o),
       list: async () => (await ctx.runQuery(internal.ephemeral.list, who)).map(inboxJson),
-      messages: async (id) => (await inboxMessages(ctx, { id, who })).map(entryJson),
+      messages: async (id, after) => (await inboxMessages(ctx, { id, who, ...(after ? { after } : {}) })).map(entryJson),
       message: (id, message) => inboxMessage(ctx, id, who, message),
       wait: (o, seconds) => waitForMessage(ctx, { ...o, who }, seconds, request.signal),
       remove: async (id) => {

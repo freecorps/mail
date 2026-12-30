@@ -2,7 +2,7 @@
 import { createExecutionContext, env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import worker from "./worker.ts";
-import { mailServer, MAX_HTML, MAX_ITEMS, MAX_LINK_CHARS, MAX_TEXT, UNTRUSTED, type InboxOps } from "../src/mcp-tools.ts";
+import { mailServer, MAX_FIELD, MAX_HTML, MAX_ITEMS, MAX_LINK_CHARS, MAX_LIST, MAX_TEXT, UNTRUSTED, type InboxOps } from "../src/mcp-tools.ts";
 import { ApiError, ownWords } from "../src/api.ts";
 import { answer } from "../src/mcp.ts";
 
@@ -153,6 +153,7 @@ describe("MCP", () => {
     const list = await tool(agent, "list_emails", { inbox_id: box.id });
     expect(list.texts[0]).toBe(UNTRUSTED);
     expect(JSON.parse(list.texts[1]!)).toEqual([expect.objectContaining({ id: mail.id, subject: "Please confirm" })]);
+    expect((await tool(agent, "list_emails", { inbox_id: box.id, after: mail.id })).texts).toEqual(["No emails after that one."]);
     expect(JSON.parse((await tool(agent, "read_email", { inbox_id: box.id, email_id: mail.id, include_html: true })).texts[1]!).html).toContain("<b>482913</b>");
     expect((await tool(agent, "wait_for_email", { inbox_id: box.id, timeout_seconds: 0, after: mail.id })).texts[0]).toContain("No email arrived");
 
@@ -196,6 +197,15 @@ describe("MCP", () => {
     expect((await tool(agent, "delete_inbox", { inbox_id: box.id })).isError).toBe(false);
   });
 
+  it("a failure of ours reaches the caller without its words", async () => {
+    const box = JSON.parse((await tool(agent, "create_inbox")).texts[0]!);
+    // A time no date can hold: writing it down throws a RangeError.
+    const filled = await SELF.fetch("http://mail.test/api/mutation", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fn: "testing:fillInbox", args: { id: box.id, upTo: 1, at: 1e300 }, shard: "global:main" }) });
+    expect(filled.status).toBe(200);
+    expect(await tool(agent, "list_emails", { inbox_id: box.id })).toEqual({ texts: ["Internal error. Try again."], isError: true });
+    expect((await tool(agent, "delete_inbox", { inbox_id: box.id })).isError).toBe(false);
+  });
+
   it("one key's calls are limited, and the refusal says when to come back", async () => {
     const busy = await newKey("ephemeral");
     const answers = await Promise.all(Array.from({ length: 130 }, () => tool(busy, "list_inboxes")));
@@ -233,6 +243,27 @@ describe("MCP results", () => {
     expect(m.links.every((l: string) => l.length < 100)).toBe(true);
     expect(m.cut.sort()).toEqual(["attachments", "cc", "html", "links", "subject", "text"]);
     expect(JSON.stringify(await read(false)).length).toBeLessThan(45_000);
+    // Any other field too: names, addresses, a file's name and type, and text that grows six times in JSON.
+    const long = "n".repeat(200_000);
+    const odd = { ...message, from: { email: long, name: long }, to: [long], cc: [long], attachments: [{ filename: long, content_type: long, size: 1 }], spam_reason: { reason: "score", signals: [long] }, text: "\u0001".repeat(30_000) };
+    const answered = (await callWith({ message: async () => odd })).content[1]!.text;
+    expect(answered.length).toBeLessThan(35_000);
+    const o = JSON.parse(answered);
+    expect(o.cut.sort()).toEqual(["attachments", "cc", "from", "spam_reason", "text", "to"]);
+    expect([o.from.name.length, o.attachments[0].size]).toEqual([MAX_FIELD, 1]);
+    // A list: a page at a time, each entry short.
+    const entries = Array.from({ length: 100 }, (_, i) => ({ id: `m${i}`, from: "f".repeat(320), subject: "\u0001".repeat(500), spam: false }));
+    const asked: Array<string | undefined> = [];
+    const page = async (after?: string) =>
+      (await callWith({ messages: async (_id, a) => (asked.push(a), entries.slice(a ? entries.findIndex((e) => e.id === a) + 1 : 0)) }, "list_emails", { inbox_id: "i", ...(after ? { after } : {}) })).content.map((c) => c.text);
+    const first = await page();
+    expect([first.length, first[0], first[1]]).toEqual([3, expect.stringMatching(/^60 more/), UNTRUSTED]);
+    expect(first[2]!.length).toBeLessThan(25_000);
+    expect(JSON.parse(first[2]!).at(-1).id).toBe(`m${MAX_LIST - 1}`);
+    const rest = await page("m79");
+    expect([rest.length, rest[0], JSON.parse(rest[1]!).length]).toEqual([2, UNTRUSTED, 20]);
+    expect(await page("m99")).toEqual(["No emails after that one."]);
+    expect(asked).toEqual([undefined, "m79", "m99"]);
     // A small one is whole, and says nothing of cuts.
     expect(JSON.parse((await callWith({ message: async () => message })).content[1]!.text)).toEqual({ ...message, html: undefined, has_html: false });
   });
