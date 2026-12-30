@@ -1,6 +1,7 @@
 // The conversation's context (`i`): who the contact is, their earlier conversations (server search on their address,
 // across every mailbox the member sees), and every file in this conversation. Beside the messages on wide panes,
 // over them on narrow ones.
+import type { SearchCursor } from "@freecorps/mail-core";
 import { useMemo, useState } from "react";
 import { Check, Copy, Download, FileText, X } from "lucide-react";
 import { useQuerySnapshot } from "@freecorps/ember-react";
@@ -17,9 +18,6 @@ import { useNow } from "@/lib/now";
 import { cn } from "@/lib/utils";
 import type { MessageItem } from "@/model/thread";
 import { useMailboxes } from "@/model/threads";
-
-/** Earlier conversations shown (newest first). */
-const HISTORY_MAX = 8;
 
 export function ContextPanel({
   thread,
@@ -45,17 +43,13 @@ export function ContextPanel({
   const boxes = useMailboxes().mailboxes;
   const mailboxName = (name: string) => boxes.find((b) => b.name === name)?.displayName ?? name;
   const contact = thread.contact.toLowerCase();
-  const search = useQuerySnapshot(api.inbox.search, contact.includes("@") ? { query: contact } : "skip");
-  const history = useMemo(() => {
-    const seen = new Set<string>([thread._id]);
-    const out: Array<{ threadId: string; subject: string; at: number; mailbox: string }> = [];
-    for (const h of search.value ?? []) {
-      if (seen.has(h.threadId) || h.from.email.toLowerCase() !== contact) continue;
-      seen.add(h.threadId);
-      out.push({ threadId: h.threadId, subject: h.subject, at: h.at, mailbox: h.mailbox });
-    }
-    return out.sort((a, b) => b.at - a.at).slice(0, HISTORY_MAX);
-  }, [search.value, thread._id, contact]);
+  const [position, setPosition] = useState<{ key: string; pages: SearchCursor[] }>({ key: "", pages: [] });
+  const key = JSON.stringify([thread._id, contact]);
+  const pages = position.key === key ? position.pages : [];
+  const after = pages.at(-1);
+  const search = useQuerySnapshot(api.inbox.searchPage, contact ? { query: "", contact, ...(after ? { after } : {}) } : "skip");
+  const history = search.value?.page.filter((hit) => hit.threadId !== thread._id) ?? [];
+  const next = search.value?.after;
   const files = useMemo(
     () =>
       items.flatMap((i) =>
@@ -113,12 +107,14 @@ export function ContextPanel({
           <h4 id="context-history" className="mb-1.5 text-xs font-medium text-muted-foreground">
             {t("context.history")}
           </h4>
-          {search.status === "loading" ? (
+          {search.status === "error" ? (
+            <p role="alert">{t("common.error")}</p>
+          ) : search.status === "loading" && contact ? (
             <div className="space-y-2 py-1" aria-hidden="true">
               <Skeleton className="h-3.5 w-4/5" />
               <Skeleton className="h-3.5 w-3/5" />
             </div>
-          ) : !history.length ? (
+          ) : !history.length && !next ? (
             <p className="text-ui text-muted-foreground">{t("context.historyEmpty")}</p>
           ) : (
             <ul className="-mx-2">
@@ -139,6 +135,18 @@ export function ContextPanel({
               ))}
             </ul>
           )}
+          <div className="flex flex-wrap gap-1">
+            {!!pages.length && (
+              <Button size="xs" variant="outline" onClick={() => setPosition({ key, pages: pages.slice(0, -1) })}>
+                {t("folders.previous")}
+              </Button>
+            )}
+            {next && (
+              <Button size="xs" variant="outline" onClick={() => setPosition({ key, pages: [...pages, next] })}>
+                {t("folders.scan")}
+              </Button>
+            )}
+          </div>
         </section>
 
         <section aria-labelledby="context-activity">

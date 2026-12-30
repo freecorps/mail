@@ -46,14 +46,15 @@ export function SenderRuleScreen() {
       setAction(a);
       return;
     }
-    if (a === rule.action) return;
+    if (busy || a === rule.action) return;
     if (!online) return notify(t("senders.offline"));
     haptics.selection();
     setAction(a);
+    setBusy(true);
     setRule({ mailbox, pattern: rule.pattern, action: a, note: rule.note ?? null }).catch(() => {
       setAction(null);
       notify(t("common.error"));
-    });
+    }).finally(() => setBusy(false));
   };
   const add = async () => {
     setTried(true);
@@ -156,7 +157,7 @@ export function SenderRuleScreen() {
             )
           ) : rule ? (
             <FieldGroup.Section>
-              <Button variant="text" onPress={confirmRemove} testID="rule-remove">
+              <Button variant="text" disabled={busy || !online} onPress={confirmRemove} testID="rule-remove">
                 <Text textStyle={{ color: c.dangerText }}>{t("senders.remove")}</Text>
               </Button>
             </FieldGroup.Section>

@@ -37,7 +37,7 @@ export function SignatureScreen() {
     const key = mailbox ?? "";
     let s = savers.current.get(key);
     if (!s) {
-      s = createSignatureSaver({ save: (text) => mutations.current.set({ mailbox, text }), remove: () => mutations.current.del({ mailbox }) });
+      s = createSignatureSaver({ save: (text) => mutations.current.set({ mailbox, text, plainOnly: true }), remove: () => mutations.current.del({ mailbox, plainOnly: true }) });
       savers.current.set(key, s);
     }
     return s;
@@ -63,7 +63,7 @@ export function SignatureScreen() {
   const turn = (mailbox: string | null, on: boolean, start: string) => {
     haptics.selection();
     if (!on) saverFor(mailbox).cancel();
-    if (on) void set({ mailbox, text: start || "—" }).catch(() => {});
+    if (on) void set({ mailbox, plainOnly: true, text: start || "—" }).catch(() => {});
     else void del({ mailbox }).catch(() => {});
   };
 
