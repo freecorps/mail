@@ -14,9 +14,10 @@ export const MAX_MESSAGES = 100;
 export const MAX_STORED_BYTES = 8 * 1024 * 1024;
 /**
  * Messages an inbox takes past those `admit` let in, then it closes. A sender with an "allow" or "spam" rule skips
- * `admit`, and one conversation is deleted in one transaction: with too much in it, it could never be deleted.
+ * `admit`, and one conversation is deleted in one transaction, which reads at most 64 MiB: with too much in it, it could
+ * never be deleted. A largest ordinary message costs about 1.5 MB there, and MAX_STORED_BYTES holds 17 of them.
  */
-export const MAX_UNCHECKED = 30;
+export const MAX_UNCHECKED = 20;
 /** Longest `wait` of one request, in seconds (under the usual 60 s of clients and proxies). */
 export const MAX_WAIT_S = 55;
 

@@ -214,6 +214,8 @@ export interface EmberMailOptions {
 
 const RETRYABLE = (status: number) => status === 0 || status === 429 || status >= 500;
 
+/** `setTimeout` fires at once past this (about 24 days). */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
@@ -391,14 +393,21 @@ export class EmberMail {
     const ctl = new AbortController();
     const onAbort = () => ctl.abort(r.signal?.reason);
     r.signal?.addEventListener("abort", onAbort, { once: true });
-    const timer = setTimeout(() => ctl.abort(new Error("timeout")), timeout);
+    const timer = setTimeout(() => ctl.abort(new Error("timeout")), Math.min(timeout, MAX_TIMER_MS));
     let res: Response;
+    let json: unknown;
     try {
       res = await this.f(`${this.base}${path}`, {
         method,
         signal: ctl.signal,
         headers: { authorization: `Bearer ${this.key}`, ...(body !== undefined ? { "content-type": "application/json" } : {}), ...this.opts.headers, ...headers },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      // Within the timeout and the signal too: a body can stall after its headers. One that is no JSON is null; one that
+      // did not arrive whole is no answer, unless the status already says it was refused.
+      json = await res.json().catch((e: unknown) => {
+        if ((e as Error)?.name === "SyntaxError" || (!res.ok && !r.signal?.aborted)) return null;
+        throw e;
       });
     } catch (e) {
       const aborted = r.signal?.aborted;
@@ -417,7 +426,6 @@ export class EmberMail {
       clearTimeout(timer);
       r.signal?.removeEventListener("abort", onAbort);
     }
-    const json = (await res.json().catch(() => null)) as unknown;
     if (!res.ok) {
       const e = (json ?? {}) as Partial<ErrorResponse>;
       const status = res.status;
@@ -455,7 +463,7 @@ export class EmberMail {
       const end = Date.now() + total;
       // One deadline for the whole wait: it also cuts a check (and its retries) in flight.
       const deadline = new AbortController();
-      const timer = setTimeout(() => deadline.abort(new Error("timeout")), total);
+      const timer = setTimeout(() => deadline.abort(new Error("timeout")), Math.min(total, MAX_TIMER_MS));
       const onAbort = () => deadline.abort(o.signal?.reason);
       if (o.signal?.aborted) {
         clearTimeout(timer);
@@ -576,9 +584,10 @@ export class EmberMail {
       const fail = (name: string, message: string, retryable: boolean): Result<EphemeralMessage> => ({ data: null, error: { statusCode: 0, name, message, outcome: "unknown", retryable } });
       const aborted = () => fail("aborted", "the wait was aborted", false);
       if (o.signal?.aborted) return aborted();
-      // One deadline for the whole wait: it also cuts a request, and its retries, in flight.
+      if (Number.isNaN(total)) return { data: null, error: { statusCode: 0, name: "validation_error", message: "timeoutMs must be a number", outcome: "not_sent", retryable: false } };
+      // One deadline for the whole wait: it also cuts a request in flight.
       const deadline = new AbortController();
-      const timer = setTimeout(() => deadline.abort(new Error("timeout")), total + WAIT_GRACE_MS);
+      const timer = setTimeout(() => deadline.abort(new Error("timeout")), Math.min(total + WAIT_GRACE_MS, MAX_TIMER_MS));
       const onAbort = () => deadline.abort(o.signal?.reason);
       o.signal?.addEventListener("abort", onAbort, { once: true });
       let last = fail("timeout", `no message in ${total} ms`, true);
@@ -589,16 +598,17 @@ export class EmberMail {
           const seconds = Math.min(WAIT_STEP_S, Math.max(0, end - started) / 1000);
           const q = filterQuery(o);
           q.set("timeout", String(seconds));
-          const r = await this.request<{ message?: EphemeralMessage | null } | null>("GET", `/ephemeral-inboxes/${encodeURIComponent(id)}/wait?${q}`, undefined, {}, { timeoutMs: seconds * 1000 + 10_000, signal: deadline.signal });
+          // Not `request`: its retries would hide the service's error, and this loop asks again anyway.
+          const r = await this.once<{ message?: EphemeralMessage | null } | null>("GET", `/ephemeral-inboxes/${encodeURIComponent(id)}/wait?${q}`, undefined, {}, { timeoutMs: seconds * 1000 + 10_000, signal: deadline.signal });
           if (r.data?.message) return { data: r.data.message, error: null };
           if (o.signal?.aborted) return aborted();
           if (deadline.signal.aborted) return last;
-          if (r.error && !r.error.retryable) return r;
+          if (r.error && !r.error.retryable) return { data: null, error: r.error };
           if (!r.error && r.data?.message === undefined) return fail("invalid_response", "the service's answer is not a wait's: check baseUrl", false);
-          last = r.error ? r : fail("timeout", `no message in ${total} ms`, true);
+          last = r.error ? { data: null, error: r.error } : fail("timeout", `no message in ${total} ms`, true);
           if (clock() >= end) return last;
-          // Never in a tight loop, whatever answers at once.
-          const pause = Math.min(WAIT_PAUSE_MS - (clock() - started), end - clock());
+          // Never in a tight loop, whatever answers at once; and as late as the service asks, within the wait.
+          const pause = Math.min(Math.max(WAIT_PAUSE_MS - (clock() - started), r.retryAfterMs ?? 0), end - clock());
           if (pause > 0) await sleep(pause, deadline.signal).catch(() => {});
           if (o.signal?.aborted) return aborted();
         }

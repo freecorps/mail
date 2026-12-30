@@ -41,10 +41,10 @@ export default createEmberWorker({
       }),
       expireInbox: mutationGeneric({ args: { id: v.string() }, handler: (ctx: any, { id }: { id: string }) => (ctx.db.patch(id, { expiresAt: ctx.now - 1 }), null) }),
       fillInbox: mutationGeneric({
-        args: { id: v.string(), upTo: v.number() },
-        handler: (ctx: any, { id, upTo }: { id: string; upTo: number }) => {
+        args: { id: v.string(), upTo: v.number(), admitted: v.optional(v.number()) },
+        handler: (ctx: any, { id, upTo, admitted }: { id: string; upTo: number; admitted?: number }) => {
           for (let i = 0; i < upTo; i++) ctx.db.insert("ephemeralMessages", { inbox: id, message: `m${i}`, threadId: "t", at: ctx.now, from: "x", subject: "x", spam: false });
-          ctx.db.patch(id, { admitted: upTo, received: upTo });
+          ctx.db.patch(id, { admitted: admitted ?? upTo, received: upTo });
           return null;
         },
       }),
