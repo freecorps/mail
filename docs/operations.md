@@ -77,7 +77,7 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   `DELETE /ephemeral-inboxes/:id` apaga uma. Para dar acesso a um agente, crie uma chave "Caixas temporárias (agentes)" em
   Administração › Chaves de API. Email para um endereço `tmp-…` vencido é recusado. Exceção: um remetente com regra de
   "permitir" ou de spam não passa pelo filtro que recusa, então o atrasado dele cai no catch-all (`geral@`) e os limites da
-  caixa não valem para ele: a caixa fecha sozinha depois de 20 mensagens assim. Se elas
+  caixa não valem para ele: a caixa fecha sozinha na 20ª mensagem assim, e o que vier depois não entra nela. Se elas
   trouxerem listas enormes de `Cc` (milhares de endereços), a caixa fecha, mas apagar o conteúdo pode falhar: o cron diário
   tenta de novo e o conteúdo segue escondido de todos.
 - A saída é redigida: id da conta, subdomínio workers.dev, token admin e caminhos.

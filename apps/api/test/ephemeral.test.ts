@@ -24,7 +24,7 @@ async function until<T>(get: () => Promise<T>, ok: (v: T) => boolean, ms = 8000)
 
 let n = 0;
 /** Delivers a message as Email Routing does; the SMTP refusal, or null. */
-async function deliver(to: string, o: { from?: string; subject?: string; text?: string; html?: string; attachment?: string; headers?: string[] } = {}): Promise<string | null> {
+async function deliver(to: string, o: { from?: string; subject?: string; text?: string; html?: string; attachment?: string; headers?: string[]; id?: string } = {}): Promise<string | null> {
   const from = o.from ?? "app@sender.test";
   const domain = from.split("@")[1];
   const raw = [
@@ -32,7 +32,7 @@ async function deliver(to: string, o: { from?: string; subject?: string; text?: 
     `From: App <${from}>`,
     `To: ${to}`,
     `Subject: ${o.subject ?? "Hello"}`,
-    `Message-ID: <eph-${++n}@${domain}>`,
+    `Message-ID: <${o.id ?? `eph-${++n}`}@${domain}>`,
     ...(o.headers ?? []),
     "MIME-Version: 1.0",
     'Content-Type: multipart/mixed; boundary="xx"',
@@ -54,6 +54,8 @@ async function deliver(to: string, o: { from?: string; subject?: string; text?: 
 }
 const objects = async (): Promise<string[]> => (await (env as any).EMBER_FILES.list()).objects.map((o: any) => o.key);
 
+/** What `testing:left` says of an inbox when nothing of it is left. */
+const GONE = { row: false, notes: 0, admitted: 0, mailbox: false, threads: 0 };
 type Inbox = { id: string; address: string; token: string; expires_at: string };
 let agent: string;
 const newKey = async (permission: string, name = permission) => (await http("POST", "/api-keys", ADMIN, { name, permission })).body as { id: string; token: string };
@@ -297,9 +299,41 @@ describe("ephemeral inboxes", () => {
     for (const b of [box, one, many]) {
       expect((await http("GET", `/ephemeral-inboxes/${b.id}`, b.token)).status).toBe(404);
       const at = { id: b.id, mailbox: b.address.split("@")[0]! };
-      expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual({ row: false, notes: 0, mailbox: false, threads: 0 });
+      expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual(GONE);
     }
     expect(await until(mine, (x) => x === 0)).toBe(0);
+  });
+
+  it("mail that skips the check cannot pass its limit: not after messages sent again, not many at once", async () => {
+    const [again, burst] = [await create(), await create()];
+    const at = (b: Inbox) => ({ id: b.id, mailbox: b.address.split("@")[0]! });
+    const left = async (b: Inbox) => (await call("query", "testing:left", at(b))).value;
+    // Counted once, though it comes thirty times (a sender that got no answer tries again).
+    for (let i = 0; i < 30; i++) expect(await deliver(again.address, { subject: "once", id: "same" })).toBeNull();
+    expect(await left(again)).toMatchObject({ notes: 1, admitted: 1 });
+    await http("POST", "/inbox/sender-rules", ADMIN, { pattern: "eager.test", action: "allow" });
+    const eager = (b: Inbox, i: number) => deliver(b.address, { subject: `eager ${i}`, from: `p${i}@eager.test` });
+    for (let i = 1; i < MAX_UNCHECKED; i++) expect(await eager(again, i)).toBeNull();
+    expect((await http("GET", `/ephemeral-inboxes/${again.id}`, again.token)).status).toBe(200);
+    expect(await eager(again, MAX_UNCHECKED)).toBeNull();
+    expect((await http("GET", `/ephemeral-inboxes/${again.id}`, again.token)).status).toBe(404);
+    // The address goes in the transaction that takes the last one: the rest fail, and their sender keeps them.
+    const answers = await Promise.allSettled(Array.from({ length: 3 * MAX_UNCHECKED }, (_, i) => eager(burst, i)));
+    expect(answers.filter((a) => a.status === "fulfilled" && a.value === null)).toHaveLength(MAX_UNCHECKED);
+    for (const b of [again, burst]) expect(await until(() => left(b), (x) => !x.row)).toEqual(GONE);
+  });
+
+  it("the deletion goes in steps: more than one transaction may read, in many conversations", async () => {
+    const box = await create();
+    // As if a hundred had been let in: that much mail can skip the check before the inbox closes.
+    await call("mutation", "testing:fillInbox", { id: box.id, upTo: 0, admitted: 100 });
+    await http("POST", "/inbox/sender-rules", ADMIN, { pattern: "bulk.test", action: "allow" });
+    const big = { text: "word ".repeat(19_800), html: `<p>${"word ".repeat(38_000)}</p>` };
+    for (let i = 0; i < 50; i++) expect(await deliver(box.address, { subject: "big", from: `p${i}@bulk.test`, ...big })).toBeNull();
+    const at = { id: box.id, mailbox: box.address.split("@")[0]! };
+    expect((await call("query", "testing:left", at)).value).toMatchObject({ row: true, threads: 50 });
+    expect((await http("DELETE", `/ephemeral-inboxes/${box.id}`, box.token)).status).toBe(200);
+    expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual(GONE);
   });
 
   it("an inbox filled with mail that skipped the check: other mail is refused, and one more of the first closes it", async () => {
@@ -311,7 +345,7 @@ describe("ephemeral inboxes", () => {
     expect(await deliver(box.address, { subject: "unchecked", from: "a@ruled.test" })).toBeNull();
     expect((await http("GET", `/ephemeral-inboxes/${box.id}`, box.token)).status).toBe(404);
     const at = { id: box.id, mailbox: box.address.split("@")[0]! };
-    expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual({ row: false, notes: 0, mailbox: false, threads: 0 });
+    expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual(GONE);
   });
 
   it("many conversations go too, in steps; and the job does nothing before the inbox's time", async () => {
@@ -319,9 +353,9 @@ describe("ephemeral inboxes", () => {
     const at = { id: box.id, mailbox: box.address.split("@")[0]! };
     await Promise.all(Array.from({ length: 60 }, (_, i) => deliver(box.address, { subject: `conversation ${i}`, from: `p${i}@many.test` })));
     await call("mutation", "testing:expireNow", { id: box.id });
-    expect((await call("query", "testing:left", at)).value).toEqual({ row: true, notes: 60, mailbox: true, threads: 60 });
+    expect((await call("query", "testing:left", at)).value).toEqual({ row: true, notes: 60, admitted: 60, mailbox: true, threads: 60 });
     await http("DELETE", `/ephemeral-inboxes/${box.id}`, box.token);
-    expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual({ row: false, notes: 0, mailbox: false, threads: 0 });
+    expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual(GONE);
   });
 
   it("its mail pushes no real mail out of a search", async () => {
@@ -345,10 +379,10 @@ describe("ephemeral inboxes", () => {
     expect(await deliver(made.address, { subject: "second", attachment: "two" })).toBeNull();
     expect(await deliver(made.address, { subject: "second", attachment: "three" })).toBeNull();
     expect(await mine()).toBe(6);
-    expect((await call("query", "testing:left", made)).value).toEqual({ row: true, notes: 3, mailbox: true, threads: 2 });
+    expect((await call("query", "testing:left", made)).value).toEqual({ row: true, notes: 3, admitted: 3, mailbox: true, threads: 2 });
     // Nobody deletes it: only its time passes.
     const left = await until(async () => (await call("query", "testing:left", made)).value, (x) => !x.row);
-    expect(left).toEqual({ row: false, notes: 0, mailbox: false, threads: 0 });
+    expect(left).toEqual(GONE);
     expect(await until(mine, (x) => x === 0)).toBe(0);
   });
 
@@ -363,7 +397,7 @@ describe("ephemeral inboxes", () => {
     expect((await call("query", "testing:left", box)).value.row).toBe(true);
     // The daily cron takes it.
     expect((await call("mutation", "testing:sweepInboxes", {})).value).toBe(1);
-    expect(await until(async () => (await call("query", "testing:left", box)).value, (x) => !x.row)).toEqual({ row: false, notes: 0, mailbox: false, threads: 0 });
+    expect(await until(async () => (await call("query", "testing:left", box)).value, (x) => !x.row)).toEqual(GONE);
     // Gone for good: still refused, with or without a tag, whatever the case. Other addresses reach the catch-all.
     for (const to of [a.address, a.address.toUpperCase(), a.address.replace("@", "+x@")]) expect(await deliver(to, { subject: "later" })).toBe("Message rejected");
     expect(await deliver("anything@acme.test", { subject: "for the team" })).toBeNull();

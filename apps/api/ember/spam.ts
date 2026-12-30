@@ -16,6 +16,7 @@ import { MAX_TOKENS, spamProbability, tokensOf, type TokenCounts } from "../src/
 import { orgDomain, SHARED_DOMAINS } from "../src/spam/domain.ts";
 import { linkDomains, linksOf } from "../src/spam/extract.ts";
 import { WELL_KNOWN } from "../src/spam/lists.ts";
+import { sha256Hex } from "../src/api.ts";
 import { isEphemeralAddress } from "../src/ephemeral.ts";
 import { lookUp } from "../src/spam/lookups.ts";
 import { score } from "../src/spam/score.ts";
@@ -135,7 +136,8 @@ export const screen = internalAction({
     if (isEphemeralAddress(m.recipient)) {
       // The text counts twice: it is stored again for the search.
       const bytes = JSON.stringify(m).length + m.text.length;
-      if (!(await ctx.runMutation(internal.ephemeral.admit, { mailbox: m.mailbox, bytes }).catch(() => false))) return { action: "reject", category: "ephemeral" };
+      const key = m.messageId ? await sha256Hex(m.messageId) : undefined;
+      if (!(await ctx.runMutation(internal.ephemeral.admit, { mailbox: m.mailbox, bytes, ...(key ? { key } : {}) }).catch(() => false))) return { action: "reject", category: "ephemeral" };
     }
     if (env.SPAM_FILTER === "off") return null;
     const now = Date.now();
