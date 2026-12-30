@@ -2,6 +2,7 @@
 // email() handler, and the end of an inbox (its files in R2 included).
 import { createExecutionContext, env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
+import { EmberMail } from "@freecorps/mail-sdk";
 import worker from "./worker.ts";
 import { screen } from "../ember/spam.ts";
 import { routedAddresses } from "../ember/domains.ts";
@@ -303,6 +304,26 @@ describe("ephemeral inboxes", () => {
     expect((await call("query", "testing:left", at)).value).toEqual({ row: true, notes: 60, mailbox: true, threads: 60 });
     await http("DELETE", `/ephemeral-inboxes/${box.id}`, box.token);
     expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual({ row: false, notes: 0, mailbox: false, threads: 0 });
+  });
+
+  it("the SDK's calls and types match the service", async () => {
+    const f = ((...x: Parameters<typeof fetch>) => SELF.fetch(...(x as [string, RequestInit]))) as typeof fetch;
+    const mail = new EmberMail(agent, { baseUrl: "http://mail.test", fetch: f });
+    const box = (await mail.ephemeral.create({ ttl_minutes: 5, label: "sdk" })).data!;
+    expect(box).toMatchObject({ object: "ephemeral_inbox", label: "sdk", messages: 0, max_messages: 100 });
+    expect((await mail.ephemeral.wait(box.id, { timeoutMs: 0 })).error?.name).toBe("timeout");
+    await deliver(box.address, { subject: "Hello", attachment: "x" });
+    const m = (await mail.ephemeral.wait(box.id, { from: "SENDER.test", timeoutMs: 2000 })).data!;
+    expect([m.from.email.split("@")[1], m.from.name, m.to, m.cc, m.spam_reason, m.truncated, m.text.trim()]).toEqual(["sender.test", "App", [box.address], [], null, false, "hello"]);
+    expect(m.attachments).toEqual([{ filename: "a.pdf", content_type: "application/pdf", size: 1 }]);
+    expect(m.auth).toMatchObject({ spf: "pass", dkim: "pass", dmarc: "pass" });
+    expect((await mail.ephemeral.messages(box.id)).data!.data).toEqual([{ object: "inbound_message", id: m.id, from: "App <app@sender.test>", subject: "Hello", received_at: m.received_at, spam: false }]);
+    expect((await mail.ephemeral.message(box.id, m.id)).data).toEqual(m);
+    const own = new EmberMail(box.token, { baseUrl: "http://mail.test", fetch: f });
+    expect((await own.ephemeral.get(box.id)).data!.messages).toBe(1);
+    expect((await mail.ephemeral.list()).data!.data.map((b) => b.id)).toContain(box.id);
+    expect((await mail.ephemeral.remove(box.id)).data!.deleted).toBe(true);
+    expect((await own.ephemeral.wait(box.id)).error?.statusCode).toBe(404);
   });
 
   it("its mail pushes no real mail out of a search", async () => {
