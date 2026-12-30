@@ -29,6 +29,13 @@ export function errorResponse(e: unknown): Response {
   return json({ statusCode: 500, name: "application_error", message: "internal error" }, 500);
 }
 
+/** An error for a model to read: only what this API words for its callers, since any other may carry internals. */
+export function ownWords(e: unknown): string {
+  if (e instanceof ApiError) return e.message;
+  console.error(`mail mcp: ${(e as Error)?.message ?? String(e)}`);
+  return "Internal error. Try again.";
+}
+
 export async function sha256Hex(s: string): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");

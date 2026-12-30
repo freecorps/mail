@@ -131,7 +131,12 @@ export const screen = internalAction({
     const env: Record<string, unknown> = ctx.env ?? {};
     const m = a.message as ScreenMessage;
     // Before the switch below: an ephemeral inbox that is gone or full refuses its mail, filter or no filter.
-    if (isEphemeralAddress(m.recipient) && !(await ctx.runQuery(internal.ephemeral.admit, { mailbox: m.mailbox }))) return { action: "reject", category: "ephemeral" };
+    // So does one whose check failed: the message would go to the catch-all, for people to read.
+    if (isEphemeralAddress(m.recipient)) {
+      // The text counts twice: it is stored again for the search.
+      const bytes = JSON.stringify(m).length + m.text.length;
+      if (!(await ctx.runMutation(internal.ephemeral.admit, { mailbox: m.mailbox, bytes }).catch(() => false))) return { action: "reject", category: "ephemeral" };
+    }
     if (env.SPAM_FILTER === "off") return null;
     const now = Date.now();
     const links = linksOf(m);

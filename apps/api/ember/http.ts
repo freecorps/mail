@@ -37,7 +37,7 @@ import type { Doc } from "./_generated/dataModel";
 import { toThreadId } from "./ids.ts";
 import { parseAddress, domainOf, type SendInput } from "@freecorps/ember-email";
 import { isDomainName } from "@freecorps/ember-email/cloudflare";
-import { ApiError, authenticate, body, errorResponse, iso, json, MAX_SEND_BODY_BYTES, need, newToken, parseWhen, sha256Hex, type Principal } from "../src/api.ts";
+import { ApiError, authenticate, body, errorResponse, iso, json, MAX_SEND_BODY_BYTES, need, newToken, ownWords, parseWhen, sha256Hex, type Principal } from "../src/api.ts";
 import { domainList, findCodes, findLinks, INBOX_TOKEN_PREFIX, isEphemeralAddress, MAX_MESSAGES, MAX_WAIT_S, newLocalPart, TTL_MINUTES } from "../src/ephemeral.ts";
 import { answer } from "../src/mcp.ts";
 import { mailServer } from "../src/mcp-tools.ts";
@@ -694,10 +694,9 @@ http.route({
   handler: route(async (ctx, _r, p, url) => {
     need(p, "inbox");
     const mailbox = url.searchParams.get("mailbox");
-    const personal = await personalMailboxes(ctx);
-    if (mailbox) notPersonal(personal, mailbox);
-    const rows = (await ctx.runQuery(email.search, { query: url.searchParams.get("q") ?? "", ...(mailbox ? { mailbox } : {}) })) as Array<{ mailbox: string }>;
-    return json({ data: rows.filter((r) => !Object.hasOwn(personal, r.mailbox)) });
+    if (mailbox) notPersonal(await personalMailboxes(ctx), mailbox);
+    const query = url.searchParams.get("q") ?? "";
+    return json({ data: mailbox ? await ctx.runQuery(email.search, { query, mailbox }) : await ctx.runQuery(internal.inbox.searchShared, { query }) });
   }),
 });
 // Sender rules (block, spam, allow) on an address or a domain, per mailbox; with no `mailbox`, for every mailbox
@@ -847,6 +846,8 @@ async function createInbox(ctx: ActionCtx, p: Principal, b: { ttl_minutes?: unkn
     ...(b.domain ? { domain: b.domain.toLowerCase() } : {}),
     ...(b.label ? { label: b.label } : {}),
   });
+  // Revoked while the request was coming in.
+  if (!r.ok && r.error === "key") throw new ApiError(401, "invalid_api_key", r.message);
   if (!r.ok) throw r.error === "limit" ? new ApiError(429, "ephemeral_inbox_limit", r.message) : new ApiError(422, "validation_error", r.message);
   return { ...inboxJson(r.inbox), token };
 }
@@ -919,10 +920,9 @@ const mcpHeaders = { "www-authenticate": "Bearer", "cache-control": "no-store" }
 http.route({
   path: "/mcp",
   method: "POST",
-  handler: openRoute(async (ctx, request, url) => {
-    // A page in a browser has no business here (DNS rebinding); MCP clients send no Origin, or this one.
-    const origin = request.headers.get("origin");
-    if (origin !== null && origin !== url.origin) throw new ApiError(403, "invalid_origin", "Origin not allowed");
+  handler: openRoute(async (ctx, request) => {
+    // Only browsers send one, and a page has no business here (DNS rebinding included, which makes it look same-origin).
+    if (request.headers.get("origin") !== null) throw new ApiError(403, "invalid_origin", "Origin not allowed");
     let p: Principal;
     try {
       p = await principal(ctx, request);
@@ -941,7 +941,8 @@ http.route({
       remove: async (id) => {
         if (!(await ctx.runMutation(internal.ephemeral.remove, { id, who }))) throw noInbox();
       },
-      explain: async (e) => ((await errorResponse(e).json()) as { message: string }).message,
+      allow: () => ctx.runMutation(internal.ephemeral.allowCall, who),
+      explain: ownWords,
     });
     const text = await readLimitedText(request, MAX_HTTP_BODY_BYTES);
     if (text === null) throw new ApiError(413, "payload_too_large", "The body is larger than 1 MiB");

@@ -3,7 +3,8 @@
 // ones that open with `initialize`, told apart by the request itself.
 
 export const MODERN = ["2026-07-28"];
-export const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
+/** Not 2025-03-26: it wants batches of messages, which later revisions dropped. */
+export const LEGACY = ["2025-11-25", "2025-06-18"];
 const SUPPORTED = [...MODERN, ...LEGACY];
 
 const META = "io.modelcontextprotocol/";
@@ -48,7 +49,7 @@ function decodeHeader(value: string): string | null {
 /** Answers one POST to the MCP endpoint. `text`: its body. */
 export async function answer(server: Server, headers: Headers, text: string): Promise<Answer> {
   let id: string | number | null = null;
-  const fail = (status: number, code: number, message: string, data?: unknown): Answer => ({ status, body: { jsonrpc: "2.0", id, error: { code, message, ...(data !== undefined ? { data } : {}) } } });
+  const fail = (status: number, code: number, message: string, data?: unknown): Answer => ({ status, body: { jsonrpc: "2.0", ...(id !== null ? { id } : {}), error: { code, message, ...(data !== undefined ? { data } : {}) } } });
 
   let raw: unknown;
   try {
@@ -58,17 +59,17 @@ export async function answer(server: Server, headers: Headers, text: string): Pr
   }
   const m = record(raw);
   if (!m || m.jsonrpc !== "2.0" || typeof m.method !== "string") return fail(400, CODE.invalid, "Invalid request: send one JSON-RPC 2.0 request or notification");
+  const said = headers.get("mcp-protocol-version");
+  const unsupported = (requested: unknown) => fail(400, CODE.version, "Unsupported protocol version", { supported: SUPPORTED, requested });
   // Nothing a client notifies changes anything here.
-  if (!("id" in m)) return { status: 202 };
-  if (typeof m.id !== "string" && typeof m.id !== "number") return fail(400, CODE.invalid, "Invalid request: id must be a string or a number");
-  id = m.id;
+  if (!("id" in m)) return said !== null && !SUPPORTED.includes(said) ? unsupported(said) : { status: 202 };
+  if (typeof m.id !== "string" && !Number.isSafeInteger(m.id)) return fail(400, CODE.invalid, "Invalid request: id must be a string or an integer");
+  id = m.id as string | number;
 
   const params = record(m.params) ?? {};
   const meta = record(params._meta) ?? {};
-  const said = headers.get("mcp-protocol-version");
   const version = meta[`${META}protocolVersion`];
   const modern = version !== undefined || (said !== null && MODERN.includes(said));
-  const unsupported = (requested: unknown) => fail(400, CODE.version, "Unsupported protocol version", { supported: SUPPORTED, requested });
 
   if (modern) {
     if (typeof version !== "string") return fail(400, CODE.params, `Invalid params: _meta["${META}protocolVersion"] is required`);
@@ -105,8 +106,9 @@ export async function answer(server: Server, headers: Headers, text: string): Pr
     case "tools/list":
       return ok({ tools: server.tools.map(({ run: _run, ...t }) => t), ...cache });
     case "tools/call": {
+      if (typeof params.name !== "string") return fail(modern ? 400 : 200, CODE.params, "Invalid params: name must be a string");
       const tool = server.tools.find((t) => t.name === params.name);
-      if (!tool) return fail(modern ? 400 : 200, CODE.params, `Unknown tool: ${String(params.name).slice(0, 100)}`);
+      if (!tool) return fail(modern ? 400 : 200, CODE.params, `Unknown tool: ${params.name.slice(0, 100)}`);
       const args = params.arguments === undefined ? {} : record(params.arguments);
       if (!args) return fail(modern ? 400 : 200, CODE.params, "Invalid params: arguments must be an object");
       const wrong = badArgument(tool, args);

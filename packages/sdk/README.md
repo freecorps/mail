@@ -118,7 +118,8 @@ that sends an invite, a code or a link. Make the client with an `ephemeral` key:
 const { data: inbox } = await mail.ephemeral.create({ ttl_minutes: 30, label: "signup test" }); // default 60, up to 1440
 // … sign up in the app under test with inbox.address …
 const { data: msg, error } = await mail.ephemeral.wait(inbox.id, { subject: "Confirm", timeoutMs: 120_000 });
-if (error) throw new Error(error.message);                    // `timeout`: nothing arrived
+if (error) throw new Error(error.message);                    // `timeout`: no message in that time
+msg.from.email; msg.subject;
 msg.spam; msg.spam_reason; msg.auth;                          // filed as spam? why? SPF, DKIM, DMARC
 msg.text; msg.html; msg.links; msg.codes;                     // links and codes are guesses: check them against the text
 await mail.ephemeral.wait(inbox.id, { after: msg.id });       // the next message
