@@ -1,6 +1,7 @@
 // Links expire seven days after scheduling. The send must leave at least a day to download the files.
-import type { ScheduledSend } from "../api";
+import type { SaveDraftArgs, ScheduledSend } from "../api";
 import type { AttachmentArg } from "../lib/uploads";
+import { sendFailure, type FailureNotice } from "./replace";
 
 /** Bytes that go as attachments (apps/api `ATTACH_LIMIT`). Past it, files become links. */
 import { ATTACH_LIMIT } from "@freecorps/mail-core";
@@ -26,6 +27,12 @@ export function scheduledOf(list: readonly ScheduledSend[] | undefined, m: { _id
 
 /** The server's refusal of a scheduled send with linked files (its ValidationError), to say it in the app's words. */
 export const isLinkRefusal = (e: unknown): boolean => /scheduled send can't link files/i.test(e instanceof Error ? e.message : String(e ?? ""));
+
+/** What to say of a schedule the server refused. */
+export const scheduleFailure = (e: unknown): FailureNotice => {
+  const why = sendFailure(e);
+  return why.title === "compose.unsure" ? why : { title: "compose.notSent", body: isLinkRefusal(e) ? "compose.scheduleRefused" : "compose.scheduleFailed" };
+};
 
 export type ScheduleOutcome = "done" | "queued" | "failed";
 
@@ -81,13 +88,15 @@ export async function runScheduled<P>(o: {
 /** The draft parts of a send (a `createDraftSaver`). */
 export interface DraftHandle {
   flush(): Promise<void>;
-  detach(): { id: string | null; release(): void };
+  detach(): { id: string | null; written?: SaveDraftArgs | null; release(): void };
   adopt(id: string): void;
 }
 
 /** What the draft step found: the id the send carries (null: a draft first saved offline), and the taken draft. */
 export interface PreparedDraft {
   used: string | null;
+  /** What that draft holds: older than the send when it was typed offline, behind the draft's first save. */
+  written?: SaveDraftArgs | null;
   release(): void;
   /** The send was refused and the composer is still open: it goes on editing that same draft. */
   restore(): void;
@@ -103,7 +112,7 @@ export async function draftStep(d: DraftHandle, connected: boolean): Promise<Pre
   if (connected) await d.flush();
   else void d.flush();
   const taken = d.detach();
-  return { used: taken.id, release: taken.release, restore: () => (taken.id ? d.adopt(taken.id) : undefined) };
+  return { used: taken.id, written: taken.written ?? null, release: taken.release, restore: () => (taken.id ? d.adopt(taken.id) : undefined) };
 }
 
 /** The schedule went through: a draft the send did not carry by id is deleted now (the server deleted the other). */

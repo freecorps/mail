@@ -9,23 +9,25 @@ import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
 import { useLive } from "../live";
 import { router, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, TextInput, View, type LayoutChangeEvent, type TextInputInstance } from "react-native";
+import { Alert, StyleSheet, TextInput, View, type LayoutChangeEvent, type TextInputInstance } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { api, type Draft, type Message, type Thread } from "../api";
+import { api, type Draft, type Message, type SaveDraftArgs, type Thread } from "../api";
 import { useI18n } from "../i18n";
 import { useShortcuts } from "../keys";
 import { useUploadOne, useUploads } from "../lib/uploads";
 import { editableFormat, formattedBody, fillSavedReply } from "@freecorps/mail-email-html/compose";
 import { keepUndoneCompose } from "../model/undone-compose";
-import { replyVars, draftReplyMode, quoteHeader, quotedMessage, replyState, type ReplyMode } from "../model/compose";
+import { replyVars, draftReplyMode, quoteHeader, quotedMessage, replyState, replySubject, type ReplyMode } from "../model/compose";
 import { createDraftSaver, replyDraftArgs } from "../model/draft-saver";
+import { replaceFailure, sendFailure, threadGone, type FailureNotice } from "../model/replace";
 import { newRequestId } from "../lib/request-id";
+import { keepingFrom } from "../model/sent-from";
 import { useSendLater } from "../model/send";
 import { corner, hairline, inputAccent, radius, spacing, type, useColors } from "../theme";
 import { Icons, type IconSpec } from "./icons";
 import { IconButton, MenuButton, type MenuItem } from "./native";
-import { canSchedule, draftStep, isLinkRefusal, releaseDraft, runScheduled } from "../model/schedule";
+import { canSchedule, draftStep, releaseDraft, runScheduled, scheduleFailure } from "../model/schedule";
 import { mentionChoices } from "@freecorps/mail-core";
 import { notify } from "../model/undo";
 import { setWhenRequest } from "../model/when-request";
@@ -92,6 +94,8 @@ export function QuickReply({
   // offered (a personal mailbox, or while the mailbox is not known yet).
   const { mode, cc } = replyState(picked, others, restored.cc);
   const [text, setText] = useState("");
+  const latest = useRef(text);
+  latest.current = text;
   const [original, setOriginal] = useState<{text:string; html:string | undefined; markdown:boolean} | null>(null);
   const rich = (value: string) => {
     const bodyHtml = original?.markdown ? formattedBody(value) : original?.text === value ? original.html : undefined;
@@ -107,7 +111,7 @@ export function QuickReply({
   const draft = threadDraft(drafts);
   useEffect(() => {
     if (!draft || dirty.current) return;
-    saver.adopt(draft._id);
+    saver.adopt(draft._id, draft);
     setText(draft.text);
     setOriginal({text:draft.text,html:draft.bodyHtml,markdown:editableFormat(draft.text,draft.bodyHtml)});
     setRestored({ cc: draft.cc, bcc: draft.bcc });
@@ -186,7 +190,7 @@ export function QuickReply({
     const quoted = quotedMessage(messages);
     const header = quoted ? quoteHeader(quoted, locale, clock24) : undefined;
     const requestId = newRequestId();
-    const reply = (draftId: string | null, at?: number) =>
+    const reply = (draftId: string | null, at?: number) => keepingFrom(requestId, { mailbox: thread.mailbox, contact: thread.contact, subject: thread.subject }, () =>
       replyM({
         threadId,
         text: body,
@@ -198,7 +202,22 @@ export function QuickReply({
         ...(header ? { quoteHeader: header } : {}),
         ...(draftId ? { draftId } : {}),
         ...(at !== undefined ? { sendAt: at } : {}),
-      });
+      }));
+    // The conversation was deleted, and the draft with it: the text goes on as a new message to the same people.
+    const orphan = (e: unknown, written = body) => {
+      if (!threadGone(e)) return false;
+      Alert.alert(t("compose.notSent"), t("compose.threadGone"));
+      const restore = keepUndoneCompose({ ...rich(written), apart: true, mailbox: thread.mailbox, to: [thread.contact], cc: sentCc, bcc: sentBcc, subject: replySubject(thread.subject), text: written, attachments: files });
+      router.push({ pathname: "/compose", params: { mailbox: thread.mailbox, restore } });
+      return true;
+    };
+    // Refused for any other reason with the bar closed: the text comes back in the full composer.
+    const comeBack = (e: unknown, why: FailureNotice, was?: SaveDraftArgs | null) => {
+      if (replaceFailure(e) === "dropped") return;
+      Alert.alert(t(why.title), t(why.body));
+      const restore = keepUndoneCompose({ ...rich(body), refused: true, ...(was ? { was } : {}), mailbox: thread.mailbox, threadId, to: [], cc: sentCc, bcc: sentBcc, subject: thread.subject, text: body, attachments: files });
+      router.push({ pathname: "/compose", params: { threadId, mode, restore } });
+    };
     if (later) {
       // Scheduled only once the server confirms (offline: queued, "will be scheduled"); a refusal keeps the text.
       setScheduling(true);
@@ -231,9 +250,10 @@ export function QuickReply({
           notify(t("compose.scheduledAt", { when }));
         },
         failed: (e, prepared) => {
-          notify(isLinkRefusal(e) ? t("compose.scheduleRefused") : t("compose.scheduleFailed"));
+          if (closed) return void (orphan(e) || comeBack(e, scheduleFailure(e), prepared?.written));
           // Still open (online): the text stays, and editing goes on saving that same draft.
-          if (closed) return;
+          if (orphan(e, latest.current)) return leave();
+          notify(t(scheduleFailure(e).body));
           prepared?.restore();
           setScheduling(false);
         },
@@ -261,7 +281,7 @@ export function QuickReply({
         { kind: "reply", threadId, text: body, ...(sentCc.length ? { cc: sentCc } : {}) },
         () => {
           const draftId = saver.id();
-          void reply(draftId).catch(() => {});
+          void reply(draftId).catch((e) => void (orphan(e) || comeBack(e, sendFailure(e))));
           saver.sent(draftId);
         },
         // "Desfazer": the bar opens again over the kept draft (this bar has closed by then).

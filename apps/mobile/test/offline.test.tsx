@@ -5,12 +5,17 @@
 // cold start offline: thread list and thread from the device, FTS5 search (accents folded) →
 // reply offline: shown at once (optimistic), queued in SQLite → restart offline: still shown →
 // back online: sent once, server state converges, queue empty.
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ConnectivityEvent, EmberClient } from "@freecorps/ember-react-native";
-import { EmberProvider } from "@freecorps/ember-react-native";
-import { afterEach, describe, expect, it } from "vitest";
-import { api, type Message } from "../src/api";
-import { createMailClient } from "../src/client";
+import { EmberProvider, useMutation, useQuery } from "@freecorps/ember-react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useEffect, useMemo } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, type Draft, type Message, type SaveDraftArgs } from "../src/api";
+import { createMailClient, type MailClientOptions } from "../src/client";
+import { createDraftSaver, type DraftSaver } from "../src/model/draft-saver";
+import { restoredResult, returned } from "../src/model/returned";
+import { keepingFrom } from "../src/model/sent-from";
 import { useThreadList } from "../src/model/threads";
 import { setReplicaUser } from "../src/offline/replica";
 import { useThread } from "../src/model/thread";
@@ -22,7 +27,7 @@ afterEach(() => {
   for (const c of cleanups.splice(0)) c();
 });
 
-function makeClient(srv: ReturnType<typeof mailServer>, db: ReturnType<typeof tempDir>, online: boolean) {
+function makeClient(srv: ReturnType<typeof mailServer>, db: ReturnType<typeof tempDir>, online: boolean, more: Partial<MailClientOptions> = {}) {
   let emit: (e: ConnectivityEvent) => void = () => {};
   let isOnline = online;
   const client = createMailClient({
@@ -34,6 +39,7 @@ function makeClient(srv: ReturnType<typeof mailServer>, db: ReturnType<typeof te
     backoff: { initialMs: 5, maxMs: 20 },
     connectivity: { isOnline: () => isOnline, subscribe: (e) => ((emit = e), () => {}) },
     openDatabaseSync: db.open,
+    ...more,
   });
   cleanups.push(() => client.close());
   return {
@@ -41,6 +47,10 @@ function makeClient(srv: ReturnType<typeof mailServer>, db: ReturnType<typeof te
     goOnline: () => {
       isOnline = true;
       emit("online");
+    },
+    goOffline: () => {
+      isOnline = false;
+      emit("offline");
     },
   };
 }
@@ -65,6 +75,20 @@ const text = (id: string) => screen.getByTestId(id).textContent ?? "";
 function ViewList({ view }: { view: "all" | "assigned" | "unread" | "waiting" }) {
   const vm = useThreadList({ view, filter: "all", query: "" });
   return <div data-testid={`view-${view}`}>{vm.status === "ready" ? `${vm.source}|${vm.rows.map((r) => r.title).join(",")}` : vm.status}</div>;
+}
+
+/** A reply's draft as the composers keep it: saved as it is typed, and taken from the lists. */
+function DraftOf({ threadId, onSaver }: { threadId: string; onSaver(s: DraftSaver): void }) {
+  const save = useMutation(api.inbox.saveDraft);
+  const remove = useMutation(api.inbox.deleteDraft);
+  const saver = useMemo(() => createDraftSaver({ save, remove: (id) => remove({ id }), delay: 0 }), [save, remove]);
+  const drafts = useQuery(api.inbox.drafts, { threadId }) as Draft[] | undefined;
+  const draft = drafts?.[0];
+  useEffect(() => {
+    if (draft) saver.adopt(draft._id, draft);
+  }, [draft, saver]);
+  onSaver(saver);
+  return <div data-testid="draft">{drafts ? drafts.map((d) => `${d._id.startsWith("optimistic:") ? "*" : ""}${d.text}`).join(",") : "loading"}</div>;
 }
 
 describe("offline inbox (expo-sqlite + FTS5, real mail service)", () => {
@@ -132,6 +156,192 @@ describe("offline inbox (expo-sqlite + FTS5, real mail service)", () => {
     const server = srv.q("inbox:thread", { threadId: a.threadId }, "agent-1");
     expect(server.messages.map((m: Message) => m.direction)).toEqual(["inbound", "outbound"]);
     expect(server.thread.status).toBe("waiting");
+  });
+
+  it("a reply queued offline, refused after a restart: its text comes back from the queue", async () => {
+    const srv = mailServer();
+    srv.seed();
+    const { threadId } = srv.inbound({ from: "ana@user.test", subject: "Fatura", text: "Oi" });
+    const db = tempDir();
+    cleanups.push(db.cleanup);
+    const c0 = makeClient(srv, db, true);
+    await c0.client.query(api.inbox.thread, { threadId });
+    await c0.client.flushStorage();
+    c0.client.close();
+    const c1 = makeClient(srv, db, false);
+    const args = { threadId, text: "Até amanhã", cc: ["rui@user.test"], sendAt: Date.now() + 3_600_000, requestId: "r1" };
+    void keepingFrom("r1", { mailbox: "support", contact: "ana@user.test", subject: "Fatura" }, () => c1.client.mutation(api.inbox.reply, args)).catch(() => {});
+    await c1.client.flushStorage();
+    // Queued is not answered: where it was written from is still kept.
+    expect(c1.client.connectionState().pendingMutations).toBe(1);
+    expect((await AsyncStorage.getAllKeys()).filter((k) => k.includes("sent-from"))).toHaveLength(1);
+    // Closed by the system: nothing of that process runs any more.
+    vi.spyOn(AsyncStorage, "removeItem").mockResolvedValueOnce();
+    c1.client.close();
+
+    // Meanwhile a colleague deletes the conversation.
+    srv.m("@email/lib:deleteThread", { threadId });
+    const c2 = makeClient(srv, db, false, {
+      // (The real token is a JWT, whose subject the client records; this one is not.)
+      onRestoredMutationResult: (m, r) => void restoredResult({ ...m, identity: { subject: "agent-1" } }, r),
+    });
+    c2.goOnline();
+    await waitFor(() => expect(returned.get()).toHaveLength(1));
+    expect(returned.get()[0]).toMatchObject({
+      owner: "agent-1",
+      notice: { body: "compose.threadGone" },
+      compose: { refused: true, mailbox: "support", to: ["ana@user.test"], cc: ["rui@user.test"], subject: "Re: Fatura", text: "Até amanhã" },
+    });
+    expect(returned.get()[0]!.params).toEqual({ mailbox: "support" });
+    returned.clear();
+  });
+
+  const ends = {
+    "Manter rascunho": (s: DraftSaver) => void s.close(),
+    Desfazer: (s: DraftSaver) => (void s.flush(), s.pause()),
+    send: (s: DraftSaver, reply: () => Promise<unknown>) => (void s.flush(), s.pause(), void reply().catch(() => {}), s.sent(s.id())),
+    schedule: (s: DraftSaver, reply: (sendAt: number) => Promise<unknown>) => {
+      void s.flush();
+      const { release } = s.detach();
+      void reply(Date.now() + 3_600_000).then(release, () => {});
+    },
+    Descartar: (s: DraftSaver) => void s.discard(),
+  };
+  /** A conversation with no draft, offline from here on. `composer` opens one over it (closing the one before). */
+  async function draftOffline(before?: string) {
+    const srv = mailServer();
+    srv.seed();
+    const { threadId } = srv.inbound({ from: "ana@user.test", subject: "Fatura", text: "Oi" });
+    const db = tempDir();
+    cleanups.push(db.cleanup);
+    const c = makeClient(srv, db, true);
+    let saver!: DraftSaver;
+    let last = "";
+    let sends = 0;
+    const update = (t: string) => saver.update({ kind: "reply", threadId, text: (last = t), cc: [], attachments: [] });
+    const reply = (sendAt?: number) => c.client.mutation(api.inbox.reply, { threadId, text: last, requestId: `r${++sends}`, ...(sendAt ? { sendAt } : {}) });
+    const composer = () => {
+      cleanup();
+      render(
+        <EmberProvider client={c.client}>
+          <DraftOf threadId={threadId} onSaver={(s) => (saver = s)} />
+        </EmberProvider>,
+      );
+    };
+    composer();
+    await waitFor(() => expect(text("draft")).toBe(""));
+    if (before) {
+      update(before);
+      await waitFor(() => expect(text("draft")).toBe(before));
+    }
+    act(() => c.goOffline());
+    await waitFor(() => expect(c.client.connectionState().connected).toBe(false));
+    return {
+      composer,
+      type: async (t: string) => {
+        update(t);
+        await waitFor(() => expect(text("draft")).toBe(`*${t}`));
+      },
+      emptied: async () => {
+        update("");
+        await waitFor(() => expect(text("draft")).toBe(""));
+      },
+      /** Typed and not saved yet. */
+      typing: update,
+      send: (t: string) => ((last = t), reply()),
+      end: (how: keyof typeof ends) => act(async () => ends[how](saver, reply)),
+      /** Back online: what the server, then this device, has. */
+      reconnected: async (expected: string) => {
+        c.goOnline();
+        await waitFor(() => expect(c.client.connectionState().pendingMutations).toBe(0));
+        await new Promise((r) => setTimeout(r, 20));
+        await waitFor(() => expect(c.client.connectionState().pendingMutations).toBe(0));
+        const d = srv.q("inbox:drafts", { threadId }, "agent-1") as Draft[];
+        expect(d.map((x) => x.text).join(",")).toBe(expected);
+        await waitFor(() => expect(text("draft")).toBe(expected));
+      },
+    };
+  }
+
+  it.each(["Manter rascunho", "Desfazer"] as const)("a first draft with no answer yet, then more words, %s: kept whole, at once", async (how) => {
+    const d = await draftOffline();
+    await d.type("Antes um");
+    d.typing("Antes um dois");
+    await d.end(how);
+    await waitFor(() => expect(text("draft")).toBe("*Antes um dois"));
+    await d.reconnected("Antes um dois");
+  });
+
+  it.each(["send", "schedule", "Descartar"] as const)("a first draft with no answer yet, then more words, %s: nothing left, now or later", async (how) => {
+    const d = await draftOffline();
+    await d.type("Antes um");
+    d.typing("Antes um dois");
+    await d.end(how);
+    await waitFor(() => expect(text("draft")).toBe(""));
+    await d.reconnected("");
+  });
+
+  it.each(["send", "schedule", "Descartar"] as const)("written in one composer, reopened in another, %s: nothing left", async (how) => {
+    const d = await draftOffline();
+    await d.type("Oi");
+    await d.end("Manter rascunho");
+    d.composer();
+    await waitFor(() => expect(text("draft")).toBe("*Oi"));
+    await d.end(how);
+    await waitFor(() => expect(text("draft")).toBe(""));
+    await d.reconnected("");
+  });
+
+  it.each(["send", "schedule", "Descartar"] as const)("%s, then a second reply in the same conversation: its draft stays", async (how) => {
+    for (const other of [true, false]) {
+      const d = await draftOffline();
+      await d.type("Primeira");
+      await d.end(how);
+      if (other) d.composer();
+      // The same bar goes on after a send; a discarded composer does not.
+      else if (how === "Descartar") continue;
+      await waitFor(() => expect(text("draft")).toBe(""));
+      if (other) await d.type("Segunda");
+      else d.typing("Segunda");
+      await d.end("Manter rascunho");
+      await d.reconnected("Segunda");
+    }
+  });
+
+  it.each(["send", "schedule", "Descartar"] as const)("emptied, then written again, %s: nothing left", async (how) => {
+    const d = await draftOffline("Velho");
+    await d.emptied();
+    d.typing("Novo");
+    await d.end(how);
+    await d.reconnected("");
+  });
+
+  it("what a closed composer still had to save or delete never touches a newer message", async () => {
+    const d = await draftOffline();
+    await d.type("Primeira");
+    await d.end("send");
+    d.typing("Segunda");
+    await d.end("Manter rascunho");
+    d.composer();
+    await d.type("Terceira");
+    await d.reconnected("Terceira");
+
+    const e = await draftOffline();
+    await e.type("Oi");
+    e.typing("");
+    await e.end("Manter rascunho");
+    e.composer();
+    await e.type("Nova");
+    await e.reconnected("Nova");
+  });
+
+  it("the next reply is already written when the one before goes out: it stays in the lists", async () => {
+    const d = await draftOffline();
+    await d.type("Segunda");
+    await act(async () => void d.send("Primeira").catch(() => {}));
+    expect(text("draft")).toBe("*Segunda");
+    await act(async () => void d.send("Segunda").catch(() => {}));
+    expect(text("draft")).toBe("");
   });
 
   it("views offline: the cross-mailbox lists come from the replica, assigned to the signed-in member", async () => {

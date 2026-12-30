@@ -3,6 +3,7 @@ import NetInfo from "@react-native-community/netinfo";
 import { createEmberAuthClient } from "@freecorps/ember-react-native";
 import { createMailClient } from "./client";
 import { EMBER_URL } from "./config";
+import { restoredResult } from "./model/returned";
 import { setReplicaUser } from "./offline/replica";
 
 export const authClient = createEmberAuthClient({ url: EMBER_URL });
@@ -13,6 +14,8 @@ export const emberClient = createMailClient({
   onError: (e) => {
     if (e.code !== "Unauthenticated") console.warn("[ember]", e.code, e.message);
   },
+  // Queued offline and refused after a restart: no composer is waiting for it any more.
+  onRestoredMutationResult: (m, r) => void restoredResult(m, r),
 });
 
 /**

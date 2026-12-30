@@ -9,6 +9,8 @@ import type { Locale } from "./i18n";
 import { Directory, Paths } from "expo-file-system";
 import { outbox } from "./model/outbox";
 import { undoStore } from "./model/undo";
+import { returned } from "./model/returned";
+import { clearSentFrom } from "./model/sent-from";
 import { clearUndoneCompose } from "./model/undone-compose";
 import { clearScheduledForwards } from "./model/scheduled-forwards";
 import { clearDropped } from "./offline/optimistic";
@@ -70,8 +72,9 @@ function Member({ auth, lang, children }: { auth: UseEmberAuthTokenResult; lang:
     outbox.cancelAll();
     undoStore.reset();
     clearUndoneCompose();
+    returned.clear();
     clearDropped();
-    await Promise.allSettled([clearScheduledForwards(), clearImageSenders(), Promise.resolve().then(() => {
+    await Promise.allSettled([clearScheduledForwards(), clearSentFrom(), clearImageSenders(), Promise.resolve().then(() => {
       const dir = new Directory(Paths.cache, "attachments");
       if (dir.exists) dir.delete();
     })]);
@@ -84,6 +87,8 @@ function Member({ auth, lang, children }: { auth: UseEmberAuthTokenResult; lang:
     clearWidgets(lang.locale);
     await Promise.all([resetNotificationSurface(), clearQuickActions()]);
     await clearReplica();
+    // Also what was refused while this ran.
+    returned.clear();
     await auth.signOut().catch(() => {});
   }, [push.token, unregister, auth, lang.locale]);
 

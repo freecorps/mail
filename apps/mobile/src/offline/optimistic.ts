@@ -386,12 +386,21 @@ function dropDraft(store: Store, ref: DraftRef) {
   }
 }
 
+/** Removes the temporary row of a message sent before its draft's first save was answered. */
+function dropUnsaved(store: Store, kind: Draft["kind"], a: { threadId?: string; mailbox?: string; text: string }) {
+  const same = (d: Draft) =>
+    isOptimisticId(d._id) && d.kind === kind && d.text.trim() === a.text.trim() && (kind === "compose" ? d.mailbox === a.mailbox : d.threadId === a.threadId);
+  for (const { args, value } of store.getAllQueries<any>("inbox:drafts") as DraftLists) {
+    if (value?.some(same)) store.setQuery<any>("inbox:drafts", args, value.filter((d) => !same(d)));
+  }
+}
+
 /** Puts a saved draft into the cached `inbox:drafts` answers it belongs to (the server's upsert rules), newest first. */
-function saveDraftLocally(store: Store, a: SaveDraftArgs, at: number) {
+function saveDraftLocally(store: Store, a: SaveDraftArgs, at: number, mid: string) {
   const cached = store.getAllQueries<any>("inbox:drafts") as DraftLists;
   const same = draftMatcher(cached, a);
-  // One id for the draft in every list it shows in.
-  const id = a.id ?? cached.flatMap((q) => q.value ?? []).find(same)?._id ?? tempId(at);
+  // One id for the draft in every list it shows in, the same each time this runs again: a delete queued after it names it.
+  const id = a.id ?? cached.flatMap((q) => q.value ?? []).find(same)?._id ?? OPTIMISTIC_PREFIX + mid;
   for (const { args, value } of cached) {
     if (!value || (args.threadId !== undefined && args.threadId !== a.threadId)) continue;
     const prev = value.find(same);
@@ -567,7 +576,7 @@ export function inboxOptimisticUpdates(now: () => number = Date.now): InboxUpdat
   };
   // Drafts: the cached `inbox:drafts` answers follow saves, deletes and sends, so a draft written offline is there when
   // the conversation or the composer opens again (the queued mutations reach the server later, in order).
-  updates["inbox:saveDraft"] = (store, args: SaveDraftArgs) => saveDraftLocally(store, args, now());
+  updates["inbox:saveDraft"] = (store, args: SaveDraftArgs, rec) => saveDraftLocally(store, args, now(), rec.mid);
   // A delete names the draft by id only (the server deletes that document).
   updates["inbox:deleteDraft"] = (store, { id }: { id: string }) => {
     for (const { args, value } of store.getAllQueries<any>("inbox:drafts") as DraftLists) {
@@ -587,12 +596,14 @@ export function inboxOptimisticUpdates(now: () => number = Date.now): InboxUpdat
     if (p) store.setQuery<any>("inbox:notifications", {}, nextNotificationPrefs(p, a));
   };
   // A send with `draftId` deletes that draft (on the server in the same transaction; here at once, with the row of its
-  // first save if that still shows under a temporary id).
+  // first save if that still shows under a temporary id). Without one, its first save has no answer yet: that row goes,
+  // unless the next message is already in it.
   const sentKind = { "inbox:reply": "reply", "inbox:note": "note", "inbox:compose": "compose", "inbox:forward": "forward" } as const;
   for (const name of Object.keys(sentKind) as Array<keyof typeof sentKind>) {
     const base = updates[name]!;
-    updates[name] = (store, args: { draftId?: string; threadId?: string; mailbox?: string }, rec) => {
+    updates[name] = (store, args: { draftId?: string; threadId?: string; mailbox?: string; text: string }, rec) => {
       base(store, args, rec);
+      if (!args.draftId) dropUnsaved(store, sentKind[name], args);
       if (args.draftId) dropDraft(store, { id: args.draftId, kind: sentKind[name], threadId: args.threadId, mailbox: args.mailbox });
     };
   }
