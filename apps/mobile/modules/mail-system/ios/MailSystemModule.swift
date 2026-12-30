@@ -6,6 +6,7 @@
 // - The quick action that launched the app. Under the UIScene life cycle Expo forwards a cold-start shortcut as
 //   `application(_:performActionFor:)`, before JS listens, and expo-quick-actions reads its `initial` only from the
 //   launch options (empty with scenes). The subscriber below keeps the latest shortcut until JS takes it.
+// - The app lock's window (LockWindow.swift).
 import ExpoModulesCore
 import UIKit
 
@@ -52,6 +53,19 @@ public class MailSystemModule: Module {
     AsyncFunction("takeShortcut") { () -> String? in
       defer { pendingShortcutType = nil }
       return pendingShortcutType
+    }.runOnQueue(.main)
+
+    Events("onLockUnlock", "onLockSignOut")
+
+    AsyncFunction("showLock") { (options: LockOptions) in
+      let lock = LockWindows.shared
+      lock.model.onUnlock = { [weak self] in self?.sendEvent("onLockUnlock") }
+      lock.model.onSignOut = { [weak self] in self?.sendEvent("onLockSignOut") }
+      lock.show(options)
+    }.runOnQueue(.main)
+
+    AsyncFunction("hideLock") { () in
+      LockWindows.shared.hide()
     }.runOnQueue(.main)
   }
 }

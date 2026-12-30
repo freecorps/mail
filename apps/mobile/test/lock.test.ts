@@ -44,6 +44,11 @@ it("stays open while the member takes a photo or picks a file on Android, unless
     state.left(1000, "android");
     state.returned(1001 + PICKER_GRACE_MS);
     expect(state.snapshot().locked).toBe(true);
+    // A clock set back meanwhile is not a short absence.
+    const back = open();
+    back.left(1000, "android");
+    back.returned(500);
+    expect(back.snapshot().locked).toBe(true);
     // iOS opens the pickers inside the app: "background" there is the member leaving.
     const ios = open();
     ios.left(1000, "ios");
