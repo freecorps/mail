@@ -29,7 +29,7 @@ export default defineConfig({
     proxy: { "/api": proxyTo(), "/ws": proxyTo(true) },
   },
   preview: { proxy: { "/api": proxyTo(), "/ws": proxyTo(true) } },
-  build: { target: "es2023", sourcemap: true, chunkSizeWarningLimit: 700 },
+  build: { target: "es2023", sourcemap: false, chunkSizeWarningLimit: 700 },
   test: {
     environment: "happy-dom",
     include: ["src/**/*.test.{ts,tsx}", "test/**/*.test.{ts,tsx}"],

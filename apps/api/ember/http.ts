@@ -32,6 +32,7 @@
 // /ephemeral-inboxes/:id also takes the inbox's own token (`emi_...`), which no other route knows.
 import { httpRouter, MAX_HTTP_BODY_BYTES, readLimitedText, type FunctionArgs, type FunctionReturnType } from "@freecorps/ember-server";
 import { components, httpAction, type ActionCtx } from "./_generated/server";
+import { limiter } from "./limits.ts";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { toThreadId } from "./ids.ts";
@@ -53,15 +54,35 @@ const notPersonal = (personal: Record<string, string>, mailbox: string) => {
   if (Object.hasOwn(personal, mailbox)) throw new ApiError(403, "personal_mailbox", "A personal mailbox is read only in its owner's inbox");
 };
 
+async function checkProject(ctx: ActionCtx, project: string) {
+  if (project.startsWith("mailbox:")) notPersonal(await personalMailboxes(ctx), project.slice(8));
+}
+
 type Handler = (ctx: ActionCtx, request: Request, p: Principal, url: URL) => Promise<Response>;
-const principal = (ctx: ActionCtx, request: Request) => authenticate(request, ctx.env, (hash) => ctx.runQuery(internal.keys.byHash, { hash }));
+/** Who calls. A key whose project is a personal mailbox (made before such projects were refused) is of no use. */
+const principal = async (ctx: ActionCtx, request: Request): Promise<Principal> => {
+  const p = await authenticate(request, ctx.env, (hash) => ctx.runQuery(internal.keys.byHash, { hash }));
+  await checkProject(ctx, p.project);
+  return p;
+};
+/** The answer to a failed request. Guessing at keys is slowed down: past the limit of its address, a 401 turns into a 429. */
+async function refusal(ctx: ActionCtx, request: Request, e: unknown): Promise<Response> {
+  // Cloudflare names the address of every request from outside. Without one (local, another Worker), nobody is counted:
+  // a shared count would let one caller lock the others out.
+  const address = request.headers.get("cf-connecting-ip");
+  if (address && e instanceof ApiError && e.statusCode === 401) {
+    const r = await limiter.limit(ctx, "invalidKey", { key: address });
+    if (!r.ok) return json({ statusCode: 429, name: "rate_limit_exceeded", message: "Too many invalid keys" }, 429, { "retry-after": String(Math.ceil(r.retryAfter / 1000)) });
+  }
+  return errorResponse(e);
+}
 /** A route that finds out who calls by itself. */
 const openRoute = (h: (ctx: ActionCtx, request: Request, url: URL) => Promise<Response>) =>
   httpAction(async (ctx, request) => {
     try {
       return await h(ctx, request, new URL(request.url));
     } catch (e) {
-      return errorResponse(e);
+      return refusal(ctx, request, e);
     }
   });
 const route = (h: Handler) => openRoute(async (ctx, request, url) => h(ctx, request, await principal(ctx, request), url));
@@ -109,7 +130,9 @@ async function toSendInput(ctx: ActionCtx, p: Principal, e: ResendEmail, key?: s
     if (!a?.filename || typeof a.content !== "string") throw new ApiError(422, "validation_error", "attachments need filename and base64 content");
     let bytes: Uint8Array;
     try {
-      bytes = Uint8Array.from(atob(a.content), (c) => c.charCodeAt(0));
+      const binary = atob(a.content);
+      bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     } catch {
       throw new ApiError(422, "validation_error", `attachment ${a.filename}: content must be base64`);
     }
@@ -204,6 +227,7 @@ http.route({
     need(p, "sending_access");
     const q = url.searchParams;
     const project = q.get("project") && p.permission === "full_access" ? q.get("project")! : p.project;
+    await checkProject(ctx, project);
     const limit = pageLimit(url, 20);
     const status = q.get("status");
     const to = q.get("to")?.trim().toLowerCase() || null;
@@ -254,6 +278,7 @@ http.route({
     const [id, sub] = tail(url, "/emails/");
     const e = id ? await ctx.runQuery(email.get, { id }) : null;
     if (!e || (e.project !== p.project && p.permission !== "full_access")) throw new ApiError(404, "not_found", "Email not found");
+    await checkProject(ctx, e.project);
     if (sub === "events") {
       const evs = await ctx.runQuery(email.events, { id: e._id });
       return json({ data: evs.map((x) => ({ id: x.eventId, type: x.type, recipient: x.recipient ?? null, at: iso(x.at), received_at: iso(x.receivedAt), terminal: x.terminal, reason: x.reason ?? null, bounce_type: x.bounceType ?? null, smtp_status: x.smtpStatus ?? null, duplicates: x.duplicates ?? 0 })) });
@@ -272,6 +297,7 @@ http.route({
     if (action !== "cancel" || !id) throw new ApiError(404, "not_found", "Not found");
     const e = await ctx.runQuery(email.get, { id });
     if (!e || (e.project !== p.project && p.permission !== "full_access")) throw new ApiError(404, "not_found", "Email not found");
+    await checkProject(ctx, e.project);
     const r = (await ctx.runMutation(email.cancel, { id: e._id })) as { ok: boolean; status: string };
     if (!r.ok) throw new ApiError(422, "validation_error", `Email is ${r.status} and cannot be canceled`);
     return json({ object: "email", id: e._id });
@@ -385,6 +411,7 @@ http.route({
     need(p);
     const b = await body<{ name?: string; permission?: string; project?: string; domain_id?: string; domain?: string }>(request);
     if (!b.name) throw new ApiError(422, "missing_required_field", "name is required");
+    if (b.project !== undefined && (typeof b.project !== "string" || !/^[a-z0-9][a-z0-9:._-]{0,63}$/.test(b.project))) throw new ApiError(422, "validation_error", "Invalid project");
     const { token, prefix } = newToken();
     const id = await ctx.runMutation(internal.keys.insert, {
       name: b.name,
@@ -928,7 +955,7 @@ http.route({
       p = await principal(ctx, request);
       need(p, "ephemeral");
     } catch (e) {
-      const r = errorResponse(e);
+      const r = await refusal(ctx, request, e);
       return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...mcpHeaders } });
     }
     const who = { key: createdBy(p) };

@@ -15,7 +15,14 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (!FORWARDED.test(url.pathname)) return env.ASSETS.fetch(request);
-    return forward(request, url, env);
+    const response = await forward(request, url, env);
+    if (response.status === 101) return response;
+    const secured = new Response(response.body, response);
+    secured.headers.set("X-Content-Type-Options", "nosniff");
+    secured.headers.set("Referrer-Policy", "same-origin");
+    secured.headers.set("Cache-Control", "no-store");
+    secured.headers.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    return secured;
   },
 } satisfies ExportedHandler<Env>;
 
@@ -26,6 +33,7 @@ export async function forward(request: Request, url: URL, env: Env): Promise<Res
   // State-changing calls: accept only this site's own pages, then present the API's origin (which Better Auth
   // trusts). Cross-site requests keep failing as they would against the API directly.
   const origin = request.headers.get("origin");
+  if (request.headers.get("sec-fetch-site") === "cross-site") return new Response("forbidden site", { status: 403 });
   if (origin !== null) {
     if (origin !== url.origin) return new Response("forbidden origin", { status: 403 });
     headers.set("origin", api.origin);
