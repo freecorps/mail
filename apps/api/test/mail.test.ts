@@ -1205,6 +1205,16 @@ describe("mail app", () => {
     expect((await call("mutation", "inbox:bulkDelete", { threadIds: [ids.p1!, ids.a1!] }, "user:lia")).error.message).toMatch(/only an admin/);
     expect(await thread(ids.p1!)).toBeTruthy();
     expect((await call("mutation", "inbox:bulkTag", { threadIds: [ids.a1!], tag: urgent, add: true }, "user:lia")).value).toBe(1);
+    // Heavy mail: more than the 16 MiB a transaction reads by default, in one step of what the clients send.
+    const filler = "conteudo da mensagem ".repeat(12_000);
+    await Promise.all(Array.from({ length: 45 }, (_, i) => worker.email(inbound("ana@user.test", "va@acme.test", mime({ from: `heavy${i}@user.test`, to: "va@acme.test", subject: `heavy ${i}`, text: filler, id: `heavy-${i}@user.test` })).msg as never, env as never, createExecutionContext())));
+    const heavy = (await call("query", "inbox:view", { view: "all", limit: 100 }, "user:lia")).value.page.filter((t: any) => t.subject.startsWith("heavy")).map((t: any) => t._id);
+    expect(heavy).toHaveLength(45);
+    expect(await call("mutation", "inbox:bulkMarkRead", { threadIds: heavy, read: true }, "user:lia")).toMatchObject({ value: 45 });
+    expect(await call("mutation", "inbox:bulkSetStatus", { threadIds: heavy, status: "closed" }, "user:lia")).toMatchObject({ value: 45 });
+    expect((await admin.inbox.addMember({ user_id: "lia", admin: true })).error).toBeNull();
+    expect(await call("mutation", "inbox:bulkDelete", { threadIds: heavy }, "user:lia")).toMatchObject({ value: 45 });
+    expect((await admin.inbox.addMember({ user_id: "lia", admin: false })).error).toBeNull();
     const byKey = async (qs: string) => (await fetch_(`/inbox/threads?mailbox=va&${qs}`, "GET")).body.page.map((t: any) => t.subject.slice(5));
     expect(await byKey(`tag=${encodeURIComponent(urgent)}`)).toEqual(["a1"]);
     expect((await call("mutation", "inbox:deleteTag", { tagId: urgent }, "user:lia")).error ?? null).toBeNull();
