@@ -113,7 +113,15 @@ describe("EmberMail", () => {
       expect(quiet.r.error).toMatchObject({ name: "timeout", retryable: true });
       expect(Math.round(quiet.ms / 1000)).toBe(60);
       expect((await run(service(() => ({ ms: Infinity })), { timeoutMs: 1000 })).ms).toBeLessThan(4500);
-      expect((await run(service(() => ({ ms: 1, status: 503, headers: { "retry-after": "60" } })), { timeoutMs: 1000 })).ms).toBeLessThan(4500);
+      const down = await run(service(() => ({ ms: 1, status: 503, headers: { "retry-after": "60" } })), { timeoutMs: 1000 });
+      expect([down.r.error?.statusCode, down.ms < 4500]).toEqual([503, true]);
+      // Asked to come back in 5 s, it does.
+      expect((await run(service((n) => (n === 1 ? { ms: 0, status: 503, headers: { "retry-after": "5" } } : { ms: 0, body: { message } })))).r.data).toEqual(message);
+      expect(Math.round(seen[1]!.at / 1000)).toBe(5);
+      // Longer than a timer can be, or no number at all.
+      for (const timeoutMs of [Infinity, 2 ** 31]) expect((await run(service((n) => ({ ms: 10, body: n < 3 ? none : { message } })), { timeoutMs })).r.data).toEqual(message);
+      expect((await run(service(() => ({ ms: 1, body: none })), { timeoutMs: NaN })).r.error?.name).toBe("validation_error");
+      expect(seen).toHaveLength(0);
       // A request that hangs is given up 10 s past what it asked for, and tried again.
       expect((await run(service((n) => (n === 1 ? { ms: Infinity } : { ms: 1, body: { message } })), { timeoutMs: 120_000 })).ms).toBeLessThan(62_000);
 
@@ -133,6 +141,12 @@ describe("EmberMail", () => {
       for (const body of ["", "<html>", {}]) expect((await run(service(() => ({ ms: 1, body })))).r.error).toMatchObject({ name: "invalid_response", retryable: false });
       expect(seen).toHaveLength(1);
 
+      // The system's clock set back an hour during the wait does not stretch it.
+      setTimeout(() => vi.setSystemTime(Date.now() - 3_600_000), 1500);
+      const back = await run(service((_n, hold) => ({ ms: Math.min(hold, 1000), body: none })), { timeoutMs: 5000 });
+      expect(back.ms).toBeLessThan(6000);
+      expect(seen.length).toBeLessThanOrEqual(7);
+
       const ctl = new AbortController();
       setTimeout(() => ctl.abort(), 2000);
       const cut = await run(service((_n, hold) => ({ ms: hold, body: none })), { signal: ctl.signal });
@@ -140,6 +154,38 @@ describe("EmberMail", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("a body that stalls or is cut after its headers: the timeout and the signal still hold", async () => {
+    let asked = 0;
+    /** Answers the headers and half a body; then nothing more, or a broken connection. */
+    const half = (end: "stall" | "cut", status = 200) =>
+      new EmberMail("em_x", {
+        baseUrl: "https://mail.test",
+        retries: 0,
+        fetch: (async (_u: string, init: RequestInit) => {
+          asked++;
+          const body = new ReadableStream({
+            start(c) {
+              c.enqueue(new TextEncoder().encode('{"message":'));
+              if (end === "cut") setTimeout(() => c.error(new TypeError("terminated")), 5);
+              else init.signal!.addEventListener("abort", () => c.error(new Error("aborted")));
+            },
+          });
+          return new Response(body, { status });
+        }) as typeof fetch,
+      });
+    expect((await half("stall").emails.get("e1", { timeoutMs: 20 })).error).toMatchObject({ name: "timeout", outcome: "unknown", retryable: true });
+    expect((await half("cut").emails.get("e1")).error).toMatchObject({ name: "network_error", outcome: "unknown", retryable: true });
+    // The status alone already says it was refused.
+    expect((await half("cut", 422).emails.get("e1")).error).toMatchObject({ statusCode: 422, outcome: "not_sent", retryable: false });
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 20);
+    expect((await half("stall").ephemeral.wait("i1", { signal: ctl.signal })).error).toMatchObject({ name: "aborted" });
+    // Cut connections are a short outage: the wait asks again, and reports them only when they last.
+    asked = 0;
+    expect((await half("cut").ephemeral.wait("i1", { timeoutMs: 1100 })).error).toMatchObject({ name: "network_error", retryable: true });
+    expect(asked).toBeGreaterThan(1);
   });
 
   test("sends retry a server error or no answer with the same idempotency key; a refusal (4xx) is not retried", async () => {
