@@ -1,5 +1,6 @@
 // The thread list: a virtualized column of rows under sticky date headers, with hover actions, multi-select and a
 // bulk bar, and the next page loading as the end comes into view.
+import { inSteps } from "@freecorps/mail-core";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import {
@@ -667,8 +668,10 @@ function BulkBar({
               variant="destructive"
               onSelect={() => {
                 if (!window.confirm(t("list.confirmDelete", { count: rows.length }))) return;
-                void actions
-                  .bulkDelete({ threadIds: rows.map((r) => r.threadId) })
+                void inSteps(
+                  rows.map((r) => r.threadId),
+                  (threadIds) => actions.bulkDelete({ threadIds }),
+                )
                   .then(() => onSelectAll(false))
                   .catch(() => toast.error(t("common.error")));
               }}

@@ -6,6 +6,15 @@ export type ContactData = {
   messages: { from: Address; to: Address[]; cc: Address[]; at: number }[];
 };
 
+/** Conversations per bulk mutation: each is one transaction, and it reads the messages of every one of them. */
+export const BULK_STEP = 50;
+/** A bulk mutation over any selection, in steps of BULK_STEP sent together. Each step is all or nothing by itself. */
+export const inSteps = async (threadIds: readonly string[], run: (threadIds: string[]) => Promise<number>): Promise<number> => {
+  const steps: Promise<number>[] = [];
+  for (let i = 0; i < threadIds.length; i += BULK_STEP) steps.push(run(threadIds.slice(i, i + BULK_STEP)));
+  return (await Promise.all(steps)).reduce((a, b) => a + b, 0);
+};
+
 export const TONIGHT = 19;
 export const ATTACH_LIMIT = 10 * 1024 * 1024;
 export const LINK_TTL_S = 7 * 86_400;
