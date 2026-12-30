@@ -22,9 +22,9 @@ export const getById = internalQuery({ args: { id: v.string() }, handler: (ctx, 
 export const list = internalQuery({ args: {}, handler: (ctx) => ctx.db.query("domains").collect() });
 
 /** Whether a mailbox of `domain` is its catch-all (then the zone's catch-all rule → this Worker). */
+export const hasCatchAll = (boxes: Array<{ address: string; catchAll?: boolean }>, domain: string) => boxes.some((b) => b.catchAll && b.address.toLowerCase().endsWith(`@${domain}`));
 /** The addresses that get a routing rule. Not the ephemeral inboxes: the catch-all brings their mail, and a rule would outlive them. */
 export const routedAddresses = (boxes: Array<{ address: string }>) => boxes.map((b) => b.address).filter((a) => !isEphemeralAddress(a));
-export const hasCatchAll = (boxes: Array<{ address: string; catchAll?: boolean }>, domain: string) => boxes.some((b) => b.catchAll && b.address.toLowerCase().endsWith(`@${domain}`));
 
 export const save = internalMutation({
   args: {
