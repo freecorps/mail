@@ -8,7 +8,8 @@ import { LINK_SEND_AHEAD_MS } from "@freecorps/mail-core";
 //
 // Optional Markdown formatting keeps the input native. A preview uses the same isolated reader as delivered mail.
 import { EmailHtmlView } from "../components/EmailHtmlView";
-import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation, useQuerySnapshot } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { COMPOSER_LIMITS, editableFormat, formattedBody, fillSavedReply } from "@freecorps/mail-email-html/compose";
 import { Switch } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
@@ -21,7 +22,7 @@ import { Icons, useMaterialSource, useToolbarIcon } from "../components/icons";
 import { TokenField } from "../components/token-field";
 import { AttachmentMenu } from "../components/AttachmentMenu";
 import { UploadStrip } from "../components/Uploads";
-import { IconButton, Loading, MenuButton, Separator, ThemedText } from "../components/ui";
+import { EmptyState, IconButton, Loading, MenuButton, Separator, ThemedText } from "../components/ui";
 import { useI18n } from "../i18n";
 import { useShortcuts } from "../keys";
 import { formatFull } from "../lib/format";
@@ -57,6 +58,7 @@ type Init = {
   bodyHtml?: string | undefined;
   replaceEmailId?: string;
   replaceAt?: number;
+  replaceFiles?: string[];
   /** Kept apart from the thread's drafts: it replaces a scheduled message, or did until that one was gone. */
   apart?: boolean;
   signature?: boolean;
@@ -82,9 +84,13 @@ export function ComposeScreen() {
   // "Desfazer" on a new message whose draft had no id yet: what it had, read once when the sheet opens.
   const [undone] = useState(() => takeUndoneCompose(p.restore));
   const threadId = p.threadId ?? p.forwardThread ?? null;
-  const detail = useQuery(api.inbox.thread, threadId ? { threadId } : "skip");
+  const live = useQuerySnapshot(api.inbox.thread, threadId ? { threadId } : "skip");
+  // The conversation went away while this was being written: what is typed stays on screen.
+  const known = useRef(live.value);
+  if (live.value) known.current = live.value;
+  const detail = live.value ?? known.current;
   // The member's drafts: of this thread (reply/note/forward), or all of them (a new message, or `draftId`).
-  const drafts = useQuery(api.inbox.drafts, threadId ? { threadId } : {});
+  const drafts = useLive(api.inbox.drafts, threadId ? { threadId } : {});
   // Offline with nothing cached the drafts never come: start without them after a moment.
   const [waited, setWaited] = useState(false);
   useEffect(() => {
@@ -92,13 +98,14 @@ export function ComposeScreen() {
     return () => clearTimeout(id);
   }, []);
   const { t, locale, clock24 } = useI18n();
-  const boxes = useQuery(api.inbox.mailboxes, {});
+  const boxes = useLive(api.inbox.mailboxes, {});
   // The form adopts a draft when it mounts. A draft picked from "Rascunhos", or one that arrives late (offline), mounts
   // it again, until the member has typed: then what they typed stays.
   const edited = useRef(false);
   const frozen = useRef<string | null>(null);
   // A note needs to know the thread's mailbox is not personal (no internal notes there).
-  if ((threadId && !detail) || (!undone && !drafts && !waited) || (p.mode === "note" && !boxes)) return <Loading />;
+  if (threadId && !detail && live.status !== "loading") return <EmptyState icon={Icons.error} title={t("thread.notFound")} />;
+  if ((threadId && !detail) || ((!undone || (undone.apart && threadId)) && !drafts && !waited) || (p.mode === "note" && !boxes)) return <Loading />;
   const apart = !!(undone?.replaceEmailId || undone?.apart);
   const list = apart ? [] : drafts ?? [];
 
@@ -169,7 +176,7 @@ export function ComposeScreen() {
   return (
     <Composer
       key={frozen.current ?? key}
-      init={{ ...init, bodyHtml: undone && undone.text === init.text ? undone.bodyHtml : init.draft?.bodyHtml, replaceEmailId: undone?.replaceEmailId, replaceAt: undone?.replaceAt, apart, signature: undone?.signature }}
+      init={{ ...init, bodyHtml: undone && undone.text === init.text ? undone.bodyHtml : init.draft?.bodyHtml, replaceEmailId: undone?.replaceEmailId, replaceAt: undone?.replaceAt, replaceFiles: undone?.replaceFiles, apart, signature: undone?.signature }}
       thread={detail?.thread ?? null}
       messages={detail?.messages ?? []}
       // A new conversation gets a draft of its own; a thread has one per kind, which may hold something else.
@@ -186,9 +193,9 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   const c = useColors();
   const { t, locale, clock24 } = useI18n();
   const ios = process.env.EXPO_OS === "ios";
-  const mailboxes = useQuery(api.inbox.mailboxes, {}) ?? [];
-  const me = useQuery(api.inbox.me, {});
-  const recent = useQuery(api.inbox.contacts, {});
+  const mailboxes = useLive(api.inbox.mailboxes, {}) ?? [];
+  const me = useLive(api.inbox.me, {});
+  const recent = useLive(api.inbox.contacts, {});
   const saveDraft = useMutation(api.inbox.saveDraft);
   const deleteDraft = useMutation(api.inbox.deleteDraft);
   const replyM = useMutation(api.inbox.reply);
@@ -211,7 +218,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   const isReply = kind === "reply";
   const [mailbox, setMailbox] = useState<string | null>(init.mailbox);
   const from = mailbox ?? mailboxes[0]?.name ?? null;
-  const team = useQuery(api.inbox.members, note && from ? { mailbox: from } : "skip");
+  const team = useLive(api.inbox.members, note && from ? { mailbox: from } : "skip");
   const mentions = me ? mentionChoices(team ?? [], me.userId) : [];
   const box: Mailbox | undefined = mailboxes.find((b) => b.name === from);
   const own = useMemo(() => mailboxes.map((b) => b.address), [mailboxes]);
@@ -269,8 +276,8 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   }, [init.draft, init.attachments, uploads.restore]);
 
   const contacts = useMemo(() => contactsFrom([...(recent?.threads ?? []), ...(thread ? [thread] : [])], [...(recent?.messages ?? []), ...messages], own), [recent, thread, messages, own]);
-  const signature = useQuery(api.inbox.signature, from && !note ? { mailbox: from } : "skip");
-  const saved = useQuery(api.inbox.savedReplies, from ? { mailbox: from } : "skip") ?? [];
+  const signature = useLive(api.inbox.signature, from && !note ? { mailbox: from } : "skip");
+  const saved = useLive(api.inbox.savedReplies, from ? { mailbox: from } : "skip") ?? [];
 
   // ---- Draft -------------------------------------------------------------------------------------------------------
   const saver = useMemo(() => createDraftSaver({ save: saveDraft, remove: (id) => deleteDraft({ id }) }), [saveDraft, deleteDraft]);
@@ -352,7 +359,8 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   const forwarded = kind === "forward" && init.messageId ? forwardedFiles(messages.find((m) => m._id === init.messageId)?.attachments ?? []) : [];
   const schedulable = canSchedule([...uploads.items.map((i) => ({ size: i.size })), ...forwarded.map((a) => ({ size: a.size ?? 0 }))]);
   // The files the original carried open nothing once it is gone (they may be a colleague's): only the ones added here.
-  const ownFiles = (files: AttachmentArg[]) => files.filter((f) => !init.attachments?.some((a) => a.file === f.file));
+  const originals = init.replaceFiles ?? (init.replaceEmailId ? init.attachments?.map((a) => a.file) : undefined) ?? [];
+  const ownFiles = (files: AttachmentArg[]) => files.filter((f) => !originals.includes(f.file));
   const goneNotice = (files: AttachmentArg[]) => t(ownFiles(files).length < files.length ? "compose.replaceGoneFiles" : "compose.replaceGone");
   const send = (sendAt?: number) => {
     // `done`: a second tap while the sheet closes is the same send.
@@ -404,7 +412,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       keepUndoneCompose({
         ...rich,
         ...(gone || (!replaces && !drafted) ? { apart: true } : {}),
-        ...(replaces && !gone ? { replaceEmailId: replaces, ...(init.replaceAt !== undefined ? { replaceAt: init.replaceAt } : {}) } : {}),
+        ...(replaces && !gone ? { replaceEmailId: replaces, replaceFiles: originals, ...(init.replaceAt !== undefined ? { replaceAt: init.replaceAt } : {}) } : {}),
         ...(isReply && init.threadId ? { threadId: init.threadId } : {}),
         signature: withSignature,
         mailbox: from ?? "",
@@ -419,7 +427,12 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     const reopen = (params: Record<string, string>) => () => open(params);
     // The new version of a scheduled message: whatever stops it after the sheet closed, the text comes back.
     const deliver = (run: () => Promise<unknown>, params: Record<string, string>) => {
-      if (!replaces) return void run().catch(() => {});
+      // An ordinary message keeps its draft; one kept apart from the thread's draft has nothing but this.
+      if (!replaces) return void run().catch((e) => {
+        if (drafted || replaceFailure(e) === "dropped") return;
+        notify(t("compose.sendFailed"));
+        open(params);
+      });
       void sendReplacement({
         connected: () => emberClient.connectionState().connected,
         send: run,

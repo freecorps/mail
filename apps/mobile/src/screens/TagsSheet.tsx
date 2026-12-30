@@ -3,7 +3,8 @@
 // the name is new, and a way to Ajustes › Etiquetas. Tags belong to the mailbox: the whole team shares them.
 import { FieldGroup, ListItem, Text, TextInput, type TextInputRef } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
-import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useRef, useState } from "react";
 import { api } from "../api";
@@ -21,8 +22,8 @@ export function TagsSheet() {
   const hue = useTagColors();
   const { t } = useI18n();
   const { online } = useConnectionState();
-  const tags = useQuery(api.inbox.tags, { mailbox });
-  const detail = useQuery(api.inbox.thread, { threadId });
+  const tags = useLive(api.inbox.tags, { mailbox });
+  const detail = useLive(api.inbox.thread, { threadId });
   const addTag = useMutation(api.inbox.addTag);
   const removeTag = useMutation(api.inbox.removeTag);
   const createTag = useMutation(api.inbox.createTag);

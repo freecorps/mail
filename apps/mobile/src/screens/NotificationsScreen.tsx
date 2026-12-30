@@ -4,7 +4,8 @@
 // off is never pushed to them, on any device. The switches move at once (optimistic, queued offline).
 import { FieldGroup, ListItem, Switch, Text } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
-import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { Linking } from "react-native";
 import { api } from "../api";
 import { Icons } from "../components/icons";
@@ -20,7 +21,7 @@ export function NotificationsScreen() {
   const c = useColors();
   const { t } = useI18n();
   const { online } = useConnectionState();
-  const prefs = useQuery(api.inbox.notifications, {});
+  const prefs = useLive(api.inbox.notifications, {});
   const { mailboxes } = useMailboxes();
   const set = useMutation(api.inbox.setNotifications);
   const push = useSession().push;

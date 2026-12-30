@@ -1,5 +1,6 @@
 import { Button, FieldGroup, Switch, Text } from "@expo/ui";
-import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { Stack } from "expo-router";
 import { useState } from "react";
 import { Alert } from "react-native";
@@ -13,9 +14,9 @@ import { notify } from "../model/undo";
 export default function AccessRequests() {
   const { t } = useI18n();
   const { online } = useConnectionState();
-  const me = useQuery(api.inbox.me, {});
-  const pending = useQuery(api.console.pendingAccess, me?.admin && online ? {} : "skip");
-  const boxes = useQuery(api.inbox.mailboxes, me?.admin && online ? {} : "skip");
+  const me = useLive(api.inbox.me, {});
+  const pending = useLive(api.console.pendingAccess, me?.admin && online ? {} : "skip");
+  const boxes = useLive(api.inbox.mailboxes, me?.admin && online ? {} : "skip");
   const shared = boxes?.filter((b) => !b.personal);
   return <>
     <Stack.Screen options={{ title: t("requests.title") }} />

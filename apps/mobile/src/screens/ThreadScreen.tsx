@@ -7,7 +7,8 @@
 // the reply bar in place of the toolbar. On a wide iPad window the same view is the detail pane beside the list
 // (`ThreadPane`): no navigation bar of its own, its actions in a bar at the bottom of the pane, leaving it shows the next
 // conversation instead of going back.
-import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import * as Clipboard from "expo-clipboard";
 import * as Linking from "expo-linking";
 import { router, Stack, useIsFocused, useIsPreview, useLocalSearchParams, useNavigation } from "expo-router";
@@ -112,26 +113,37 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   const vm = useThread(threadId, { markOnOpen: focused && !preview });
   const thread = vm.thread;
   useReadingThread(focused && !preview && thread ? threadId : null);
+  // A conversation made only of a scheduled message goes away with it (canceled, or edited: the new version starts
+  // another one): so does its screen, once nothing (the composer) is over it.
+  const onlyScheduled = useRef(false);
+  if (thread) onlyScheduled.current = vm.items.length > 0 && vm.items.every((i) => i.message.scheduledFor !== undefined);
+  const vanished = !thread && vm.status !== "loading" && onlyScheduled.current;
+  const left = useRef(false);
+  useEffect(() => {
+    if (!vanished || !focused || preview || left.current) return;
+    left.current = true;
+    host.leave();
+  }, [vanished, focused, preview, host]);
   const { locale, clock24 } = useI18n();
   const zone = deviceTimeZone();
   // Tags, the timeline, scheduled sends and who else is here: none of it in a peek.
   const { index: tagIndex } = useTagIndex();
-  const activity = useQuery(api.inbox.activity, preview ? "skip" : { threadId });
-  const scheduled = useQuery(api.inbox.scheduled, preview ? "skip" : { threadId });
-  const present = useQuery(api.inbox.presence, preview ? "skip" : { threadId });
+  const activity = useLive(api.inbox.activity, preview ? "skip" : { threadId });
+  const scheduled = useLive(api.inbox.scheduled, preview ? "skip" : { threadId });
+  const present = useLive(api.inbox.presence, preview ? "skip" : { threadId });
   // This member is viewing it while it is on screen (the bar and the composer say "replying" themselves).
   usePresence(threadId, "view", focused && !preview ? "viewing" : null);
   const snoozer = useSnooze();
   const unsnoozeM = useMutation(api.inbox.unsnooze);
   const cancelM = useMutation(api.inbox.cancelScheduled);
   // Spam and the sender's rules (their address or domain, in this mailbox).
-  const sender = useQuery(api.inbox.sender, preview ? "skip" : { threadId });
+  const sender = useLive(api.inbox.sender, preview ? "skip" : { threadId });
   const reportSpamM = useMutation(api.inbox.reportSpam);
   const notSpamM = useMutation(api.inbox.notSpam);
   const setRuleM = useMutation(api.inbox.setSenderRule);
   const removeRuleM = useMutation(api.inbox.removeSenderRule);
   const { online } = useConnectionState();
-  const me = useQuery(api.inbox.me, {});
+  const me = useLive(api.inbox.me, {});
   const boxes = useMailboxes().mailboxes;
   // In your own mailbox there is nobody to assign to and nobody to leave a note for.
   const personal = isPersonal(boxes, thread?.mailbox);
@@ -190,7 +202,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   // The bar just closed over its own draft (sent and waiting out the undo delay, or emptied): that draft does not
   // reopen it. Once the thread has no draft again (the send deleted it), a draft from another device does.
   const [suppress, setSuppress] = useState(false);
-  const draft = threadDraft(useQuery(api.inbox.drafts, preview ? "skip" : { threadId }));
+  const draft = threadDraft(useLive(api.inbox.drafts, preview ? "skip" : { threadId }));
   useEffect(() => {
     if (!draft) setSuppress(false);
   }, [draft]);

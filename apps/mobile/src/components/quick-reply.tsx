@@ -5,7 +5,8 @@ import { LINK_SEND_AHEAD_MS } from "@freecorps/mail-core";
 // draft) and send. What is typed is autosaved as the member's draft of this thread (`inbox:saveDraft`), restored when
 // the conversation is opened again, on any of their devices. A reply waits out the undo-send delay as a pending
 // message; a note goes at once (it is never emailed).
-import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { router, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, TextInput, View, type LayoutChangeEvent, type TextInputInstance } from "react-native";
@@ -75,7 +76,7 @@ export function QuickReply({
   const insets = useSafeAreaInsets();
   const input = useRef<TextInputInstance>(null);
   const threadId = thread._id;
-  const drafts = useQuery(api.inbox.drafts, { threadId });
+  const drafts = useLive(api.inbox.drafts, { threadId });
   const saveDraft = useMutation(api.inbox.saveDraft);
   const deleteDraft = useMutation(api.inbox.deleteDraft);
   const replyM = useMutation(api.inbox.reply);
@@ -279,10 +280,10 @@ export function QuickReply({
   };
 
   const slash = /(?:^|\s)\/([^\s/]*)$/.exec(text);
-  const saved = useQuery(api.inbox.savedReplies, slash ? { mailbox: thread.mailbox } : "skip");
-  const boxes = useQuery(api.inbox.mailboxes, slash ? {} : "skip");
-  const me = useQuery(api.inbox.me, slash || mode === "note" ? {} : "skip");
-  const team = useQuery(api.inbox.members, mode === "note" ? { mailbox: thread.mailbox } : "skip");
+  const saved = useLive(api.inbox.savedReplies, slash ? { mailbox: thread.mailbox } : "skip");
+  const boxes = useLive(api.inbox.mailboxes, slash ? {} : "skip");
+  const me = useLive(api.inbox.me, slash || mode === "note" ? {} : "skip");
+  const team = useLive(api.inbox.members, mode === "note" ? { mailbox: thread.mailbox } : "skip");
   const mentions = me ? mentionChoices(team ?? [], me.userId) : [];
   const fold = (v: string) => v.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const suggestions = slash ? saved?.filter((r) => fold(r.title).includes(fold(slash[1] ?? ""))).slice(0, 6) : null;

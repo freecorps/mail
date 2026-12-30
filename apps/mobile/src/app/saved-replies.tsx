@@ -1,5 +1,6 @@
 import { Button, FieldGroup, ListItem, Text, TextInput } from "@expo/ui";
-import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { COMPOSER_LIMITS } from "@freecorps/mail-email-html/compose";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
@@ -16,10 +17,10 @@ export default function SavedReplies() {
   const { t } = useI18n();
   const { mailbox, id } = useLocalSearchParams<{ mailbox?: string; id?: string }>();
   const { online } = useConnectionState();
-  const me = useQuery(api.inbox.me, {});
-  const boxes = useQuery(api.inbox.mailboxes, {});
+  const me = useLive(api.inbox.me, {});
+  const boxes = useLive(api.inbox.mailboxes, {});
   const allowed = boxes?.some((box) => box.name === mailbox);
-  const replies = useQuery(api.inbox.savedReplies, mailbox && allowed ? { mailbox } : "skip");
+  const replies = useLive(api.inbox.savedReplies, mailbox && allowed ? { mailbox } : "skip");
   const open = (name: string, key?: string) =>
     router.push({ pathname: "/saved-replies", params: { mailbox: name, ...(key ? { id: key } : {}) } });
   const selected = replies?.find((r) => r._id === id);

@@ -1,11 +1,12 @@
 // View models online, against the real mail service: mailboxes with unread counts, thread list with filters and
 // server search, the thread's actions (read on open, unread, archive, assign, reply, note) and compose.
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { EmberProvider, useMutation } from "@freecorps/ember-react-native";
+import { EmberProvider, useMutation, useQuerySnapshot } from "@freecorps/ember-react-native";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { api } from "../src/api";
 import { createMailClient } from "../src/client";
+import { useLive } from "../src/live";
 import { useMembers, useThread } from "../src/model/thread";
 import { useMailboxes, useThreadList, useViewCounts, type ThreadFilter } from "../src/model/threads";
 import { mailServer, tempDir } from "./mailServer";
@@ -70,6 +71,23 @@ describe("view models", () => {
     // Read: it leaves "unread" (optimistically and on the server) and the counts follow.
     await act(() => client.mutation(api.inbox.markRead, { threadId: a.threadId }));
     await waitFor(() => expect(result.current.counts?.unread.threads).toBe(1));
+  });
+
+  it("queries of a conversation that is gone answer nothing: none of them throws (it closed the app)", async () => {
+    const { wrapper } = setup();
+    const args = { threadId: "gone" };
+    const { result } = renderHook(
+      () => ({
+        status: useQuerySnapshot(api.inbox.activity, args).status,
+        thread: useThread("gone"),
+        rest: [useLive(api.inbox.activity, args), useLive(api.inbox.scheduled, args), useLive(api.inbox.presence, args), useLive(api.inbox.sender, args), useLive(api.inbox.drafts, args)],
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    await waitFor(() => expect(result.current.thread.status).not.toBe("loading"));
+    expect(result.current.thread.thread).toBeNull();
+    expect(result.current.rest).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 
   it("thread list: filters, load more, server search", async () => {

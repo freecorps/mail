@@ -11,6 +11,10 @@ const at = vi.hoisted(() => ({
   push: vi.fn(),
   notify: vi.fn(),
   compose: vi.fn(),
+  reply: vi.fn(),
+  other: vi.fn(async () => ({})),
+  removed: vi.fn(),
+  drafts: [] as unknown[] | undefined,
   saveDraft: vi.fn(async (_: Record<string, unknown>) => ({ id: "d1" })),
   send: undefined as (() => void) | false | undefined,
   /** The delay ran out / "Desfazer". */
@@ -33,10 +37,15 @@ vi.mock("expo-router", () => {
   };
 });
 vi.mock("../src/api", () => ({ api: { inbox: new Proxy({}, { get: (_, name) => name }) } }));
+const thread = { thread: { _id: "t1", mailbox: "support", subject: "Oi", contact: "ana@user.test" }, messages: [] };
 vi.mock("@freecorps/ember-react-native", () => ({
   useConnectionState: () => ({ connected: true }),
-  useQuery: (name: string) => ({ mailboxes: [{ name: "support", address: "support@acme.test" }], drafts: [], me: { member: true, userId: "bia", name: "Bia" } })[name],
-  useMutation: (name: string) => ({ compose: at.compose, saveDraft: at.saveDraft })[name] ?? vi.fn(async () => ({})),
+  useQuerySnapshot: (name: string, args: unknown) => {
+    const values: Record<string, unknown> = { mailboxes: [{ name: "support", address: "support@acme.test" }], drafts: at.drafts, me: { member: true, userId: "bia", name: "Bia" }, thread };
+    const value = args === "skip" ? undefined : values[name];
+    return { status: value ? "success" : "loading", value };
+  },
+  useMutation: (name: string) => ({ compose: at.compose, reply: at.reply, saveDraft: at.saveDraft })[name] ?? at.other,
 }));
 vi.mock("../src/ember", () => ({ emberClient: { connectionState: () => ({ connected: at.connected }) } }));
 vi.mock("../src/components/EmailHtmlView", () => ({ EmailHtmlView: nothing }));
@@ -45,7 +54,7 @@ vi.mock("../src/components/icons", () => ({ Icons: {}, useMaterialSource: nothin
 vi.mock("../src/components/token-field", () => ({ TokenField: nothing }));
 vi.mock("../src/components/AttachmentMenu", () => ({ AttachmentMenu: nothing }));
 vi.mock("../src/components/Uploads", () => ({ UploadStrip: nothing }));
-vi.mock("../src/components/ui", () => ({ IconButton: nothing, Loading: nothing, MenuButton: nothing, Separator: nothing, ThemedText: nothing }));
+vi.mock("../src/components/ui", () => ({ EmptyState: nothing, IconButton: nothing, Loading: nothing, MenuButton: nothing, Separator: nothing, ThemedText: nothing }));
 vi.mock("../src/i18n", () => ({ useI18n: () => ({ t: (k: string) => k, locale: "pt-BR", clock24: true }) }));
 vi.mock("../src/keys", () => ({ useShortcuts: (k: { send?: () => void }) => void ("send" in k && (at.send = k.send)) }));
 vi.mock("../src/lib/uploads", async () => {
@@ -55,7 +64,7 @@ vi.mock("../src/lib/uploads", async () => {
     useUploads: () => {
       const [files, setFiles] = useState<unknown[]>([]);
       const [restore] = useState(() => (f: unknown[]) => setFiles(f));
-      return { items: files, attachments: files, restore, remove: () => {}, busy: false, failed: false };
+      return { items: files.map((f) => ({ ...(f as object), id: (f as { file: string }).file })), attachments: files, restore, remove: at.removed, busy: false, failed: false };
     },
   };
 });
@@ -81,23 +90,38 @@ const edited = (o: Partial<UndoneCompose> = {}): UndoneCompose => ({
   replaceEmailId: "e1", replaceAt: Date.now() + 3_600_000, mailbox: "support", to: ["ana@user.test"], cc: [], bcc: [], subject: "Oi", text: "Corrigido", attachments: [], ...o,
 });
 const open = (c: UndoneCompose) => {
-  at.params = { mailbox: "support", restore: keepUndoneCompose(c) };
-  render(<ComposeScreen />);
+  at.params = { ...(c.threadId ? { threadId: c.threadId } : { mailbox: "support" }), restore: keepUndoneCompose(c) };
+  return render(<ComposeScreen />);
 };
 const tapSend = () => act(async () => void (at.send && at.send()));
 const delayEnds = () => act(async () => void at.run?.());
 /** What the composer that came back opens with. */
 const back = () => {
   expect(at.push).toHaveBeenCalledTimes(1);
-  return takeUndoneCompose(at.push.mock.calls[0]![0].params.restore);
+  const c = takeUndoneCompose(at.push.mock.calls[0]![0].params.restore);
+  at.push.mockClear();
+  return c;
+};
+const autosaved = async (run: () => void) => {
+  vi.useFakeTimers();
+  try {
+    run();
+    // Effects run when an act ends: what the first one leads to is saved in the second.
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+  } finally {
+    vi.useRealTimers();
+  }
 };
 const refusal = (message: string, code = "ValidationError") => Object.assign(new Error(message), { code });
 
 beforeEach(() => {
   at.connected = true;
   at.send = at.run = at.undo = undefined;
+  at.drafts = [];
   at.compose.mockReset().mockResolvedValue({ emailId: "e2" });
-  for (const f of [at.push, at.notify, at.saveDraft]) f.mockClear();
+  at.reply.mockReset().mockResolvedValue({ emailId: "e2" });
+  for (const f of [at.removed, at.push, at.notify, at.saveDraft]) f.mockClear();
 });
 afterEach(cleanup);
 
@@ -145,13 +169,7 @@ describe("Enviar on an edited scheduled message", () => {
     expect(c.replaceEmailId).toBeUndefined();
 
     cleanup();
-    vi.useFakeTimers();
-    try {
-      open(c);
-      await act(() => vi.advanceTimersByTimeAsync(1000));
-    } finally {
-      vi.useRealTimers();
-    }
+    await autosaved(() => open(c));
     expect(at.saveDraft).toHaveBeenCalledTimes(1);
     expect(at.saveDraft.mock.calls[0]![0]).toMatchObject({ kind: "compose", text: "Corrigido" });
     await tapSend();
@@ -161,14 +179,61 @@ describe("Enviar on an edited scheduled message", () => {
   });
 
   it("the original is gone with the composer open (sent at once): the next try goes as a new message", async () => {
-    open(edited({ replaceAt: Date.now() + 1000 }));
     at.compose.mockRejectedValueOnce(refusal("scheduled send is no longer pending"));
-    await tapSend();
-    expect(at.notify).toHaveBeenCalledWith("compose.replaceGone");
+    await autosaved(() => {
+      open(edited({ replaceAt: Date.now() + 1000, attachments: [colleagues] }));
+      act(() => void (at.send && at.send()));
+    });
+    expect(at.notify).toHaveBeenCalledWith("compose.replaceGoneFiles");
+    expect(at.removed.mock.calls).toEqual([[colleagues.file]]);
+    expect(at.saveDraft).toHaveBeenCalledTimes(1);
     await tapSend();
     await delayEnds();
     expect(at.compose).toHaveBeenCalledTimes(2);
     expect(at.compose.mock.lastCall![0]).not.toHaveProperty("replaceEmailId");
+  });
+
+  it("the original is gone: a file added while editing stays, also after coming back once", async () => {
+    const mine = { file: "f-bia", filename: "bia.txt", contentType: "text/plain" };
+    open(edited({ attachments: [colleagues, mine], replaceFiles: [colleagues.file] }));
+    await tapSend();
+    await act(async () => at.undo!());
+    const c = back()!;
+    expect(c).toMatchObject({ replaceEmailId: "e1", attachments: [colleagues, mine] });
+    cleanup();
+    open(c);
+    at.compose.mockRejectedValueOnce(refusal("scheduled send is no longer pending"));
+    await tapSend();
+    await delayEnds();
+    expect(back()).toMatchObject({ apart: true, attachments: [mine] });
+  });
+
+  it("a reply whose original is gone never takes the thread's own draft, and is not lost if refused again", async () => {
+    at.drafts = [{ _id: "d0", kind: "reply", text: "Outro rascunho", to: [], cc: [], bcc: [], attachments: [] }];
+    open(edited({ threadId: "t1", to: [] }));
+    at.reply.mockRejectedValueOnce(refusal("scheduled send is no longer pending"));
+    await tapSend();
+    await delayEnds();
+    const c = back()!;
+    expect(c).toMatchObject({ apart: true, threadId: "t1", text: "Corrigido" });
+    cleanup();
+    await autosaved(() => open(c));
+    expect(at.saveDraft).not.toHaveBeenCalled();
+    at.reply.mockRejectedValueOnce(refusal("too many"));
+    await tapSend();
+    await delayEnds();
+    expect(at.reply.mock.lastCall![0]).toMatchObject({ threadId: "t1", text: "Corrigido" });
+    expect(at.reply.mock.lastCall![0]).not.toHaveProperty("draftId");
+    expect(at.notify).toHaveBeenCalledWith("compose.sendFailed");
+    expect(back()).toMatchObject({ apart: true, text: "Corrigido" });
+  });
+
+  it("a reply whose original is gone is saved as the thread's draft when it has none, once that is known", async () => {
+    at.drafts = undefined;
+    const view = open(edited({ replaceEmailId: undefined, apart: true, threadId: "t1", to: [] }));
+    at.drafts = [];
+    await autosaved(() => view.rerender(<ComposeScreen />));
+    expect(at.saveDraft.mock.calls).toMatchObject([[{ kind: "reply", threadId: "t1", text: "Corrigido" }]]);
   });
 
   it("another refusal: comes back still replacing the original", async () => {

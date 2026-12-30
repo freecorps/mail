@@ -7,6 +7,8 @@ export interface UndoneCompose {
   /** "Editar" on a scheduled message: the send this one replaces, and when that one goes. */
   replaceEmailId?: string;
   replaceAt?: number;
+  /** The files that one carries (absent: `attachments`), apart from those added while editing it. */
+  replaceFiles?: string[];
   /** An edited scheduled message whose original is gone: a message of its own now, apart from the thread's drafts. */
   apart?: boolean;
   /** Whether the signature goes along (absent: yes). */

@@ -2,7 +2,8 @@
 // rows: who did what (assignments, status, tags, snoozes, scheduled sends) and every delivery event, with when.
 import { FieldGroup, ListItem, Text } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
-import { useConnectionState, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { api } from "../api";
 import { EVENT_ICONS } from "../components/activity-line";
@@ -20,8 +21,8 @@ export function ActivityScreen() {
   const c = useColors();
   const { t, locale, clock24 } = useI18n();
   const { online } = useConnectionState();
-  const rows = useQuery(api.inbox.activity, { threadId });
-  const me = useQuery(api.inbox.me, {});
+  const rows = useLive(api.inbox.activity, { threadId });
+  const me = useLive(api.inbox.me, {});
   const now = Date.now();
   const zone = deviceTimeZone();
   const events = (rows ?? [])

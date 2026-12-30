@@ -2,7 +2,8 @@
 // with its mail (Spam, Recusar, Sempre aceitar: native rows with a checkmark) and "Remover regra" behind the system
 // alert. An existing rule changes as a row is tapped; a new one is added with "Adicionar". Online only.
 import { Button, FieldGroup, ListItem, Text, TextInput } from "@expo/ui";
-import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Alert } from "react-native";
@@ -24,7 +25,7 @@ export function SenderRuleScreen() {
   const { online } = useConnectionState();
   const ios = process.env.EXPO_OS === "ios";
   const mailbox = param === ALL_MAILBOXES ? null : param;
-  const list = useQuery(api.inbox.senderRules, mailbox === null ? {} : { mailbox });
+  const list = useLive(api.inbox.senderRules, mailbox === null ? {} : { mailbox });
   const setRule = useMutation(api.inbox.setSenderRule);
   const removeRule = useMutation(api.inbox.removeSenderRule);
   const isNew = !pattern;
