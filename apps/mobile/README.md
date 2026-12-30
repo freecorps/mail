@@ -175,6 +175,8 @@ app's `google-services.json` at build time (`GOOGLE_SERVICES_JSON`, a path outsi
   - iOS: `beginBackgroundTask` / `endBackgroundTask` (UIApplication) for the notification actions.
   - iOS: the quick action that cold-starts the app. Under the UIScene life cycle Expo forwards it as `performActionFor`
     before JS listens, and expo-quick-actions only reads the launch options. Worth reporting upstream.
+  - iOS: the app lock's screen (`LockWindow.swift`), in a window above everything: a React Native `Modal` does not open
+    over a sheet, and a screen opened while locked closes it.
   - Android: the home-screen widgets (`setWidget`, `MailWidgets.kt`).
 - **Testing on a simulator**:
   - iOS: `xcrun simctl push <udid> app.freecorps.mail payload.apns` with an `aps.category` of `mail` and the data
