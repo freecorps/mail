@@ -53,6 +53,46 @@ describe("EmberMail", () => {
     ]);
   });
 
+  test("ephemeral: paths, and wait goes on over several requests until a message, the deadline or an error", async () => {
+    const { calls, f } = fake(200, {});
+    const mail = new EmberMail("em_x", { baseUrl: "https://mail.test", fetch: f });
+    await mail.ephemeral.create({ ttl_minutes: 30 });
+    await mail.ephemeral.list();
+    await mail.ephemeral.get("i 1");
+    await mail.ephemeral.messages("i1");
+    await mail.ephemeral.messages("i1", { after: "m1", from: "@app.test", subject: "Olá & oi" });
+    await mail.ephemeral.message("i1", "m1");
+    await mail.ephemeral.remove("i1");
+    expect(calls[0]!.body).toEqual({ ttl_minutes: 30 });
+    expect(calls.map((c) => `${c.method} ${c.url.slice("https://mail.test".length)}`)).toEqual([
+      "POST /ephemeral-inboxes",
+      "GET /ephemeral-inboxes",
+      "GET /ephemeral-inboxes/i%201",
+      "GET /ephemeral-inboxes/i1/messages",
+      "GET /ephemeral-inboxes/i1/messages?after=m1&from=%40app.test&subject=Ol%C3%A1+%26+oi",
+      "GET /ephemeral-inboxes/i1/messages/m1",
+      "DELETE /ephemeral-inboxes/i1",
+    ]);
+
+    // The service answers null twice before the message comes.
+    const waits: URL[] = [];
+    const answering = (answer: (n: number) => Response) => {
+      waits.length = 0;
+      return new EmberMail("emi_x", { baseUrl: "https://mail.test", retries: 0, fetch: (async (u: string) => (waits.push(new URL(u)), await new Promise((r) => setTimeout(r, 5)), answer(waits.length))) as typeof fetch });
+    };
+    const got = await answering((n) => Response.json({ message: n < 3 ? null : { id: "m2", subject: "Hi" } })).ephemeral.wait("i1", { after: "m1", timeoutMs: 90_000 });
+    expect(got).toEqual({ data: { id: "m2", subject: "Hi" }, error: null });
+    expect(waits).toHaveLength(3);
+    expect(waits[0]!.searchParams.get("after")).toBe("m1");
+    expect(Number(waits[0]!.searchParams.get("timeout"))).toBe(50);
+
+    expect((await answering(() => Response.json({ message: null })).ephemeral.wait("i1", { timeoutMs: 30 })).error).toMatchObject({ name: "timeout", retryable: true });
+    for (const w of waits) expect(Number(w.searchParams.get("timeout"))).toBeLessThanOrEqual(0.03);
+    // An inbox that expired meanwhile ends the wait.
+    expect((await answering(() => Response.json({ statusCode: 404, name: "not_found", message: "gone" }, { status: 404 })).ephemeral.wait("i1")).error).toMatchObject({ statusCode: 404, name: "not_found" });
+    expect(waits).toHaveLength(1);
+  });
+
   test("sends retry a server error or no answer with the same idempotency key; a refusal (4xx) is not retried", async () => {
     const keys: string[] = [];
     let n = 0;
