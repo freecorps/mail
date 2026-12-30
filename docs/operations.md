@@ -79,8 +79,9 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   "permitir" ou de spam não passa pelo filtro que recusa, então os limites da caixa não valem para ele e o atrasado dele
   cai no catch-all (`geral@`). A caixa fecha sozinha na 20ª mensagem assim; o que vier depois não entra nela e, se o
   servidor dele tentar de novo, também cai no catch-all. Se essas mensagens trouxerem listas enormes de `Cc` (milhares de
-  endereços), ou se dezenas de mensagens aceitas pelo filtro não chegarem a ser guardadas, a caixa pode ficar grande
-  demais para apagar: o conteúdo segue escondido de todos e o cron diário tenta de novo.
+  endereços), a caixa pode ficar grande demais para apagar. O mesmo vale se ele mandar dezenas de mensagens grandes para
+  uma caixa em que dezenas de outras, aceitas pelo filtro, não chegaram a ser guardadas. Nos dois casos o conteúdo segue
+  escondido de todos e o cron diário tenta de novo.
 - A saída é redigida: id da conta, subdomínio workers.dev, token admin e caminhos.
 - O token admin é lido do Keychain para uma variável e nunca é impresso.
 - Para usar o token admin à mão, leia-o numa variável sem ecoar:
@@ -228,6 +229,15 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   - `ops deploy` do `main`: 20 s, shard pronto no schema novo, sem `migrationError`. Inventário antes e depois: só
     adição. O `e2e` novo criou `teste-a@` e `teste-b@` já silenciosas e passou: entregas em 2–3 s, SPF, DKIM e DMARC
     `pass`, respostas nas threads certas, conversas apagadas no fim.
+- **Segundo deploy de 2026-12-30** (#107: caixas efêmeras, API e a permissão da chave na web; Ember 0.12.3, sem mudança).
+  - Preflight: `global:main` aceitaria, 3 passos (as tabelas `ephemeralInboxes`, `ephemeralMessages` e
+    `ephemeralAdmitted`). `ops deploy` do `main`: 41 s, shard pronto no schema novo. Inventário: só adição. `e2e`: ok.
+  - Prova com email real, de `teste-a@` para uma caixa nova: chegou em 2,6 s com o link e o código, SPF, DKIM e DMARC
+    `pass`. O token da caixa e a chave `ephemeral` não abriram nenhuma outra rota testada, e nada apareceu na busca nem na
+    lista de caixas. Depois de apagada, a leitura deu 404 e um email atrasado voltou com bounce. Chave, caixa e
+    supressão da prova foram apagadas.
+  - Web: `ember-mail-web` republicado do mesmo commit com a config de produção (`web-wrangler.json`, fora do
+    repositório), conferida antes contra o Worker no ar.
 - **Ember 0.11.0** (do 0.10.0). Se partir do 0.9.0, valem também os passos do 0.10.0 acima.
   - O Worker pode responder a `/api/auth/token` e `/api/auth/get-session` com uma autorização temporária
     vinculada à sessão (grant). A web a recebe num cookie HttpOnly e o app a mantém em memória.
