@@ -122,25 +122,33 @@ export interface ScheduledForward {
   at: number;
 }
 
-const FORWARD_MARK = /^-{2,}\s*(mensagem encaminhada|forwarded message)\s*-{2,}\s*$/im;
-
 export type EditPlan =
   | { as: "reply"; text: string }
   | { as: "forward"; forwardThread: string; forwardMessage: string; text: string; attachments: AttachmentArg[] }
   | { as: "compose"; text: string; attachments: AttachmentArg[] };
 
 /**
- * "Editar" on a scheduled message (already canceled): what the composer reopens as.
- * - In a conversation with other messages: a reply, with what was written (no signature, no quoted history).
- * - A forward this device scheduled: a forward again (the same original message, so its files go along), with the body
- *   as it was and the member's own files.
- * - A forward this device knows nothing about (scheduled elsewhere): a new message that keeps the whole body, the
- *   forwarded original included, never cut at the forward's header.
- * - Any other new message: what was written.
+ * "Editar" on a scheduled message (it stays pending until the new version goes): what the composer reopens as. A
+ * message keeps only what was written (Ember adds the signature and the quoted history to the email, not to it), so
+ * its text comes back whole.
+ * - In a conversation with other messages: a reply.
+ * - A forward this device scheduled: a forward again (the same original message, so its files go along), with the
+ *   member's own files.
+ * - Anything else, a forward scheduled elsewhere included: a new message with the whole body and every file.
  */
-export function editPlan(m: { text: string; attachments: AttachmentArg[] }, o: { others: boolean; forward: ScheduledForward | null; written(text: string): string }): EditPlan {
-  if (o.others) return { as: "reply", text: o.written(m.text) };
+export function editPlan(m: { text: string; attachments: AttachmentArg[] }, o: { others: boolean; forward: ScheduledForward | null }): EditPlan {
+  if (o.others) return { as: "reply", text: m.text };
   if (o.forward) return { as: "forward", forwardThread: o.forward.forwardThread, forwardMessage: o.forward.forwardMessage, text: o.forward.text, attachments: o.forward.attachments };
-  if (FORWARD_MARK.test(m.text)) return { as: "compose", text: m.text.replace(/\s+$/, ""), attachments: m.attachments };
-  return { as: "compose", text: o.written(m.text), attachments: m.attachments };
+  return { as: "compose", text: m.text, attachments: m.attachments };
+}
+
+/** Room left, past the undo delay, before the original goes out by itself. */
+const REPLACE_MARGIN_MS = 30_000;
+
+/**
+ * "Enviar" on an edited scheduled message: whether it can wait for "Desfazer" first. Not when the original could go out
+ * meanwhile (the new version would be refused, too late): then it goes at once, with the composer open until it is sent.
+ */
+export function canUndoReplace(o: { originalAt: number | undefined; now: number; delayMs: number }): boolean {
+  return o.delayMs > 0 && o.originalAt !== undefined && o.originalAt > o.now + o.delayMs + REPLACE_MARGIN_MS;
 }

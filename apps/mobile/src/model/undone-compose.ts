@@ -4,7 +4,15 @@ import type { AttachmentArg } from "../lib/uploads";
 
 export interface UndoneCompose {
   mailbox: string;
+  /** "Editar" on a scheduled message: the send this one replaces, and when that one goes. */
   replaceEmailId?: string;
+  replaceAt?: number;
+  /** The files that one carries (absent: `attachments`), apart from those added while editing it. */
+  replaceFiles?: string[];
+  /** An edited scheduled message whose original is gone: a message of its own now, apart from the thread's drafts. */
+  apart?: boolean;
+  /** Whether the signature goes along (absent: yes). */
+  signature?: boolean;
   /** A reply's thread ("Editar" on a scheduled reply reopens the reply); none for a new message. */
   threadId?: string;
   to: string[];

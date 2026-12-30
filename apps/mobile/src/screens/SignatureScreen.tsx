@@ -6,7 +6,8 @@
 // one message).
 import { FieldGroup, Switch, Text, TextInput } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
-import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { Stack, useIsFocused } from "expo-router";
 import { editableFormat, formattedBody } from "@freecorps/mail-email-html/compose";
 import { notify } from "../model/undo";
@@ -24,9 +25,9 @@ export function SignatureScreen() {
   const c = useColors();
   const { t } = useI18n();
   const { online } = useConnectionState();
-  const signatures = useQuery(api.inbox.signatures, {});
-  const mailboxes = useQuery(api.inbox.mailboxes, {}) ?? [];
-  const me = useQuery(api.inbox.me, {});
+  const signatures = useLive(api.inbox.signatures, {});
+  const mailboxes = useLive(api.inbox.mailboxes, {}) ?? [];
+  const me = useLive(api.inbox.me, {});
   const set = useMutation(api.inbox.setSignature);
   const del = useMutation(api.inbox.deleteSignature);
   const name = me?.member ? me.name : null;

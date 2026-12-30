@@ -2,7 +2,7 @@
 // move or delete it) and "Nova etiqueta" per mailbox. Tags belong to the mailbox: any member who sees it manages them.
 import { FieldGroup, ListItem, Text } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
-import { useQuery } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { router } from "expo-router";
 import { api } from "../api";
 import { Icons } from "../components/icons";
@@ -17,7 +17,7 @@ export function TagListScreen() {
   const hue = useTagColors();
   const { t } = useI18n();
   const { mailboxes, status } = useMailboxes();
-  const tags = useQuery(api.inbox.tags, {});
+  const tags = useLive(api.inbox.tags, {});
   if (status === "loading" || !tags) return <Loading />;
   const groups = byMailbox(tags, mailboxes.map((b) => b.name));
   return (

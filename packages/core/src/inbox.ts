@@ -11,6 +11,8 @@ export interface Attachment {
   size?: number;
   contentId?: string;
   inline?: boolean;
+  /** Too large for the email: it went as a download link in the body. */
+  link?: boolean;
 }
 
 /** `email$threads` document. */
@@ -74,6 +76,8 @@ export interface Message {
   author?: string;
   /** A pending scheduled send (`sendAt`): when it goes. Cleared once it is on its way. */
   scheduledFor?: number;
+  /** A pending scheduled send (`inbox:thread`): whether it carries a signature. */
+  signed?: boolean;
   /** An outbound message whose email never went out (canceled or suppressed before its time). */
   unsent?: true;
   at: number;

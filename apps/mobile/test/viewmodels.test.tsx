@@ -1,12 +1,13 @@
 // View models online, against the real mail service: mailboxes with unread counts, thread list with filters and
 // server search, the thread's actions (read on open, unread, archive, assign, reply, note) and compose.
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { EmberProvider, useMutation } from "@freecorps/ember-react-native";
+import { EmberProvider, useMutation, useQuerySnapshot } from "@freecorps/ember-react-native";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../src/api";
 import { createMailClient } from "../src/client";
-import { useMembers, useThread } from "../src/model/thread";
+import { useLive } from "../src/live";
+import { useLeaveWithSchedule, useMembers, useThread } from "../src/model/thread";
 import { useMailboxes, useThreadList, useViewCounts, type ThreadFilter } from "../src/model/threads";
 import { mailServer, tempDir } from "./mailServer";
 
@@ -70,6 +71,64 @@ describe("view models", () => {
     // Read: it leaves "unread" (optimistically and on the server) and the counts follow.
     await act(() => client.mutation(api.inbox.markRead, { threadId: a.threadId }));
     await waitFor(() => expect(result.current.counts?.unread.threads).toBe(1));
+  });
+
+  it("queries of a conversation that is gone answer nothing: none of them throws (it closed the app)", async () => {
+    const { wrapper } = setup();
+    const args = { threadId: "gone" };
+    const { result } = renderHook(
+      () => ({
+        status: useQuerySnapshot(api.inbox.activity, args).status,
+        thread: useThread("gone"),
+        rest: [useLive(api.inbox.activity, args), useLive(api.inbox.scheduled, args), useLive(api.inbox.presence, args), useLive(api.inbox.sender, args), useLive(api.inbox.drafts, args)],
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    await waitFor(() => expect(result.current.thread.status).not.toBe("loading"));
+    expect(result.current.thread.thread).toBeNull();
+    expect(result.current.rest).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it("a conversation canceled by a colleague while open is gone, though the device still has a copy", async () => {
+    const { srv, wrapper, client, b } = setup();
+    const { threadId, emailId } = (await client.mutation(api.inbox.compose, { mailbox: "support", to: ["ana@user.test"], subject: "Depois", text: "Oi", sendAt: Date.now() + 3_600_000 })) as { threadId: string; emailId: string };
+    const leave = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ active }) => {
+        const vm = useThread(threadId);
+        return { vm, out: useLeaveWithSchedule(vm, active, leave) };
+      },
+      { wrapper, initialProps: { active: true } },
+    );
+    await waitFor(() => expect(result.current.vm.activity?.length).toBe(1));
+    // The composer is over it.
+    rerender({ active: false });
+    srv.engine.runMutation("inbox:cancelScheduled", { emailId }, { identity: { subject: "agent-2" } });
+    await act(() => client.mutation(api.inbox.markRead, { threadId: b.threadId }));
+    await waitFor(() => expect(result.current.vm).toMatchObject({ gone: true, thread: null }));
+    expect(leave).not.toHaveBeenCalled();
+    rerender({ active: true });
+    expect(leave).toHaveBeenCalledTimes(1);
+    act(() => result.current.out());
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it("deleting a conversation leaves its screen once", async () => {
+    const { wrapper, client } = setup();
+    const { threadId } = (await client.mutation(api.inbox.compose, { mailbox: "support", to: ["ana@user.test"], subject: "Depois", text: "Oi", sendAt: Date.now() + 3_600_000 })) as { threadId: string };
+    const leave = vi.fn();
+    const { result } = renderHook(() => {
+      const vm = useThread(threadId);
+      return { vm, out: useLeaveWithSchedule(vm, true, leave) };
+    }, { wrapper });
+    await waitFor(() => expect(result.current.vm.items.length).toBe(1));
+    act(() => {
+      result.current.out();
+      result.current.vm.remove();
+    });
+    await waitFor(() => expect(result.current.vm.thread).toBeNull());
+    expect(leave).toHaveBeenCalledTimes(1);
   });
 
   it("thread list: filters, load more, server search", async () => {

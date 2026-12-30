@@ -7,7 +7,8 @@
 // the reply bar in place of the toolbar. On a wide iPad window the same view is the detail pane beside the list
 // (`ThreadPane`): no navigation bar of its own, its actions in a bar at the bottom of the pane, leaving it shows the next
 // conversation instead of going back.
-import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import * as Clipboard from "expo-clipboard";
 import * as Linking from "expo-linking";
 import { router, Stack, useIsFocused, useIsPreview, useLocalSearchParams, useNavigation } from "expo-router";
@@ -28,12 +29,12 @@ import { hasRemoteImages } from "../lib/emailHtml";
 import { contactOf, displaySubject } from "../lib/format";
 import { haptics } from "../lib/haptics";
 import { replyAllCc } from "../model/forward";
-import { useMembers, useThread, type MessageItem } from "../model/thread";
+import { useLeaveWithSchedule, useMembers, useThread, type MessageItem } from "../model/thread";
 import type { Message, Thread } from "../api";
 import { useThreadNeighbors } from "../model/thread-order";
 import type { OrderEntry } from "../model/thread-view";
 import { useShortcuts } from "../keys";
-import { collapsedCount, imagesAllowed, isExpanded, keepOpened, latestId, senderKey, STATUS_CHOICES, writtenText } from "../model/thread-view";
+import { collapsedCount, imagesAllowed, isExpanded, keepOpened, latestId, senderKey, STATUS_CHOICES } from "../model/thread-view";
 import { useOutbox, type OutboxEntry } from "../model/outbox";
 import { isPersonal, useMailboxes } from "../model/threads";
 import { notify, offerUndoArchive, undoStore } from "../model/undo";
@@ -45,6 +46,7 @@ import { TagChips } from "../components/tag-chips";
 import { describe, groupTagRuns, mergeTimeline, quiet, type TimelineItem } from "../model/activity";
 import { presenceLine } from "../model/presence";
 import { editPlan, scheduledOf } from "../model/schedule";
+import { withoutFileLinks } from "@freecorps/mail-email-html/compose";
 import { scheduledForward } from "../model/scheduled-forwards";
 import { useSnooze } from "../model/snooze";
 import { threadTags } from "../model/tags";
@@ -108,29 +110,29 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   // behind a preview stays mounted (unfocused) after the menu closes, so reading needs focus, not just "not a preview".
   const preview = useIsPreview();
   const focused = useIsFocused();
-  const vm = useThread(threadId, { markOnOpen: focused && !preview });
+  const vm = useThread(threadId, { markOnOpen: focused && !preview, peek: preview });
   const thread = vm.thread;
   useReadingThread(focused && !preview && thread ? threadId : null);
+  const leaveForGood = useLeaveWithSchedule(vm, focused && !preview, host.leave);
   const { locale, clock24 } = useI18n();
   const zone = deviceTimeZone();
   // Tags, the timeline, scheduled sends and who else is here: none of it in a peek.
   const { index: tagIndex } = useTagIndex();
-  const activity = useQuery(api.inbox.activity, preview ? "skip" : { threadId });
-  const scheduled = useQuery(api.inbox.scheduled, preview ? "skip" : { threadId });
-  const present = useQuery(api.inbox.presence, preview ? "skip" : { threadId });
+  const scheduled = useLive(api.inbox.scheduled, preview ? "skip" : { threadId });
+  const present = useLive(api.inbox.presence, preview ? "skip" : { threadId });
   // This member is viewing it while it is on screen (the bar and the composer say "replying" themselves).
   usePresence(threadId, "view", focused && !preview ? "viewing" : null);
   const snoozer = useSnooze();
   const unsnoozeM = useMutation(api.inbox.unsnooze);
   const cancelM = useMutation(api.inbox.cancelScheduled);
   // Spam and the sender's rules (their address or domain, in this mailbox).
-  const sender = useQuery(api.inbox.sender, preview ? "skip" : { threadId });
+  const sender = useLive(api.inbox.sender, preview ? "skip" : { threadId });
   const reportSpamM = useMutation(api.inbox.reportSpam);
   const notSpamM = useMutation(api.inbox.notSpam);
   const setRuleM = useMutation(api.inbox.setSenderRule);
   const removeRuleM = useMutation(api.inbox.removeSenderRule);
   const { online } = useConnectionState();
-  const me = useQuery(api.inbox.me, {});
+  const me = useLive(api.inbox.me, {});
   const boxes = useMailboxes().mailboxes;
   // In your own mailbox there is nobody to assign to and nobody to leave a note for.
   const personal = isPersonal(boxes, thread?.mailbox);
@@ -189,7 +191,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   // The bar just closed over its own draft (sent and waiting out the undo delay, or emptied): that draft does not
   // reopen it. Once the thread has no draft again (the send deleted it), a draft from another device does.
   const [suppress, setSuppress] = useState(false);
-  const draft = threadDraft(useQuery(api.inbox.drafts, preview ? "skip" : { threadId }));
+  const draft = threadDraft(useLive(api.inbox.drafts, preview ? "skip" : { threadId }));
   useEffect(() => {
     if (!draft) setSuppress(false);
   }, [draft]);
@@ -253,7 +255,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
         text: t("thread.delete"),
         style: "destructive",
         onPress: () => {
-          host.leave();
+          leaveForGood();
           vm.remove();
         },
       },
@@ -364,9 +366,13 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
     const addr = (a: { email: string; name?: string }) => (a.name ? `${a.name} <${a.email}>` : a.email);
     const others = vm.items.some((i) => i.message._id !== m._id);
     // A forward this device scheduled reopens as a forward of the same original (`editPlan`).
-    const plan = editPlan({ text: m.text, attachments: files }, { others, forward: others ? null : await scheduledForward(emailId), written: writtenText });
+    // Without the links of its large files: the server writes them again, with the new date.
+    const written = withoutFileLinks(m);
+    const plan = editPlan({ text: written.text, attachments: files }, { others, forward: others ? null : await scheduledForward(emailId) });
     const restore = keepUndoneCompose({
       replaceEmailId: emailId,
+      ...(m.scheduledFor !== undefined ? { replaceAt: m.scheduledFor } : {}),
+      ...(m.signed === false ? { signature: false } : {}),
       mailbox: thread.mailbox,
       ...(plan.as === "reply" ? { threadId } : {}),
       to: m.to.map(addr),
@@ -375,7 +381,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
       subject: m.subject,
       text: plan.text,
       // Its formatting, while the text is the one that HTML was written with.
-      ...(m.html && plan.text === m.text ? { bodyHtml: m.html } : {}),
+      ...(written.html && plan.text === written.text ? { bodyHtml: written.html } : {}),
       attachments: plan.as === "reply" ? files : plan.attachments,
     });
     if (plan.as === "reply") router.push({ pathname: "/compose", params: { threadId, mode: m.cc.length ? "all" : "reply", restore } });
@@ -751,7 +757,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   // The quiet timeline between the messages (assignments, tags, snoozes, status by hand), by time.
   const events = preview
     ? []
-    : groupTagRuns((activity ?? []).filter(quiet))
+    : groupTagRuns((vm.activity ?? []).filter(quiet))
         .map((e) => describe(e, { t, me: me?.userId ?? null, when: (at) => formatLater(at, now, locale, clock24, zone) }))
         .filter((e): e is NonNullable<typeof e> => e !== null);
   const items = mergeTimeline(messages, (i) => i.message.at, events);

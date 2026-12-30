@@ -2,7 +2,7 @@
 // (admins change those; the others see them). A row per rule (its pattern, what it does, how many messages it decided)
 // opens the rule; "Novo bloqueio" per mailbox adds one. Rules change online only (they decide what mail is kept).
 import { FieldGroup, ListItem, Text } from "@expo/ui";
-import { useQuery } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { router } from "expo-router";
 import { api, type SenderRule } from "../api";
 import { Icons } from "../components/icons";
@@ -22,7 +22,7 @@ export function SendersScreen() {
   const { t } = useI18n();
   const { mailboxes, status } = useMailboxes();
   const first = mailboxes[0]?.name;
-  const firstRules = useQuery(api.inbox.senderRules, first ? { mailbox: first } : "skip");
+  const firstRules = useLive(api.inbox.senderRules, first ? { mailbox: first } : "skip");
   if (status === "loading" || (first && !firstRules)) return <Loading />;
   const global = firstRules?.global ?? [];
   const canEditGlobal = firstRules?.canEditGlobal ?? false;
@@ -51,7 +51,7 @@ export function SendersScreen() {
 function MailboxRules({ mailbox, title }: { mailbox: string; title: string }) {
   const c = useColors();
   const { t } = useI18n();
-  const r = useQuery(api.inbox.senderRules, { mailbox });
+  const r = useLive(api.inbox.senderRules, { mailbox });
   return (
     <FieldGroup.Section title={title}>
       {(r?.rules ?? []).map((x) => (

@@ -4,7 +4,8 @@
 // server's id, so a connection).
 import { Button, FieldGroup, ListItem, Text, TextInput } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
-import { useConnectionState, useMutation, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
@@ -24,7 +25,7 @@ export function TagEditScreen() {
   const { t } = useI18n();
   const { online } = useConnectionState();
   const ios = process.env.EXPO_OS === "ios";
-  const tags = useQuery(api.inbox.tags, { mailbox });
+  const tags = useLive(api.inbox.tags, { mailbox });
   const create = useMutation(api.inbox.createTag);
   const update = useMutation(api.inbox.updateTag);
   const remove = useMutation(api.inbox.deleteTag);

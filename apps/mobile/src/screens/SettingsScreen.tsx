@@ -4,7 +4,8 @@
 import { Button, FieldGroup, ListItem, Picker, Switch, Text } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
 import { api } from "../api";
-import { useConnectionState, useQuery } from "@freecorps/ember-react-native";
+import { useConnectionState } from "@freecorps/ember-react-native";
+import { useLive } from "../live";
 import { router } from "expo-router";
 import { Alert } from "react-native";
 import { Icons } from "../components/icons";
@@ -22,7 +23,7 @@ export function SettingsScreen() {
   const colors = useColors();
   const { t } = useI18n();
   const c = useConnectionState();
-  const me = useQuery(api.inbox.me, {});
+  const me = useLive(api.inbox.me, {});
   const session = useSession();
   const lock = useDeviceLock();
   const user = session.auth.user;

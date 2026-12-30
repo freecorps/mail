@@ -72,8 +72,11 @@ export function messageItems(messages: readonly Message[], urls: Record<string, 
   return messages.map((m) => ({ message: m, pending: isOptimisticId(m._id), cid: cidMap(m, urls) }));
 }
 
-/** `markOnOpen: false` for a context-menu preview (iOS `Link.Preview`): peeking does not read the conversation. */
-export function useThread(threadId: string, { markOnOpen = true }: { markOnOpen?: boolean } = {}) {
+/**
+ * `peek` for a context-menu preview (iOS `Link.Preview`): no timeline. `markOnOpen: false`: peeking, or a screen behind
+ * another, does not read the conversation.
+ */
+export function useThread(threadId: string, { markOnOpen = true, peek = false }: { markOnOpen?: boolean; peek?: boolean } = {}) {
   const s = useQuerySnapshot(api.inbox.thread, { threadId });
   const urlsSnap = useQuerySnapshot(api.inbox.attachments, !isOptimisticId(threadId) && s.value?.messages.some((m) => m.attachments.length) ? { threadId } : "skip");
   const { online } = useConnectionState();
@@ -85,7 +88,11 @@ export function useThread(threadId: string, { markOnOpen = true }: { markOnOpen?
   const noteM = useMutation(api.inbox.note);
   const deleteM = useMutation(api.inbox.deleteThread);
 
-  const thread: Thread | null = s.value?.thread ?? null;
+  // The device's copy goes on answering for a conversation the server no longer gives (deleted by a colleague, its only
+  // message, a scheduled one, canceled or edited, or no more access to the mailbox): the timeline, which has no copy here, tells.
+  const timeline = useQuerySnapshot(api.inbox.activity, peek || isOptimisticId(threadId) ? "skip" : { threadId });
+  const gone = (s.status === "success" && s.value === null) || /thread not found|no access to mailbox/i.test(timeline.error?.message ?? "");
+  const thread: Thread | null = gone ? null : (s.value?.thread ?? null);
   const urls = urlsSnap.value;
   const items = useMemo(() => messageItems(s.value?.messages ?? [], urls), [s.value, urls]);
 
@@ -125,7 +132,8 @@ export function useThread(threadId: string, { markOnOpen = true }: { markOnOpen?
     status: (s.status === "success" ? "ready" : s.status) as LoadStatus,
     error: s.error ?? null,
     /** The server (or the optimistic delete) said there is no such conversation: gone, not failed. */
-    gone: s.status === "success" && s.value === null,
+    gone,
+    activity: timeline.value,
     source: (s.source ?? "server") as Source,
     thread,
     marks: s.value?.marks ?? [],
@@ -142,6 +150,27 @@ export function useThread(threadId: string, { markOnOpen = true }: { markOnOpen?
     reply,
     note,
   };
+}
+
+/**
+ * A conversation made only of a scheduled message goes away with it (canceled, or edited: the new version starts
+ * another one), and so does its screen, once nothing (the composer) is over it (`active`). Returns the way out for
+ * whoever deletes the conversation: the screen is left once.
+ */
+export function useLeaveWithSchedule(vm: Pick<ReturnType<typeof useThread>, "status" | "thread" | "items">, active: boolean, leave: () => void): () => void {
+  const only = useRef(false);
+  if (vm.thread) only.current = vm.items.length > 0 && vm.items.every((i) => i.message.scheduledFor !== undefined);
+  const left = useRef(false);
+  const once = useCallback(() => {
+    if (left.current) return;
+    left.current = true;
+    leave();
+  }, [leave]);
+  const vanished = !vm.thread && vm.status !== "loading" && only.current;
+  useEffect(() => {
+    if (vanished && active) once();
+  }, [vanished, active, once]);
+  return once;
 }
 
 export function useMembers(mailbox: string | null) {

@@ -6,6 +6,7 @@ import { createExecutionContext, createMessageBatch, env, getQueueResult, SELF }
 import { describe, expect, it } from "vitest";
 import { composeApp } from "@freecorps/ember-server";
 import { noteMentions } from "@freecorps/mail-core";
+import { withoutFileLinks } from "@freecorps/mail-email-html/compose";
 import { EmberMail, verifyWebhook } from "@freecorps/mail-sdk";
 import worker from "./worker.ts";
 import { addDomain, removeDomain, resolveAccountId } from "../src/operator.ts";
@@ -1586,6 +1587,62 @@ describe("mail app", () => {
     expect((await admin.inbox.addMember({ user_id: "cleo", name: "Cleo", mailboxes: ["cs"] })).error).toBeNull();
     expect((await q("inbox:drafts", {}, "cleo")).value).toEqual([]);
     expect((await q("inbox:signatures", {}, "cleo")).value).toEqual([]);
+  });
+
+  it("editing a scheduled send: a colleague's files stay, its links are not doubled, and it says whether it was signed", async () => {
+    await composerSetup();
+    const t = await inboundTo("cs", "Editar com arquivos", "edit-files@user.test");
+    const at = Date.now() + 3_600_000;
+    const mu = (fn: string, args: unknown, who: string) => call("mutation", fn, args, `user:${who}`);
+    const pending = async (who: string) => ((await call("query", "inbox:thread", { threadId: t._id }, `user:${who}`)).value.messages as any[]).filter((m) => m.scheduledFor);
+    const files = [
+      { file: await upload("cia", new Uint8Array(10 * 1024 * 1024 + 1), "application/octet-stream"), filename: "a&b (1).bin", contentType: "application/octet-stream" },
+      { file: await upload("cia", new TextEncoder().encode("pequeno"), "text/plain"), filename: "p.txt", contentType: "text/plain" },
+    ];
+    const typed = "Segue.\n\n--\n> como combinado";
+    const first = (await mu("inbox:reply", { threadId: t._id, text: typed, bodyHtml: "<p>Segue.</p>", sendAt: at, signature: false, attachments: files }, "cia")).value;
+    const [m] = await pending("caio");
+    expect(m).toMatchObject({ emailId: first.emailId, signed: false });
+    const written = withoutFileLinks(m);
+    expect(written).toEqual({ text: typed, html: "<p>Segue.</p>" });
+
+    // Caio edits what Cia scheduled. Only that send's files, and only as its replacement.
+    const args = { threadId: t._id, text: written.text, bodyHtml: written.html, sendAt: at + 1000, attachments: files };
+    expect((await mu("inbox:reply", args, "caio")).error.message).toMatch(/not an upload of yours/);
+    const stray = { file: await upload("cia", new TextEncoder().encode("outro"), "text/plain"), filename: "outro.txt", contentType: "text/plain" };
+    expect((await mu("inbox:reply", { ...args, replaceEmailId: first.emailId, attachments: [...files, stray] }, "caio")).error.message).toMatch(/outro.txt: not an upload of yours/);
+    const other = await inboundTo("cs", "Outra conversa", "edit-files-2@user.test");
+    expect((await mu("inbox:reply", { ...args, threadId: other._id, replaceEmailId: first.emailId }, "caio")).error.message).toMatch(/no longer pending/);
+    expect(await pending("cia")).toMatchObject([{ emailId: first.emailId }]);
+    await mu("inbox:setSignature", { mailbox: null, text: "Caio" }, "caio");
+    const edited = await mu("inbox:reply", { ...args, replaceEmailId: first.emailId }, "caio");
+    expect(edited.error ?? null).toBeNull();
+    const now = await pending("cia");
+    expect(now).toMatchObject([{ emailId: edited.value.emailId, signed: true }]);
+    expect(now[0].text.match(/Arquivos para baixar/g)).toHaveLength(1);
+    expect(now[0].html.match(/Arquivos para baixar/g)).toHaveLength(1);
+    // Gone (replaced): its files open nothing any more.
+    expect((await mu("inbox:reply", { ...args, replaceEmailId: first.emailId }, "caio")).error.message).toMatch(/no longer pending/);
+    expect((await mu("inbox:cancelScheduled", { emailId: edited.value.emailId }, "caio")).value).toMatchObject({ ok: true });
+    await mu("inbox:deleteSignature", { mailbox: null }, "caio");
+  });
+
+  it.each(["compose", "forward"])("editing a scheduled %s: a colleague's files stay; once it is canceled, that is the reason given", async (kind) => {
+    await composerSetup();
+    const mu = (fn: string, args: unknown, who: string) => call("mutation", fn, args, `user:${who}`);
+    const t = await inboundTo("cs", `Editar ${kind}`, `edit-${kind}@user.test`);
+    const [source] = (await call("query", "inbox:thread", { threadId: t._id }, "user:cia")).value.messages;
+    const attachments = [{ file: await upload("cia", new TextEncoder().encode("da Cia"), "text/plain"), filename: "cia.txt", contentType: "text/plain" }];
+    const args = {
+      ...(kind === "compose" ? { mailbox: "cs" } : { threadId: t._id, messageId: source._id }),
+      to: ["dest@user.test"], subject: "Agendado", text: "Oi", sendAt: Date.now() + 3_600_000, attachments,
+    };
+    const first = (await mu(`inbox:${kind}`, args, "cia")).value;
+    expect((await mu(`inbox:${kind}`, args, "caio")).error.message).toMatch(/not an upload of yours/);
+    const edited = await mu(`inbox:${kind}`, { ...args, text: "Oi de novo", replaceEmailId: first.emailId }, "caio");
+    expect(edited.error ?? null).toBeNull();
+    expect((await mu("inbox:cancelScheduled", { emailId: edited.value.emailId }, "cia")).value).toMatchObject({ ok: true });
+    expect((await mu(`inbox:${kind}`, { ...args, replaceEmailId: edited.value.emailId }, "caio")).error.message).toMatch(/no longer pending/);
   });
 
   it("composer sends: files past the limit are linked in the HTML body too; text-only sends are unchanged", async () => {

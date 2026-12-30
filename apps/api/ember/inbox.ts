@@ -10,7 +10,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { toFileId, toThreadId } from "./ids.ts";
 import { escapeHtml, senderPattern, type EmailComponentApi } from "@freecorps/ember-email";
-import { editableFormat } from "@freecorps/mail-email-html/compose";
+import { editableFormat, fileLinksHead } from "@freecorps/mail-email-html/compose";
 import { Audit } from "@freecorps/ember-audit";
 import { PushNotifications } from "@freecorps/ember-push";
 import { canSee, canSeeWith, ownerOf, owners, type Member } from "./access.ts";
@@ -101,16 +101,19 @@ const mib = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(n 
  * Splits the files into attachments and links (smallest attach first, up to ATTACH_LIMIT) and appends the links to
  * the text, and to the composer's HTML body when there is one. Every file must be uploaded (ready) already. `list`:
  * the member's own uploads; `trusted`: files already in a thread they can see (a forwarded message's attachments),
- * which need no upload of theirs. `sendAt` must leave a day before the links expire.
+ * which need no upload of theirs. `sendAt` must leave a day before the links expire. `kept`: the files of the pending
+ * send this one replaces (`filesOfReplaced`), which may be a colleague's.
  */
-export function withAttachments(ctx: QueryCtx, m: Member, text: string, list: AttachmentArg[] | undefined, trusted: AttachmentArg[] = [], bodyHtml?: string, sendAt?: number) {
+export function withAttachments(ctx: QueryCtx, m: Member, text: string, list: AttachmentArg[] | undefined, trusted: AttachmentArg[] = [], bodyHtml?: string, sendAt?: number, kept?: ReadonlySet<string>) {
   const own = list ?? [];
   if (!own.length && !trusted.length) return { text, bodyHtml, attachments: undefined };
   if (own.length + trusted.length > L.attachments) throw new Error(`at most ${L.attachments} attachments`);
   const files = [...trusted.map((a) => ({ ...a, trusted: true })), ...own.map((a) => ({ ...a, trusted: false }))].map(({ trusted: ok, ...a }) => {
-    // Only the member's own uploads: a file id seen elsewhere (another mailbox's attachment) is refused.
-    const up = ok ? null : ctx.db.query("uploads").withIndex("by_file", (q) => q.eq("file", a.file)).first();
-    if (!ok && (!up || up.userId !== m.userId)) throw new Error(`attachment ${a.filename}: not an upload of yours`);
+    // Only the member's own uploads, or what the replaced send already carried: a file id seen elsewhere (another
+    // mailbox's attachment) is refused.
+    const known = ok || !!kept?.has(a.file);
+    const up = known ? null : ctx.db.query("uploads").withIndex("by_file", (q) => q.eq("file", a.file)).first();
+    if (!known && (!up || up.userId !== m.userId)) throw new Error(`attachment ${a.filename}: not an upload of yours`);
     const meta = ctx.storage.getMetadata(a.file);
     if (!meta) throw new Error(`attachment ${a.filename}: file not found`);
     if (meta.state !== "ready") throw new Error(`attachment ${a.filename}: still uploading`);
@@ -129,7 +132,7 @@ export function withAttachments(ctx: QueryCtx, m: Member, text: string, list: At
     throw new EmberError("ValidationError", "a scheduled send can't link files more than 6 days ahead");
   }
   const until = new Date(expiry).toISOString().slice(0, 10);
-  const head = `Arquivos para baixar (links válidos até ${until}):`;
+  const head = fileLinksHead(until);
   const linked = files.filter((f) => link.has(f.file)).map((f) => ({ ...f, url: ctx.storage.getUrl(f.file, { download: f.filename, expiresIn }) as string }));
   const html = linked.map((f) => `<a href="${escapeHtml(f.url)}">${escapeHtml(f.filename)}</a> (${mib(f.size)})`).join("<br>");
   return {
@@ -444,6 +447,18 @@ function withDelivery(ctx: QueryCtx, t: NonNullable<FunctionReturnType<typeof em
   }) };
 }
 
+/**
+ * `signed` on each pending scheduled message: whether its email carries a signature, so that editing it keeps it that
+ * way. The message holds only what was written; the email's text is that, then "-- " and the signature.
+ */
+function withSigned<T extends { messages: Array<{ text: string; scheduledFor?: number; emailId?: string }> }>(ctx: QueryCtx, t: T) {
+  return { ...t, messages: t.messages.map((m: T["messages"][number]) => {
+    if (m.scheduledFor === undefined || !m.emailId) return m;
+    const text = ctx.runQuery(email.get, { id: m.emailId })?.text;
+    return { ...m, signed: !!text?.startsWith(`${m.text}\n\n-- \n`) };
+  }) };
+}
+
 function marksOf(ctx: QueryCtx, userId: string, threadId: string) {
   return ctx.db.query("bookmarks").withIndex("by_thread_user", (q) => q.eq("threadId", threadId).eq("userId", userId)).collect();
 }
@@ -467,7 +482,7 @@ export const thread = query({
   limits: { bytesRead: 64 * 1024 * 1024 }, // The messages, and the sends whose delivery is read live (`withDelivery`).
   handler: (ctx, a) => {
     const { t, m } = threadOf(ctx, a.threadId);
-    return { ...withDelivery(ctx, t), marks: marksOf(ctx, m.userId, a.threadId).map((b) => b.kind) };
+    return { ...withSigned(ctx, withDelivery(ctx, t)), marks: marksOf(ctx, m.userId, a.threadId).map((b) => b.kind) };
   },
 });
 
@@ -723,7 +738,7 @@ export const reply = mutation({
       const extras = sendExtras(ctx.db, m.userId, t.thread.mailbox, a);
       const at = sendAtOf(ctx, a.sendAt);
       if (a.replaceEmailId && a.sendAt !== undefined && !at.sendAt) throw new EmberError("ValidationError", "new time already passed");
-      const w = withAttachments(ctx, m, a.text, a.attachments, [], extras.bodyHtml, at.sendAt);
+      const w = withAttachments(ctx, m, a.text, a.attachments, [], extras.bodyHtml, at.sendAt, filesOfReplaced(ctx, m, a.replaceEmailId, t.thread.mailbox));
       // An answered conversation was wanted: its mail teaches the filter what is not spam, and its contact is known.
       if (t.thread.status !== "spam") {
         train(ctx, inboundOf(t, 1), "ham");
@@ -765,7 +780,7 @@ export const forward = mutation({
       const extras = sendExtras(ctx.db, m.userId, t.thread.mailbox, a);
       const at = sendAtOf(ctx, a.sendAt);
       if (a.replaceEmailId && a.sendAt !== undefined && !at.sendAt) throw new EmberError("ValidationError", "new time already passed");
-      const w = withAttachments(ctx, m, a.text, a.attachments, original, extras.bodyHtml, at.sendAt);
+      const w = withAttachments(ctx, m, a.text, a.attachments, original, extras.bodyHtml, at.sendAt, filesOfReplaced(ctx, m, a.replaceEmailId, t.thread.mailbox));
       const sent = ctx.runMutation(email.compose, {
         mailbox: t.thread.mailbox,
         to: a.to,
@@ -931,7 +946,7 @@ export const compose = mutation({
       const extras = sendExtras(ctx.db, m.userId, a.mailbox, a);
       const at = sendAtOf(ctx, a.sendAt);
       if (a.replaceEmailId && a.sendAt !== undefined && !at.sendAt) throw new EmberError("ValidationError", "new time already passed");
-      const w = withAttachments(ctx, m, a.text, a.attachments, [], extras.bodyHtml, at.sendAt);
+      const w = withAttachments(ctx, m, a.text, a.attachments, [], extras.bodyHtml, at.sendAt, filesOfReplaced(ctx, m, a.replaceEmailId, a.mailbox));
       noteContacts(ctx, a.to);
       const sent = ctx.runMutation(email.compose, {
         mailbox: a.mailbox,
@@ -1610,7 +1625,7 @@ function cancelPending(ctx: MutationCtx, emailId: string, mailbox?: string, repl
   const t = e?.threadId ? ctx.runQuery(email.thread, { threadId: e.threadId }) : null;
   // Only a thread's mail, of a mailbox the member sees (an API key's email, or another mailbox's, is not theirs).
   if (!t || (replyTo !== undefined && replyTo !== e?.threadId) || (mailbox !== undefined && t.thread.mailbox !== mailbox) || !canSee(ctx.db, m, t.thread.mailbox)) {
-    if (mailbox !== undefined) throw new EmberError("ValidationError", "scheduled send is no longer pending");
+    if (mailbox !== undefined) throw notPending();
     throw new Error("email not found");
   }
   const r = ctx.runMutation(email.cancelScheduled, { emailId, author: m.userId }) as { ok: boolean; status: string; messageId?: string; threadDeleted?: boolean };
@@ -1618,10 +1633,27 @@ function cancelPending(ctx: MutationCtx, emailId: string, mailbox?: string, repl
   return r;
 }
 
+const notPending = () => new EmberError("ValidationError", "scheduled send is no longer pending");
+
+/**
+ * The files the send being replaced carries. They were authorized when it was made, by a colleague or by forwarding
+ * them. Refused here when it is not a message of this mailbox that the member sees (canceled, say): the reason is that,
+ * not its files.
+ */
+function filesOfReplaced(ctx: QueryCtx, m: Member, emailId: string | undefined, mailbox: string): ReadonlySet<string> | undefined {
+  if (emailId === undefined) return undefined;
+  const e = ctx.runQuery(email.get, { id: emailId });
+  const t = e?.threadId ? ctx.runQuery(email.thread, { threadId: toThreadId(e.threadId) }) : null;
+  if (!t || t.thread.mailbox !== mailbox || !canSee(ctx.db, m, mailbox)) throw notPending();
+  const replaced = t.messages.find((x) => x.emailId === emailId);
+  if (!replaced) throw notPending();
+  return new Set(replaced.attachments.map((f) => f.file));
+}
+
 // Same transaction as the new delivery. A stale edit rolls back the new message and its job.
 function replacePending(ctx: MutationCtx, emailId: string | undefined, mailbox: string, replyTo?: string) {
   if (emailId !== undefined && !cancelPending(ctx, emailId, mailbox, replyTo).ok) {
-    throw new EmberError("ValidationError", "scheduled send is no longer pending");
+    throw notPending();
   }
 }
 

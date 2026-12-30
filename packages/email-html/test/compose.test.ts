@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formattedBody, editableFormat, COMPOSER_LIMITS, fillSavedReply, firstName, SAVED_REPLY_VARIABLES } from "../src/compose.ts";
+import { formattedBody, editableFormat, COMPOSER_LIMITS, fileLinksHead, fillSavedReply, firstName, SAVED_REPLY_VARIABLES, withoutFileLinks } from "../src/compose.ts";
 
 const vars = { nome: "Marina Costa", email: "marina@user.test", caixa: "Suporte", agente: "Bia", numero: 42 };
 
@@ -34,6 +34,37 @@ describe("fillSavedReply", () => {
   it("documents the variable set and the limits the API enforces", () => {
     expect(SAVED_REPLY_VARIABLES).toEqual(["nome", "primeiro_nome", "email", "caixa", "agente", "numero"]);
     expect(COMPOSER_LIMITS).toMatchObject({ body: 200_000, signatureText: 5_000, signatureHtml: 20_000, title: 200 });
+  });
+});
+
+describe("withoutFileLinks", () => {
+  const head = fileLinksHead("2027-01-06");
+  const text = `Segue.\n\n—\n${head}\na (1).bin (10.0 MB): https://x.test/a?s=1\nb.pdf (1 KB): https://x.test/b`;
+  const html = `<p>Segue.</p><p>—<br>${head}<br><a href="https://x.test/a">a (1).bin</a> (10.0 MB)<br><a href="https://x.test/b">b.pdf</a> (1 KB)</p>`;
+  const attachments = [{ link: true }, {}];
+
+  it("takes off the links the API appended, in the text and in the HTML", () => {
+    expect(withoutFileLinks({ text, html, attachments })).toEqual({ text: "Segue.", html: "<p>Segue.</p>" });
+    expect(withoutFileLinks({ text, attachments })).toEqual({ text: "Segue." });
+  });
+
+  it("takes off both blocks of a message that was edited with the first one in it", () => {
+    const block = { text: text.slice("Segue.".length), html: html.slice("<p>Segue.</p>".length) };
+    expect(withoutFileLinks({ text: text + block.text, html: html + block.html, attachments })).toEqual({ text: "Segue.", html: "<p>Segue.</p>" });
+  });
+
+  it("stays fast on a body made of unclosed blocks", () => {
+    const hostile = `<p>—<br>${head}<br>`.repeat(4000);
+    const t0 = performance.now();
+    expect(withoutFileLinks({ text: "", html: hostile, attachments }).html).toBe(hostile);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  it("leaves everything else: a message with no linked file, words after the block, the words quoted higher up", () => {
+    expect(withoutFileLinks({ text, html, attachments: [{}] })).toEqual({ text, html });
+    const after = { text: `${text}\n\nAbraço`, html: `${html}<p>Abraço</p>` };
+    expect(withoutFileLinks({ ...after, attachments })).toEqual(after);
+    expect(withoutFileLinks({ text: `Você escreveu "${head}"\n\n${text}`, attachments }).text).toBe(`Você escreveu "${head}"\n\nSegue.`);
   });
 });
 
