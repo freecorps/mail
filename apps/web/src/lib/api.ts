@@ -391,7 +391,7 @@ export interface DomainRow {
   checkedAt: number | null;
 }
 
-export type Permission = "full_access" | "sending_access" | "inbox";
+export type Permission = "full_access" | "sending_access" | "inbox" | "ephemeral";
 
 export interface KeyRow {
   id: string;
@@ -662,9 +662,11 @@ export const api = {
       string
     >("console:saveMailbox"),
     members: q<"query", Record<string, never>, { me: string; members: MemberRow[]; requests: AccessRequest[] }>("console:members"),
-    saveMember: q<"mutation", { userId: string; name?: string | null; mailboxes?: string[]; admin?: boolean }, string>(
-      "console:saveMember",
-    ),
+    saveMember: q<
+      "mutation",
+      { userId: string; name?: string | null; mailboxes?: string[]; admin?: boolean; personalAddress?: string },
+      string
+    >("console:saveMember"),
     removeMember: q<"mutation", { userId: string }, boolean>("console:removeMember"),
     dismissRequest: q<"mutation", { userId: string }, boolean>("console:dismissRequest"),
     projects: q<"query", Record<string, never>, string[]>("console:projects"),
