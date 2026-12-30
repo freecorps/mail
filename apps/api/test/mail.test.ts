@@ -388,7 +388,7 @@ describe("mail app", () => {
     expect((await admin.inbox.upsertMailbox({ name: "heitor", address: "heitor@acme.test", display_name: "Heitor", owner: "heitor" })).error).toBeNull();
     expect((await admin.inbox.upsertMailbox({ name: "wolf", address: "wolf@acme.test", display_name: "Wolf", owner: "wolf" })).error).toBeNull();
     const box = (await admin.inbox.mailboxes()).data!.data;
-    expect(box.find((b) => b.name === "wolf")).toEqual({ name: "wolf", address: "wolf@acme.test", display_name: "Wolf", owner: "wolf", catch_all: false, retention: null });
+    expect(box.find((b) => b.name === "wolf")).toEqual({ name: "wolf", address: "wolf@acme.test", display_name: "Wolf", owner: "wolf", catch_all: false, quiet: false, retention: null });
     expect(box.find((b) => b.name === "support")).toMatchObject({ owner: null, threads: expect.any(Number) });
 
     const m = inbound("ana@user.test", "wolf@acme.test", mime({ from: '"Ana" <ana@user.test>', to: "wolf@acme.test", subject: "Lunch?", text: "Lunch on Friday?", id: "in-wolf@user.test" }));
@@ -513,6 +513,79 @@ describe("mail app", () => {
     expect((await call("query", "inbox:notifications", {}, "user:agent-3")).value).toEqual({ muted: [], preview: false });
     expect((await admin.inbox.addMember({ user_id: "agent-3", mailboxes: ["support"], name: "Agent Three" })).error).toBeNull();
     expect((await call("query", "inbox:notifications", {}, "user:agent-3")).value).toEqual({ muted: ["support"], preview: false });
+  });
+
+  it("quiet mailboxes: a test mailbox pushes to no one and adds to no badge; the others still notify", async () => {
+    const receive = async (to: string, o: { subject: string; id: string; extra?: string[] }) => {
+      const m = inbound("ana@user.test", to, mime({ from: "ana@user.test", to, text: "hello", ...o }));
+      await worker.email(m.msg as never, env as never, createExecutionContext());
+      expect(m.out.rejected).toBeNull();
+    };
+    const threadIn = async (mailbox: string, subject: string) => (await call("query", "inbox:threads", { mailbox }, "user:heitor")).value.page.find((t: any) => t.subject === subject);
+    const pushed = async (threadId: string) => ((await call("mutation", "testing:inboundPushes", { threadId })).value as Array<{ userId: string; message: any }>).map((p) => p.userId);
+    const boxOf = async (name: string) => (await call("query", "inbox:mailboxes", {}, "user:heitor")).value.find((b: any) => b.name === name);
+    const badge = async () => (await call("query", "inbox:mailboxes", {}, "user:heitor")).value.reduce((n: number, b: any) => n + b.unread, 0);
+
+    const make = (o: { quiet?: boolean } = {}) => admin.inbox.upsertMailbox({ name: "quietbox", address: "quietbox@acme.test", ...o });
+    expect((await fetch_("/inbox/mailboxes", "POST", { name: "quietbox", address: "quietbox@acme.test", quiet: "yes" })).status).toBe(422);
+    expect((await make({ quiet: true })).error).toBeNull();
+    const before = await badge();
+    const views = async () => (await call("query", "inbox:views", {}, "user:heitor")).value;
+    const viewsBefore = await views();
+    await receive("quietbox@acme.test", { subject: "Quiet one", id: "quiet-1@user.test" });
+    // Stored and listed as usual, but no push and nothing on the badge.
+    const t = await threadIn("quietbox", "Quiet one");
+    expect(t.unreadCount).toBe(1);
+    expect(await pushed(t._id)).toEqual([]);
+    expect((await call("mutation", "inbox:assign", { threadId: t._id, userId: "heitor" }, "user:heitor")).error ?? null).toBeNull();
+    expect(await boxOf("quietbox")).toMatchObject({ unread: 0, threads: 1 });
+    expect(await badge()).toBe(before);
+    const viewsAfter = await views();
+    expect(viewsAfter.all).toMatchObject({ threads: viewsBefore.all.threads + 1, unread: viewsBefore.all.unread });
+    for (const v of ["unread", "assigned"]) expect(viewsAfter[v]).toMatchObject({ threads: viewsBefore[v].threads + 1, unread: viewsBefore[v].unread });
+    // The HTTP API has the real count and says it is quiet; editing the mailbox keeps it quiet.
+    expect((await make()).error).toBeNull();
+    const listed = async (name: string) => (await admin.inbox.mailboxes()).data!.data.find((b) => b.name === name);
+    expect(await listed("quietbox")).toMatchObject({ quiet: true, unread: 1 });
+    expect(await listed("support")).toMatchObject({ quiet: false });
+    expect(JSON.stringify((await call("query", "testing:audit", { table: "quietMailboxes" })).value)).toContain("quietbox");
+
+    // A message cannot make itself quiet: this one names the test mailbox and claims to be a test, and support is pushed.
+    await receive("support@acme.test", { subject: "Teste E2E quietbox", id: "quiet-2@user.test", extra: ["X-Quiet: true", "Cc: quietbox@acme.test"] });
+    const real = await threadIn("support", "Teste E2E quietbox");
+    expect(await pushed(real._id)).toContain("heitor");
+    expect(await badge()).toBe(before + 1);
+    // The badge that push carries leaves the quiet mailbox out too.
+    const sent = (await call("mutation", "testing:inboundPushes", { threadId: real._id })).value.find((p: any) => p.userId === "heitor").message;
+    expect([sent.badge, sent.data.badge]).toEqual([before + 1, before + 1]);
+
+    // Off: it notifies and counts again.
+    expect((await make({ quiet: false })).error).toBeNull();
+    expect(await pushed(t._id)).toContain("heitor");
+    expect(await badge()).toBe(before + 2);
+
+    // Never a catch-all, whichever was set first: it takes mail nobody expected, real mail included.
+    expect((await make({ quiet: true })).error).toBeNull();
+    expect((await admin.inbox.upsertMailbox({ name: "quietbox", address: "quietbox@acme.test", catch_all: true })).error).toBeNull();
+    expect(await listed("quietbox")).toMatchObject({ quiet: false, catch_all: true });
+    expect(await pushed(t._id)).toContain("heitor");
+    expect((await make({ quiet: true })).error).toMatchObject({ statusCode: 422 });
+    // No longer the catch-all: the old mark does not come back.
+    expect((await admin.inbox.upsertMailbox({ name: "quietbox", address: "quietbox@acme.test", catch_all: false })).error).toBeNull();
+    expect(await listed("quietbox")).toMatchObject({ quiet: false, catch_all: false });
+    expect(await pushed(t._id)).toContain("heitor");
+    // Both at once are refused, and nothing is saved.
+    expect((await admin.inbox.upsertMailbox({ name: "quietbox", address: "quietbox@acme.test", display_name: "Changed", catch_all: true, quiet: true })).error).toMatchObject({ statusCode: 422 });
+    expect(await listed("quietbox")).toMatchObject({ quiet: false, catch_all: false, display_name: null });
+
+    // Quiet belongs to that mailbox, not to its name: made again with the same name, it notifies.
+    expect((await make({ quiet: true })).error).toBeNull();
+    expect((await call("mutation", "testing:removeMailbox", { name: "quietbox" })).value).toBe(true);
+    expect((await make()).error).toBeNull();
+    expect(await listed("quietbox")).toMatchObject({ quiet: false });
+    await receive("quietbox@acme.test", { subject: "Real now", id: "quiet-3@user.test" });
+    expect(await pushed((await threadIn("quietbox", "Real now"))._id)).toContain("heitor");
+    expect((await call("mutation", "testing:removeMailbox", { name: "quietbox" })).value).toBe(true);
   });
 
   it("a send with a requestId goes out once: retries return the first result; another member's equal id is theirs", async () => {
@@ -787,6 +860,30 @@ describe("mail app", () => {
     expect((await as("mutation", "removeMember", { userId: "root-1" })).error.message).toMatch(/yourself/);
     expect((await as("mutation", "removeMember", { userId: "wolf" })).error.message).toMatch(/personal mailbox wolf/);
     expect((await as("mutation", "removeMember", { userId: "new-1" })).value).toBe(true);
+
+    // Granting with a personal address: the mailbox is made at once, personal to them, named after the address and
+    // shown with their name. A refused one (taken address, a domain that does not receive, a second one) writes nothing.
+    expect((await as("mutation", "saveMember", { userId: "new-2", name: "Júlia Prado", personalAddress: " Julia.Prado@acme.test " })).ok).toBe(true);
+    expect((await as("query", "members")).value.members.find((m: any) => m.userId === "new-2")).toMatchObject({ personalMailbox: "julia", mailboxes: [], admin: false });
+    expect((await as("query", "mailboxes")).value.find((b: any) => b.name === "julia")).toMatchObject({ address: "julia.prado@acme.test", displayName: "Júlia Prado", owner: "new-2", counts: null });
+    expect((await call("query", "inbox:me", {}, "user:new-2")).value).toMatchObject({ member: true, mailboxes: ["julia"] });
+    expect((await call("query", "inbox:threads", { mailbox: "julia" }, "user:root-1")).error).toBeTruthy();
+    expect((await as("mutation", "saveMember", { userId: "new-3", personalAddress: "support@acme.test" })).error.message).toMatch(/already belongs to mailbox support/);
+    expect((await as("mutation", "saveMember", { userId: "new-3", personalAddress: "new3@nowhere.test" })).error.message).toMatch(/receives mail here/);
+    expect((await as("mutation", "saveMember", { userId: "new-3", personalAddress: "new3+x@acme.test" })).error.message).toMatch(/without \+/);
+    expect((await as("query", "members")).value.members.some((m: any) => m.userId === "new-3")).toBe(false);
+    expect((await as("mutation", "saveMember", { userId: "new-2", personalAddress: "julia2@acme.test" })).error.message).toMatch(/already own julia/);
+    expect((await admin.inbox.addMember({ user_id: "new-2", personal_address: "julia2@acme.test" })).error).toMatchObject({ statusCode: 422, message: expect.stringMatching(/already own julia/) });
+    // acme.test has a catch-all mailbox (geral): an address a mailbox has still goes to that mailbox, not the catch-all.
+    const hi = inbound("bia@user.test", "julia.prado@acme.test", mime({ from: "bia@user.test", to: "julia.prado@acme.test", subject: "Oi Júlia", text: "x", id: "in-julia@user.test" }));
+    await worker.email(hi.msg as never, env as never, createExecutionContext());
+    expect(hi.out.rejected).toBeNull();
+    expect((await call("query", "inbox:threads", { mailbox: "julia" }, "user:new-2")).value.page.map((t: any) => t.subject)).toEqual(["Oi Júlia"]);
+    expect((await call("query", "inbox:threads", { mailbox: "geral" }, "user:root-1")).value.page.some((t: any) => t.subject === "Oi Júlia")).toBe(false);
+    // Same first word: the next free name. The HTTP API takes it as personal_address.
+    expect((await admin.inbox.addMember({ user_id: "new-4", personal_address: "julia@acme.test" })).error).toBeNull();
+    expect((await admin.inbox.members()).data!.data.find((m) => m.user_id === "new-4")).toMatchObject({ personal_mailbox: "julia-2" });
+    expect((await admin.inbox.addMember({ user_id: "new-5", personal_address: "not an address" })).error).toMatchObject({ statusCode: 422 });
 
     // Emails and suppressions by project; a personal mailbox's project is refused.
     const projects = (await as("query", "projects")).value as string[];
