@@ -1,5 +1,6 @@
 // People: access requests (grant or decline) and members (shared mailboxes, admin, remove). Personal mailboxes are
-// never granted: only their owner reads them.
+// never granted: only their owner reads them. Granting someone creates their personal mailbox too (on by default, at
+// an address suggested from their name: src/model/personal-address.ts), in the same transaction as the grant.
 import { useId, useState } from "react";
 import { Check, Lock, Shield, UserPlus } from "lucide-react";
 import { useMutation, useQuerySnapshot } from "@freecorps/ember-react";
@@ -12,17 +13,33 @@ import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/i18n/context";
 import { api, type MemberRow } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
+import { suggestPersonalAddress } from "@/model/personal-address";
 import { useNow } from "@/lib/now";
 import { Card, Confirm, Empty, Failure, Field, Loading, Pill, SectionHeader } from "./parts";
 import { useLive, useRun } from "./hooks";
 
-type Editing = { userId: string; name: string | null; mailboxes: string[]; admin: boolean; isNew: boolean; label: string };
+type Editing = {
+  userId: string;
+  name: string | null;
+  /** The email they signed in with (an access request's), to suggest their personal address. */
+  email: string | null;
+  mailboxes: string[];
+  admin: boolean;
+  personalMailbox: string | null;
+  isNew: boolean;
+  label: string;
+};
+
+/** What the dialog needs to offer a personal mailbox: receiving domains, personal addresses, catch-all domains. */
+type PersonalContext = { receiving: string[]; personal: string[]; catchAll: string[] };
+const domainOf = (address: string) => address.slice(address.lastIndexOf("@") + 1).toLowerCase();
 
 export function Members() {
   const { t, locale } = useI18n();
   const now = useNow();
   const data = useLive(useQuerySnapshot(api.console.members, {}));
   const boxes = useQuerySnapshot(api.console.mailboxes, {});
+  const domains = useQuerySnapshot(api.console.domains, {});
   const shared = (boxes.value ?? []).filter((b) => !b.owner);
   const dismiss = useMutation(api.console.dismissRequest);
   const remove = useMutation(api.console.removeMember);
@@ -33,9 +50,15 @@ export function Members() {
 
   if (data.state === "error") return <Failure message={data.message} />;
   if (boxes.status === "error") return <Failure message={boxes.error?.message ?? ""} />;
-  // The grant dialog lists the shared mailboxes: both must be loaded before it can open.
-  if (data.state === "loading" || boxes.value === undefined) return <Loading />;
+  if (domains.status === "error") return <Failure message={domains.error?.message ?? ""} />;
+  // The grant dialog lists the shared mailboxes and suggests a personal address: all must be loaded before it opens.
+  if (data.state === "loading" || boxes.value === undefined || domains.value === undefined) return <Loading />;
   const { me, members, requests } = data.value;
+  const personalContext: PersonalContext = {
+    receiving: domains.value.filter((d) => d.receiving).map((d) => d.name),
+    personal: boxes.value.filter((b) => b.owner).map((b) => b.address),
+    catchAll: boxes.value.filter((b) => b.catchAll).map((b) => domainOf(b.address)),
+  };
   return (
     <div className="space-y-10">
       <section>
@@ -70,8 +93,10 @@ export function Members() {
                       setEditing({
                         userId: r.userId,
                         name: r.name,
+                        email: r.email,
                         mailboxes: [],
                         admin: false,
+                        personalMailbox: null,
                         isNew: true,
                         label: r.name ?? r.email ?? r.userId,
                       })
@@ -125,7 +150,7 @@ export function Members() {
                     )}
                   </div>
                 </div>
-                <Button size="sm" variant="ghost" onClick={() => setEditing({ ...m, isNew: false, label: label(m) })}>
+                <Button size="sm" variant="ghost" onClick={() => setEditing({ ...m, email: null, isNew: false, label: label(m) })}>
                   {t("admin.members.edit")}
                 </Button>
                 {!mine && !m.personalMailbox && (
@@ -145,6 +170,7 @@ export function Members() {
           editing={editing}
           self={editing.userId === me}
           shared={shared.map((b) => ({ name: b.name, label: b.displayName ?? b.name }))}
+          personal={personalContext}
           onClose={() => setEditing(null)}
         />
       )}
@@ -164,14 +190,27 @@ export function Members() {
   );
 }
 
-function MemberDialog(p: { editing: Editing; self: boolean; shared: Array<{ name: string; label: string }>; onClose: () => void }) {
+function MemberDialog(p: {
+  editing: Editing;
+  self: boolean;
+  shared: Array<{ name: string; label: string }>;
+  personal: PersonalContext;
+  onClose: () => void;
+}) {
   const { t } = useI18n();
   const save = useMutation(api.console.saveMember);
   const { run, busy } = useRun();
   const [name, setName] = useState(p.editing.name ?? "");
   const [picked, setPicked] = useState(new Set(p.editing.mailboxes));
   const [admin, setAdmin] = useState(p.editing.admin);
-  const ids = { name: useId(), admin: useId() };
+  // A personal mailbox: offered to whoever has none, on by default when granting a request.
+  const offerOwn = !p.editing.personalMailbox && p.personal.receiving.length > 0;
+  const [own, setOwn] = useState(offerOwn && p.editing.isNew);
+  // The suggestion follows the name until the address is typed.
+  const [typed, setTyped] = useState<string | null>(null);
+  const suggested = suggestPersonalAddress({ name: name.trim() || p.editing.name, email: p.editing.email, ...p.personal }) ?? "";
+  const address = (typed ?? suggested).trim();
+  const ids = { name: useId(), admin: useId(), own: useId(), address: useId() };
   return (
     <Dialog open onOpenChange={(o) => !o && p.onClose()}>
       <DialogContent className="sm:max-w-md">
@@ -179,6 +218,9 @@ function MemberDialog(p: { editing: Editing; self: boolean; shared: Array<{ name
           className="grid gap-4"
           onSubmit={(e) => {
             e.preventDefault();
+            const creating = offerOwn && own && !!address;
+            // Its domain without a catch-all mailbox: the new address still needs its routing rule.
+            const routing = creating && !p.personal.catchAll.includes(domainOf(address));
             void run(
               () =>
                 save({
@@ -186,8 +228,11 @@ function MemberDialog(p: { editing: Editing; self: boolean; shared: Array<{ name
                   name: name.trim() || null,
                   mailboxes: [...picked],
                   ...(p.self ? {} : { admin }),
+                  ...(creating ? { personalAddress: address } : {}),
                 }),
-              t("admin.members.saved"),
+              creating
+                ? `${t("admin.members.personalCreated", { address })}${routing ? `. ${t("admin.mailboxes.routing", { domain: domainOf(address) })}` : ""}`
+                : t("admin.members.saved"),
             ).then((r) => r && p.onClose());
           }}
         >
@@ -201,6 +246,30 @@ function MemberDialog(p: { editing: Editing; self: boolean; shared: Array<{ name
           <Field label={t("admin.members.name")} htmlFor={ids.name}>
             <Input id={ids.name} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
           </Field>
+          {offerOwn && (
+            <div className="grid gap-3 rounded-md border px-3 py-2.5">
+              <label htmlFor={ids.own} className="flex items-start justify-between gap-3">
+                <span>
+                  <span className="block text-sm font-medium">{t("admin.members.personalTitle")}</span>
+                  <span className="block text-xs text-muted-foreground">{t("admin.members.personalHint")}</span>
+                </span>
+                <Switch id={ids.own} checked={own} onCheckedChange={setOwn} />
+              </label>
+              {own && (
+                <Field label={t("admin.members.personalAddress")} htmlFor={ids.address}>
+                  <Input
+                    id={ids.address}
+                    type="email"
+                    value={typed ?? suggested}
+                    onChange={(e) => setTyped(e.target.value)}
+                    required
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </Field>
+              )}
+            </div>
+          )}
           <fieldset className="grid gap-2">
             <legend className="pb-1 text-sm font-medium">{t("admin.members.mailboxes")}</legend>
             {p.shared.map((b) => {

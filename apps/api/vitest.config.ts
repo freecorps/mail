@@ -11,6 +11,7 @@ export default defineConfig({
         bindings: {
           EMBER_AUTH_URL: "https://mail.test",
           EMBER_AUTH_SECRET: crypto.randomUUID(),
+          EMBER_STORAGE_SECRET: crypto.randomUUID(),
           EMBER_ADMIN_TOKEN: "admin-secret", EMBER_PROJECT: "mail", EMBER_ENV: "test", EMBER_PUBLIC_URL: "https://mail.test", CLOUDFLARE_API_TOKEN: "cf-test", CLOUDFLARE_ACCOUNT_ID: "acc", SPAM_LOOKUPS: "off",
         },
       },
