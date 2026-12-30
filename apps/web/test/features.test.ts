@@ -331,6 +331,12 @@ describe("times in the member's zone", () => {
     expect(wallClock(dayAt(saturday, 1, 8, 0, NY), NY)).toMatchObject({ day: 1, hour: 8, minute: 0, weekday: 0 });
   });
 
+  it("picks the first repeated hour and advances through missing local times", () => {
+    expect(new Date(zonedTime(2026, 10, 25, 2, 30, "Europe/Paris")).toISOString()).toBe("2026-10-25T00:30:00.000Z");
+    expect(new Date(zonedTime(2026, 3, 29, 2, 30, "Europe/Paris")).toISOString()).toBe("2026-03-29T01:30:00.000Z");
+    expect(new Date(zonedTime(2026, 11, 1, 1, 30, NY)).toISOString()).toBe("2026-11-01T05:30:00.000Z");
+  });
+
   it("snooze presets: tonight only before 18:00; next week is Monday 08:00, not tomorrow's twin", () => {
     // Wednesday 2026-11-11, 10:00 in São Paulo.
     const wed = Date.parse("2026-11-11T10:00:00-03:00");

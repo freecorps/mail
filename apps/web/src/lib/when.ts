@@ -1,81 +1,25 @@
-import { TONIGHT } from "@freecorps/mail-core";
-// Times picked by the member (snooze, send later): presets and the picker, in the member's time zone (pure; tested).
-// No date library: the zone's offset comes from Intl, so "amanhã às 08:00" is 08:00 on the wall clock there, across
-// daylight-saving changes.
+import * as time from "@freecorps/mail-core/when";
+import { MAX_AHEAD_MS, type WallClock } from "@freecorps/mail-core/when";
+export { MAX_AHEAD_DAYS, MAX_AHEAD_MS, type WallClock } from "@freecorps/mail-core/when";
 import { translate, type Locale } from "@/i18n/strings";
 
 const MIN = 60_000;
 const DAY = 86_400_000;
 
-/** How far ahead a snooze or a scheduled send may go (apps/api: 366 days). */
-export const MAX_AHEAD_DAYS = 366;
-export const MAX_AHEAD_MS = MAX_AHEAD_DAYS * DAY;
-
 /** The member's time zone (the browser's). */
 export const localZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
-export interface WallClock {
-  year: number;
-  /** 1..12 */
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  /** 0 = Sunday … 6 = Saturday. */
-  weekday: number;
-}
-
-const WEEKDAY: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-const partsFormat = new Map<string, Intl.DateTimeFormat>();
-
-/** The wall clock in `zone` at `at`. */
 export function wallClock(at: number, zone: string): WallClock {
-  let f = partsFormat.get(zone);
-  if (!f) {
-    f = new Intl.DateTimeFormat("en-US", {
-      timeZone: zone,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "numeric",
-      day: "numeric",
-      hour: "numeric",
-      minute: "numeric",
-      weekday: "short",
-    });
-    partsFormat.set(zone, f);
-  }
-  const p = Object.fromEntries(f.formatToParts(at).map((x) => [x.type, x.value]));
-  return {
-    year: Number(p.year),
-    month: Number(p.month),
-    day: Number(p.day),
-    hour: Number(p.hour) % 24,
-    minute: Number(p.minute),
-    weekday: WEEKDAY[p.weekday!] ?? 0,
-  };
+  const w = time.wallClock(at, zone);
+  return { ...w, weekday: w.weekday % 7 };
 }
 
-/** The instant the wall clock in `zone` shows `y-m-d h:min` (the earlier one when a DST change repeats the hour). */
 export function zonedTime(year: number, month: number, day: number, hour: number, minute: number, zone: string): number {
-  const want = Date.UTC(year, month - 1, day, hour, minute);
-  // The zone's offset at a guess, then once more at the answer (it moves across a DST change).
-  let at = want;
-  for (let i = 0; i < 3; i++) {
-    const w = wallClock(at, zone);
-    const shown = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute);
-    const next = at + (want - shown);
-    if (next === at) break;
-    at = next;
-  }
-  return at;
+  return time.fromWallClock({ year, month, day, hour, minute }, zone);
 }
 
-/** `days` calendar days after `at`'s date in `zone`, at `hour:minute` there. */
-export function dayAt(at: number, days: number, hour: number, minute: number, zone: string): number {
-  const w = wallClock(at, zone);
-  // Noon UTC of the target date never crosses a date line when the days are added.
-  const d = new Date(Date.UTC(w.year, w.month - 1, w.day + days, 12));
-  return zonedTime(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), hour, minute, zone);
+export function dayAt(at: number, days: number, hour: number, minute: number, zone: string) {
+  return time.dayAt(at, zone, days, hour, minute);
 }
 
 export type SnoozePreset = "tonight" | "tomorrow" | "nextWeek";
@@ -85,33 +29,12 @@ export interface Preset<K extends string> {
   at: number;
 }
 
-/** Days from `weekday` to the next Monday (a Monday gives the one after). */
-const toMonday = (weekday: number) => (8 - weekday) % 7 || 7;
-
-/**
- * Snooze presets: "Hoje à noite" (19:00, while it is before 18:00), "Amanhã" (08:00), "Próxima semana" (Monday 08:00;
- * on a Sunday that is tomorrow, so it is left out as the same time).
- */
 export function snoozePresets(now: number, zone: string = localZone()): Preset<SnoozePreset>[] {
-  const w = wallClock(now, zone);
-  const out: Preset<SnoozePreset>[] = [];
-  if (w.hour < 18) out.push({ id: "tonight", at: dayAt(now, 0, TONIGHT, 0, zone) });
-  out.push({ id: "tomorrow", at: dayAt(now, 1, 8, 0, zone) });
-  const monday = dayAt(now, toMonday(w.weekday), 8, 0, zone);
-  if (!out.some((p) => p.at === monday)) out.push({ id: "nextWeek", at: monday });
-  return out;
+  return time.snoozePresets(now, zone).map(({ key, at }) => ({ id: key, at }));
 }
 
-/** Send-later presets: tomorrow at 08:00 and at 13:00, and Monday at 08:00 (left out when that is tomorrow). */
 export function sendPresets(now: number, zone: string = localZone()): Preset<SendPreset>[] {
-  const w = wallClock(now, zone);
-  const out: Preset<SendPreset>[] = [
-    { id: "tomorrowMorning", at: dayAt(now, 1, 8, 0, zone) },
-    { id: "tomorrowAfternoon", at: dayAt(now, 1, 13, 0, zone) },
-  ];
-  const monday = dayAt(now, toMonday(w.weekday), 8, 0, zone);
-  if (!out.some((p) => p.at === monday)) out.push({ id: "monday", at: monday });
-  return out;
+  return time.sendPresets(now, zone).map(({ key, at }) => ({ id: key, at }));
 }
 
 /**

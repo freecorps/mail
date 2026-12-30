@@ -1,6 +1,7 @@
 // Optimistic updates by mutation name. Registered on the client (not per call), so a mutation queued offline and
 // restored after a restart is still shown: the reply appears in the thread with a "sending" mark, the thread moves to
 // "waiting", unread counters drop, and the server's answer replaces all of it when the queue drains.
+import { moved } from "@freecorps/mail-core/optimistic";
 import type { OptimisticLocalStore, OptimisticUpdate } from "@freecorps/ember-react-native";
 import { INBOX_VIEWS, type Address, type Draft, type SaveDraftArgs, type Mailbox, type Message, type Page, type ScheduledSend, type SearchHit, type SentArgs, type SentThread, type Tag, type Thread, type ThreadDetail, type ThreadStatus, type ThreadsArgs, type ViewArgs, type ViewCount, type ViewCounts, type ViewPage } from "../api";
 import { threadsKeeps, viewKeeps, viewOrder } from "./replica";
@@ -14,14 +15,6 @@ const tempId = (now: number) => `${OPTIMISTIC_PREFIX}${now.toString(36)}-${(seq+
 
 type Store = OptimisticLocalStore;
 
-/** A count after a thread left (`was`) and/or joined (`is`) what it counts. */
-function moved(c: ViewCount, before: Thread, after: Thread | null, was: boolean, is: boolean): ViewCount {
-  return {
-    ...c,
-    threads: Math.max(0, c.threads + (is ? 1 : 0) - (was ? 1 : 0)),
-    unread: Math.max(0, c.unread + (is && after ? after.unreadCount : 0) - (was ? before.unreadCount : 0)),
-  };
-}
 
 /**
  * Moves the home screen's counts (`inbox:views`) for one thread going from `before` to `after` (null: deleted), by the
@@ -39,7 +32,7 @@ function adjustViewCounts(store: Store, before: Thread, after: Thread | null) {
     const keeps = viewKeeps(view, undefined);
     const was = keeps(before);
     const is = !!after && keeps(after);
-    if (was || is) next[view] = moved(c, before, after, was, is);
+    if (was || is) next[view] = moved(c, was, is, before, after);
   }
   if (counts.tags) {
     const tags = { ...counts.tags };
@@ -48,7 +41,7 @@ function adjustViewCounts(store: Store, before: Thread, after: Thread | null) {
       const was = keeps(before);
       const is = !!after && keeps(after);
       if (!was && !is) continue;
-      tags[id] = moved(tags[id] ?? { threads: 0, unread: 0, capped: false }, before, after, was, is);
+      tags[id] = moved(tags[id] ?? { threads: 0, unread: 0, capped: false }, was, is, before, after);
     }
     next.tags = tags;
   }
