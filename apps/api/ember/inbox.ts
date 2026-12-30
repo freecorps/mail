@@ -12,6 +12,7 @@ import { toFileId, toThreadId } from "./ids.ts";
 import { escapeHtml, type EmailComponentApi } from "@freecorps/ember-email";
 import { PushNotifications } from "@freecorps/ember-push";
 import { canSee, canSeeWith, ownerOf, owners, type Member } from "./access.ts";
+import { quietNames } from "./quiet.ts";
 import {
   checkDraft,
   checkSavedReply,
@@ -165,6 +166,16 @@ export function mailboxCountsOf(ctx: Pick<QueryCtx, "runQuery">, names: string[]
   return out;
 }
 
+/**
+ * `mailboxCountsOf` as the badges show it: a quiet mailbox (ember/quiet.ts) has no unread messages to count. Done here
+ * and not in the clients, which add up `unread` themselves (the app's icon badge).
+ */
+export function badgeCountsOf(ctx: Pick<QueryCtx, "db" | "runQuery">, names: string[]): Record<string, MailboxCount> {
+  const out = mailboxCountsOf(ctx, names);
+  for (const n of quietNames(ctx)) if (out[n]) out[n] = { ...out[n], unread: 0 };
+  return out;
+}
+
 /** The badges of `mailboxes`, in one transaction, for the HTTP API (`GET /inbox/mailboxes`, which never asks for a personal one). */
 export const mailboxCounts = internalQuery({
   args: { mailboxes: v.array(v.string()) },
@@ -174,7 +185,7 @@ export const mailboxCounts = internalQuery({
 /**
  * Mailboxes this member can see, with their badges (`MailboxCount`: `threads`, `unread`, `snoozed`), the same
  * rule as `views` and the lists: snoozed threads are out of `threads` and `unread`. `personal`: their own mailbox,
- * no one else's.
+ * no one else's. A quiet mailbox's `unread` is 0.
  */
 export const mailboxes = query({
   args: {},
@@ -182,7 +193,7 @@ export const mailboxes = query({
     const m = member(ctx);
     const personal = owners(ctx.db);
     const all = ctx.runQuery(email.mailboxes, {}).filter((b) => canSeeWith(personal, m, b.name));
-    const counts = mailboxCountsOf(ctx, all.map((b) => b.name));
+    const counts = badgeCountsOf(ctx, all.map((b) => b.name));
     return all.map((b) => ({ name: b.name, address: b.address, displayName: b.displayName ?? null, personal: personal.has(b.name), ...counts[b.name]! }));
   },
 });
@@ -326,12 +337,16 @@ export const views = query({
     const zero = (): ViewCount => ({ threads: 0, unread: 0, capped: false });
     const out = { all: zero(), assigned: zero(), unread: zero(), waiting: zero(), snoozed: zero() } satisfies Record<View, ViewCount>;
     const tags: Record<string, ViewCount> = {};
+    // A quiet mailbox's threads are counted (they are in the lists), its unread messages are not (they are the badges).
+    const quiet = quietNames(ctx);
+    let silent = false;
     const add = (c: ViewCount, b: Block | undefined, unreadOnly = false) => {
       c.threads += (unreadOnly ? b?.unreadThreads : b?.threads) ?? 0;
-      c.unread += b?.unread ?? 0;
+      if (!silent) c.unread += b?.unread ?? 0;
     };
     for (const mailbox of memberMailboxes(ctx, m)) {
       const own = !personal.has(mailbox);
+      silent = quiet.has(mailbox);
       const c = ctx.runQuery(email.counts, { mailbox, ...(own ? { assignee: m.userId } : {}) }) as Counts;
       add(out.all, c.all);
       add(out.snoozed, c.snoozed);
@@ -454,14 +469,54 @@ export const original = query({
   },
 });
 
+type SearchHit = FunctionReturnType<typeof email.search>[number];
+/** What a search over several mailboxes may read: past half of it, it stops looking for more. */
+const SEARCH_LIMITS = { bytesRead: 64 * 1024 * 1024 };
+
+/**
+ * The best `limit` hits in the mailboxes `sees` allows. The component ranks every mailbox together, so mail the caller
+ * cannot see (personal, ephemeral) could fill the whole answer: when it took any place, each visible mailbox is searched
+ * by itself for what was pushed out.
+ */
+function searchIn(ctx: Pick<QueryCtx, "db" | "runQuery" | "meta">, text: string, limit: number, sees: (mailbox: string) => boolean): SearchHit[] {
+  const top = ctx.runQuery(email.search, { query: text, limit });
+  const out = top.filter((r) => sees(r.mailbox));
+  if (out.length === top.length) return out;
+  const seen = new Set(out.map((r) => r.messageId));
+  const more: SearchHit[][] = [];
+  for (const b of ctx.runQuery(email.mailboxes, {})) {
+    if (!sees(b.name)) continue;
+    if (ctx.meta.getTransactionMetrics().bytesRead.used > SEARCH_LIMITS.bytesRead / 2) break;
+    // Only what could still fit: the hits already here come first in its list too.
+    const own = out.filter((r) => r.mailbox === b.name).length;
+    more.push(ctx.runQuery(email.search, { query: text, mailbox: b.name, limit: limit - out.length + own }).filter((r) => !seen.has(r.messageId)));
+  }
+  // Each list is in its own order of relevance: one from each in turn.
+  for (let i = 0; out.length < limit && more.some((l) => i < l.length); i++) for (const l of more) if (l[i] && out.length < limit) out.push(l[i]!);
+  return out;
+}
+
 export const search = query({
   args: { query: v.string(), mailbox: v.optional(v.string()) },
+  limits: SEARCH_LIMITS,
   handler: (ctx, a) => {
     const m = member(ctx);
-    if (a.mailbox) allowed(ctx, a.mailbox);
-    const boxes = a.mailbox ? [a.mailbox] : memberMailboxes(ctx, m);
-    const hits: FunctionReturnType<EmailComponentApi["lib"]["search"]> = boxes.flatMap((mailbox) => ctx.runQuery(email.search, { query: a.query, mailbox, limit: 50 }));
-    return hits.sort((x, y) => y.at - x.at).slice(0, 50);
+    if (a.mailbox) {
+      allowed(ctx, a.mailbox);
+      return ctx.runQuery(email.search, { query: a.query, mailbox: a.mailbox, limit: 50 });
+    }
+    const personal = owners(ctx.db);
+    return searchIn(ctx, a.query, 50, (mailbox) => canSeeWith(personal, m, mailbox));
+  },
+});
+
+/** The HTTP API's search over every shared mailbox. */
+export const searchShared = internalQuery({
+  args: { query: v.string() },
+  limits: SEARCH_LIMITS,
+  handler: (ctx, a) => {
+    const personal = owners(ctx.db);
+    return searchIn(ctx, a.query, 20, (mailbox) => !personal.has(mailbox));
   },
 });
 

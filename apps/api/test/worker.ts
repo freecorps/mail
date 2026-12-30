@@ -27,6 +27,45 @@ export default createEmberWorker({
       }),
       // Test-only: an email row of the component (status, attachments), whatever project sent it.
       email: queryGeneric({ args: { id: v.string() }, handler: (ctx: any, { id }: { id: string }) => ctx.runQuery(anyComponents.email.lib.get, { id }) }),
+      // Test-only: the component's removeMailbox (its threads stay).
+      removeMailbox: mutationGeneric({ args: { name: v.string() }, handler: (ctx: any, a: { name: string }) => ctx.runMutation(anyComponents.email.lib.removeMailbox, a) }),
+      // Test-only, ephemeral inboxes: one with any lifetime; one expired with its job not run; one with `upTo` messages
+      // noted; the daily sweep; and what is left of one.
+      ephemeral: mutationGeneric({
+        args: { ttlMs: v.number() },
+        handler: (ctx: any, { ttlMs }: { ttlMs: number }) => {
+          const mailbox = `tmp-${Array.from({ length: 16 }, () => "abcdefgh"[Math.floor(ctx.random() * 8)]).join("")}`;
+          const r = ctx.runMutation("ephemeral:create", { name: mailbox, hash: mailbox, createdBy: "admin", ttlMs, domains: [] });
+          return { id: r.inbox.id, address: r.inbox.address, mailbox };
+        },
+      }),
+      expireInbox: mutationGeneric({ args: { id: v.string() }, handler: (ctx: any, { id }: { id: string }) => (ctx.db.patch(id, { expiresAt: ctx.now - 1 }), null) }),
+      fillInbox: mutationGeneric({
+        args: { id: v.string(), upTo: v.number(), admitted: v.optional(v.number()), at: v.optional(v.number()) },
+        handler: (ctx: any, { id, upTo, admitted, at }: { id: string; upTo: number; admitted?: number; at?: number }) => {
+          for (let i = 0; i < upTo; i++) ctx.db.insert("ephemeralMessages", { inbox: id, message: `m${i}`, threadId: "t", at: at ?? ctx.now, from: "x", subject: "x", spam: false });
+          ctx.db.patch(id, { admitted: admitted ?? upTo, received: upTo });
+          return null;
+        },
+      }),
+      setReceived: mutationGeneric({ args: { id: v.string(), received: v.number() }, handler: (ctx: any, a: { id: string; received: number }) => (ctx.db.patch(a.id, { received: a.received }), null) }),
+      expireNow: mutationGeneric({ args: { id: v.string() }, handler: (ctx: any, a: { id: string }) => ctx.runMutation("ephemeral:expire", a) }),
+      sweepInboxes: mutationGeneric({ args: {}, handler: (ctx: any) => ctx.runMutation("ephemeral:sweep", {}) }),
+      left: queryGeneric({
+        args: { id: v.string(), mailbox: v.string(), address: v.optional(v.string()) },
+        handler: (ctx: any, a: { id: string; mailbox: string }) => ({
+          row: !!ctx.db.get(a.id),
+          notes: ctx.db.query("ephemeralMessages").withIndex("by_inbox", (q: any) => q.eq("inbox", a.id)).collect().length,
+          admitted: ctx.db.query("ephemeralAdmitted").withIndex("by_key", (q: any) => q.eq("inbox", a.id)).collect().length,
+          mailbox: ctx.runQuery(anyComponents.email.lib.mailboxes, {}).some((b: any) => b.name === a.mailbox),
+          threads: ctx.runQuery(anyComponents.email.lib.threads, { mailbox: a.mailbox, paginationOpts: { numItems: 100, cursor: null } }).page.length,
+        }),
+      }),
+      // Test-only: who a message to `mailbox` would push to.
+      pushesTo: queryGeneric({
+        args: { mailbox: v.string() },
+        handler: (ctx: any, { mailbox }: { mailbox: string }) => pushesFor(ctx, { threadId: "t", messageId: "m", mailbox, number: 1, from: { email: "a@b.test" }, subject: "s", snippet: "s" }).map((p) => p.userId),
+      }),
       // Test-only: a member's drafts as if untouched since `at`, then the daily prune (ember/crons.ts).
       ageDrafts: mutationGeneric({
         args: { userId: v.string(), at: v.number() },
