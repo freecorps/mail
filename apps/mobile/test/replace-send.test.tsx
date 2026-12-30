@@ -535,6 +535,20 @@ describe("the conversation was deleted before a scheduled reply got there", () =
     expect(at.compose.mock.lastCall![0]).toMatchObject({ mailbox: "support", to: ["ana@user.test"], text: "Até amanhã" });
   });
 
+  it.each(["forward", "compose"] as const)("a %s refused, whose own draft holds an older text: what was sent wins", async (kind) => {
+    const older = { ...written, kind, ...(kind === "forward" ? { messageId: "m1" } : {}), to: [], subject: "Oi", text: "Até", updatedAt: 1 };
+    at.drafts = [older];
+    at.params = {
+      ...(kind === "forward" ? { forwardThread: "t1", forwardMessage: "m1" } : { mailbox: "support" }),
+      restore: keepUndoneCompose({ refused: true, was: { kind, to: [], cc: written.cc, subject: "Oi", text: "Até", attachments: [mine] }, mailbox: "support", to: ["leo@user.test"], cc: [], subject: "Oi", text: "Até amanhã", attachments: [mine] }),
+    };
+    at.forward.mockReset().mockResolvedValue({ emailId: "e2" });
+    render(<ComposeScreen />);
+    await tapSend();
+    await delayEnds();
+    expect((kind === "forward" ? at.forward : at.compose).mock.lastCall![0]).toMatchObject({ to: ["leo@user.test"], text: "Até amanhã", draftId: "d1" });
+  });
+
   it("no answer: it may have gone out, and the notice says so", async () => {
     at.params = { threadId: "t1" };
     await refused(written, [written], Object.assign(refusal("signed out"), { outcome: "unknown" }));

@@ -295,6 +295,16 @@ describe("draft autosave", () => {
     await flush();
     expect(save).toHaveBeenCalledTimes(2);
     expect(s.id()).toBe("d2");
+
+    // Refused for another reason: not tried again by itself.
+    const no = vi.fn(async (_: SaveDraftArgs): Promise<{ id: string }> => Promise.reject(new Error("too many")));
+    const t = createDraftSaver({ save: no, remove: async () => true, delay: 0 });
+    t.adopt("d1");
+    t.update(args("Oi"));
+    await t.flush();
+    await flush();
+    await flush();
+    expect(no).toHaveBeenCalledTimes(1);
   });
 
   it("a reply draft: reply all's Cc and a kept Bcc are not content of their own; a Cc the member changed is", () => {
