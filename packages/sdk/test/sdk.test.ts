@@ -141,7 +141,8 @@ describe("EmberMail", () => {
       for (const body of ["", "<html>", {}]) expect((await run(service(() => ({ ms: 1, body })))).r.error).toMatchObject({ name: "invalid_response", retryable: false });
       expect(seen).toHaveLength(1);
 
-      // The system's clock set back an hour during the wait does not stretch it.
+      // The system's clock set back an hour during the wait does not stretch it: `wait` must not measure with `Date.now()`
+      // (with it, this one ends only at the 3 s of grace, after 8 s).
       setTimeout(() => vi.setSystemTime(Date.now() - 3_600_000), 1500);
       const back = await run(service((_n, hold) => ({ ms: Math.min(hold, 1000), body: none })), { timeoutMs: 5000 });
       expect(back.ms).toBeLessThan(6000);
