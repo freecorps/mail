@@ -61,7 +61,8 @@ cd apps/web && bun run dev   # inbox web em http://localhost:5180 (proxy para a 
    `send_email`.
 4. Crie mailboxes e faça o onboarding do domínio:
    - mailboxes: `POST /inbox/mailboxes { name, address }`; com `owner` (o id de um usuário), a caixa é pessoal
-     (`heitor@`): só o dono a vê, nem admins nem chaves de API;
+     (`heitor@`): só o dono a vê, nem admins nem chaves de API; com `quiet: true`, é uma caixa de teste: não gera
+     push nem conta como não lida;
    - domínio: `bun run domains add mail.seudominio.com --url <url> [--enable-routing]`, com
      `EMBER_ADMIN_TOKEN` no ambiente.
 
@@ -175,7 +176,8 @@ cd apps/web && bun run dev   # web inbox at http://localhost:5180 (proxies to th
    `send_email`.
 4. Create mailboxes and onboard the domain:
    - mailboxes: `POST /inbox/mailboxes { name, address }`; with `owner` (a user id), the mailbox is personal
-     (`heitor@`): only its owner sees it, not admins or API keys;
+     (`heitor@`): only its owner sees it, not admins or API keys; with `quiet: true`, it is a test mailbox: no pushes,
+     and it does not count as unread;
    - domain: `bun run domains add mail.yourdomain.com --url <url> [--enable-routing]`, with `EMBER_ADMIN_TOKEN` in
      the environment.
 

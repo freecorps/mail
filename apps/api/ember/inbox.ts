@@ -11,6 +11,7 @@ import { toFileId, toThreadId } from "./ids.ts";
 import { escapeHtml, type EmailComponentApi } from "@freecorps/ember-email";
 import { PushNotifications } from "@freecorps/ember-push";
 import { canSee, canSeeWith, ownerOf, owners, type Member } from "./access.ts";
+import { quietNames } from "./quiet.ts";
 import {
   checkDraft,
   checkSavedReply,
@@ -169,6 +170,16 @@ export function mailboxCountsOf(ctx: Pick<QueryCtx, "runQuery">, names: string[]
   return out;
 }
 
+/**
+ * `mailboxCountsOf` as the badges show it: a quiet mailbox (ember/quiet.ts) has no unread messages to count. Done here
+ * and not in the clients, which add up `unread` themselves (the app's icon badge).
+ */
+export function badgeCountsOf(ctx: Pick<QueryCtx, "db" | "runQuery">, names: string[]): Record<string, MailboxCount> {
+  const out = mailboxCountsOf(ctx, names);
+  for (const n of quietNames(ctx)) if (out[n]) out[n] = { ...out[n], unread: 0 };
+  return out;
+}
+
 /** The badges of `mailboxes`, in one transaction, for the HTTP API (`GET /inbox/mailboxes`, which never asks for a personal one). */
 export const mailboxCounts = internalQuery({
   args: { mailboxes: v.array(v.string()) },
@@ -178,7 +189,7 @@ export const mailboxCounts = internalQuery({
 /**
  * Mailboxes this member can see, with their badges (`MailboxCount`: `threads`, `unread`, `snoozed`), the same
  * rule as `views` and the lists: snoozed threads are out of `threads` and `unread`. `personal`: their own mailbox,
- * no one else's.
+ * no one else's. A quiet mailbox's `unread` is 0.
  */
 export const mailboxes = query({
   args: {},
@@ -186,7 +197,7 @@ export const mailboxes = query({
     const m = member(ctx);
     const personal = owners(ctx.db);
     const all = ctx.runQuery(email.mailboxes, {}).filter((b) => canSeeWith(personal, m, b.name));
-    const counts = mailboxCountsOf(ctx, all.map((b) => b.name));
+    const counts = badgeCountsOf(ctx, all.map((b) => b.name));
     return all.map((b) => ({ name: b.name, address: b.address, displayName: b.displayName ?? null, personal: personal.has(b.name), ...counts[b.name]! }));
   },
 });
@@ -330,12 +341,16 @@ export const views = query({
     const zero = (): ViewCount => ({ threads: 0, unread: 0, capped: false });
     const out = { all: zero(), assigned: zero(), unread: zero(), waiting: zero(), snoozed: zero() } satisfies Record<View, ViewCount>;
     const tags: Record<string, ViewCount> = {};
+    // A quiet mailbox's threads are counted (they are in the lists), its unread messages are not (they are the badges).
+    const quiet = quietNames(ctx);
+    let silent = false;
     const add = (c: ViewCount, b: Block | undefined, unreadOnly = false) => {
       c.threads += (unreadOnly ? b?.unreadThreads : b?.threads) ?? 0;
-      c.unread += b?.unread ?? 0;
+      if (!silent) c.unread += b?.unread ?? 0;
     };
     for (const mailbox of memberMailboxes(ctx, m)) {
       const own = !personal.has(mailbox);
+      silent = quiet.has(mailbox);
       const c = ctx.runQuery(email.counts, { mailbox, ...(own ? { assignee: m.userId } : {}) }) as Counts;
       add(out.all, c.all);
       add(out.snoozed, c.snoozed);

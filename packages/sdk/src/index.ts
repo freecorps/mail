@@ -545,12 +545,12 @@ export class EmberMail {
      * counts match `threads`: `threads` and `unread` (messages) leave the snoozed threads out, `snoozed` counts those.
      */
     mailboxes: () =>
-      this.request<{ data: Array<{ name: string; address: string; display_name: string | null; owner: string | null; catch_all: boolean; retention: MailboxRetention | null; unread?: number; threads?: number; snoozed?: number }> }>(
+      this.request<{ data: Array<{ name: string; address: string; display_name: string | null; owner: string | null; catch_all: boolean; quiet: boolean; retention: MailboxRetention | null; unread?: number; threads?: number; snoozed?: number }> }>(
         "GET",
         "/inbox/mailboxes",
       ),
-    /** `owner`: personal to that user (no admin or key reads it); null: shared again; absent: as it was. `catch_all`: takes every address of its domain no mailbox has. `retention`: days closed and spam conversations are kept (then deleted with their messages and files); null: kept forever; absent: as it was. */
-    upsertMailbox: (o: { name: string; address: string; display_name?: string | null; auto_reply?: { subject: string; text: string; html?: string } | null; owner?: string | null; catch_all?: boolean | null; retention?: MailboxRetention | null }) => this.request<{ id: string }>("POST", "/inbox/mailboxes", o),
+    /** `owner`: personal to that user (no admin or key reads it); null: shared again; absent: as it was. `catch_all`: takes every address of its domain no mailbox has. `retention`: days closed and spam conversations are kept (then deleted with their messages and files); null: kept forever; absent: as it was. `quiet`: a test mailbox, its mail pushes to no one and is left out of the unread badges; absent: as it was. */
+    upsertMailbox: (o: { name: string; address: string; display_name?: string | null; auto_reply?: { subject: string; text: string; html?: string } | null; owner?: string | null; catch_all?: boolean | null; retention?: MailboxRetention | null; quiet?: boolean }) => this.request<{ id: string }>("POST", "/inbox/mailboxes", o),
     /** A mailbox's threads, newest first; snoozed ones are left out, and `snoozed: true` lists only them (soonest to wake first). */
     threads: (o: { mailbox: string; status?: Thread["status"]; snoozed?: boolean; cursor?: string; limit?: number }) => {
       const q = new URLSearchParams({ mailbox: o.mailbox, ...(o.status ? { status: o.status } : {}), ...(o.snoozed ? { snoozed: "true" } : {}), ...(o.cursor ? { cursor: o.cursor } : {}), ...(o.limit ? { limit: String(o.limit) } : {}) });

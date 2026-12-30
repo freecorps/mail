@@ -11,7 +11,7 @@
 //   GET    /api-keys               POST /api-keys { name, permission?, project?, domain? }   DELETE /api-keys/:id
 //   GET    /templates              POST /templates { name, subject, html, text?, layout? }   DELETE /templates/:name
 //   POST   /suppressions { email } DELETE /suppressions/:email
-//   GET    /inbox/mailboxes        POST /inbox/mailboxes { name, address, display_name?, auto_reply?, owner?, catch_all?, retention? }
+//   GET    /inbox/mailboxes        POST /inbox/mailboxes { name, address, display_name?, auto_reply?, owner?, catch_all?, retention?, quiet? }
 //   GET    /inbox/threads?mailbox=&status=&cursor=   GET /inbox/threads/:id   POST /inbox/threads/:id/reply { text }
 //   GET    /inbox/search?q=&mailbox=                  POST /inbox/members { user_id, mailboxes, admin?, personal_address? }
 //   DELETE /inbox/threads/:id (full_access: the conversation, its messages and files, for good)
@@ -544,6 +544,7 @@ http.route({
     // GET /inbox/threads: `threads` and `unread` (messages) without the snoozed threads, `snoozed` those apart.
     const shared = boxes.map((b) => b.name).filter((n) => !Object.hasOwn(personal, n));
     const counts = await ctx.runQuery(internal.inbox.mailboxCounts, { mailboxes: shared });
+    const quiet = new Set(await ctx.runQuery(internal.quiet.names, {}));
     return json({
       data: boxes.map((b) => ({
         name: b.name,
@@ -551,6 +552,7 @@ http.route({
         display_name: b.displayName ?? null,
         owner: personal[b.name] ?? null,
         catch_all: !!b.catchAll,
+        quiet: quiet.has(b.name),
         retention: b.retention ? { closed_days: b.retention.closedDays ?? null, spam_days: b.retention.spamDays ?? null } : null,
         ...(counts[b.name] ?? {}),
       })),
@@ -580,12 +582,14 @@ http.route({
   method: "POST",
   handler: route(async (ctx, request, p) => {
     need(p);
-    const b = await body<{ name: string; address: string; display_name?: string | null; auto_reply?: { subject: string; text: string; html?: string } | null; owner?: string | null; catch_all?: boolean | null; retention?: { closed_days?: number | null; spam_days?: number | null } | null }>(request);
+    const b = await body<{ name: string; address: string; display_name?: string | null; auto_reply?: { subject: string; text: string; html?: string } | null; owner?: string | null; catch_all?: boolean | null; retention?: { closed_days?: number | null; spam_days?: number | null } | null; quiet?: boolean }>(request);
     if (b.catch_all !== undefined && b.catch_all !== null && typeof b.catch_all !== "boolean") throw new ApiError(422, "validation_error", "catch_all must be a boolean");
+    if (b.quiet !== undefined && typeof b.quiet !== "boolean") throw new ApiError(422, "validation_error", "quiet must be a boolean");
     const retention = retentionArg(b.retention);
     if (b.owner !== undefined && b.owner !== null && (typeof b.owner !== "string" || !b.owner)) throw new ApiError(422, "validation_error", "owner must be a user id, or null to make the mailbox shared");
     // Absent fields keep their stored value; null (or "" for display_name) clears them.
-    const id = await ctx.runMutation(email.upsertMailbox, { name: b.name, address: b.address, ...(b.display_name !== undefined ? { displayName: b.display_name || null } : {}), ...(b.auto_reply !== undefined ? { autoReply: b.auto_reply } : {}), ...(b.catch_all !== undefined ? { catchAll: b.catch_all } : {}), ...(retention !== undefined ? { retention } : {}) });
+    // `quiet`: no pushes and no unread badge (test mailboxes); absent: as it was.
+    const id = await ctx.runMutation(internal.quiet.saveMailbox, { ...(b.quiet !== undefined ? { quiet: b.quiet } : {}), mailbox: { name: b.name, address: b.address, ...(b.display_name !== undefined ? { displayName: b.display_name || null } : {}), ...(b.auto_reply !== undefined ? { autoReply: b.auto_reply } : {}), ...(b.catch_all !== undefined ? { catchAll: b.catch_all } : {}), ...(retention !== undefined ? { retention } : {}) } });
     // `owner`: personal to that user (only they see it); null: shared again; absent: as it was.
     if (b.owner !== undefined) await ctx.runMutation(internal.access.setOwner, { mailbox: b.name, userId: b.owner });
     return json({ id }, 201);
