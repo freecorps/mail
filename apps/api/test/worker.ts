@@ -57,6 +57,14 @@ export default createEmberWorker({
         args: { threadId: v.string() },
         handler: (ctx: any, a: { threadId: string }) => ctx.db.query("deliveryMarkers").withIndex("by_thread", (q: any) => q.eq("threadId", a.threadId)).collect().flatMap((r: any) => r.markers),
       }),
+      // Test-only: a conversation's markers as if their last event were at `at`, then the daily prune.
+      ageDeliveryMarkers: mutationGeneric({
+        args: { threadId: v.string(), at: v.number() },
+        handler: (ctx: any, { threadId, at }: { threadId: string; at: number }) => {
+          for (const r of ctx.db.query("deliveryMarkers").withIndex("by_thread", (q: any) => q.eq("threadId", threadId)).collect()) ctx.db.patch(r._id, { at });
+          return ctx.runMutation("inbox:pruneDeliveryMarkers", {});
+        },
+      }),
       seedDomain: mutationGeneric({
         args: { name: v.string() },
         handler: (ctx: any, { name }: { name: string }) =>
