@@ -79,12 +79,14 @@ describe("email HTML", () => {
     const el = (style: string) => ({ style: { cssText: style }, getAttribute: () => style });
     const tall = el("min-height:100vh;width:50%");
     const calc = el("height:calc(50dvh - 20px)");
-    const plain = el("background:url(/a-10vh.png);height:20px");
-    const sheet = { textContent: ".hero-10vh{min-height:10vh}.a:hover .b-5vh{top:-5svh;width:50vw}@media (min-height:50vh){p{height:1.5cqh}}" };
-    const body = { style: { zoom: "" }, scrollHeight: 446, offsetHeight: 400, clientHeight: 400, offsetWidth: 390, getBoundingClientRect: () => ({ top: 0, width: 390 }) };
+    const plain = el("background:url(https://x.test/a-10vh.png);height:20px");
+    const sheet = { textContent: ".hero-10vh{min-height:10vh}.a:hover .b-5vh{top:-5svh;width:50vw}@media (min-height:50vh){p{height:1.5cqh}}.c{background:url(data:image/png;base64,a/10vh);top:.5vh}" };
+    const sized: string[] = [];
+    const style = { zoom: "", setProperty: (k: string, v: string, p: string) => sized.push(`${k}:${v}!${p}`) };
+    const body = { style, scrollHeight: 446, offsetHeight: 400, clientHeight: 400, offsetWidth: 390, getBoundingClientRect: () => ({ top: 0, width: 390 }) };
     const doc = {
       body,
-      documentElement: { clientWidth: 390, scrollWidth: 390, scrollHeight: 9000 },
+      documentElement: { style, clientWidth: 390, scrollWidth: 390, scrollHeight: 9000 },
       images: [],
       querySelectorAll: (q: string) => (q === "style" ? [sheet] : [tall, calc, plain]),
     };
@@ -94,7 +96,10 @@ describe("email HTML", () => {
     expect(posted).toEqual(["450"]);
     expect(tall.style.cssText).toBe("min-height:640px;width:50%");
     expect(calc.style.cssText).toBe("height:calc(320px - 20px)");
-    expect(sheet.textContent).toBe(".hero-10vh{min-height:64px}.a:hover .b-5vh{top:-32px;width:50vw}@media (min-height:50vh){p{height:9.6px}}");
+    expect(sheet.textContent).toBe(".hero-10vh{min-height:64px}.a:hover .b-5vh{top:-32px;width:50vw}@media (min-height:50vh){p{height:9.6px}}.c{background:url(data:image/png;base64,a/10vh);top:3.2px}");
+    expect(plain.style.cssText).toBe("background:url(https://x.test/a-10vh.png);height:20px");
+    // Newsletters reset these with !important: only an inline !important wins.
+    expect(sized.filter((x) => x === "height:auto!important")).toHaveLength(2);
     // The content grew (a `<details>`), then the phone turned and it takes less: both are said.
     body.scrollHeight = 1200;
     changed();
@@ -102,6 +107,22 @@ describe("email HTML", () => {
     body.offsetHeight = body.clientHeight = 300;
     changed();
     expect(posted).toEqual(["450", "1204", "304"]);
+    // Mail that changes with the height it gets: it settles on the taller.
+    for (let i = 0; i < 12; i++) {
+      body.scrollHeight = i % 2 ? 300 : 700;
+      changed();
+    }
+    expect(posted.slice(-3)).toEqual(["704", "704", "704"]);
+  });
+
+  it("the probe takes hostile CSS in stride", () => {
+    const css = (text: string) => ({ textContent: text });
+    const sheets = [css(`p{width:${"9".repeat(300_000)}}`), css("url(".repeat(100_000)), css(":".repeat(300_000)), css("1.".repeat(150_000))];
+    const style = { setProperty() {} };
+    const doc = { body: { style }, documentElement: { style }, images: [], querySelectorAll: (q: string) => (q === "style" ? sheets : []) };
+    const started = performance.now();
+    new Function("window", "document", HEIGHT_PROBE)({ innerWidth: 390, addEventListener() {} }, doc);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it("only the initial document loads in the WebView; taps on http(s)/mailto/tel go to the OS", () => {
