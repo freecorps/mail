@@ -123,3 +123,10 @@ export interface DateTimePickerProps {
   /** Android: the time dialog was confirmed (iOS confirms from the sheet's toolbar). */
   onCommit(at: number): void;
 }
+
+export type LockScreenProps = {
+  /** Said under the title (the last attempt failed). */
+  message: string | null;
+  onUnlock: () => void;
+  onSignOut: () => void;
+};
