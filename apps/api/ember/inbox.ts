@@ -1567,6 +1567,9 @@ export const notSpam = mutation({
   },
 });
 
+/** Every conversation of the selection is read whole (its messages too). The clients send long selections in steps
+ * (`inSteps` in packages/core). */
+const BULK_LIMITS = { bytesRead: 64 * 1024 * 1024 };
 // Nested mutations share the transaction and identity. Any denied thread rolls back the whole selection.
 function selection(ids: string[]) {
   if (!ids.length || ids.length > VIEW_MAX) throw new EmberError("ValidationError", `select 1 to ${VIEW_MAX} conversations`);
@@ -1575,6 +1578,7 @@ function selection(ids: string[]) {
 
 export const bulkSetStatus = mutation({
   args: { threadIds: v.array(v.string()), status: threadStatus },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(api.inbox.setStatus, { threadId, status: a.status });
@@ -1584,6 +1588,7 @@ export const bulkSetStatus = mutation({
 
 export const bulkAssign = mutation({
   args: { threadIds: v.array(v.string()), userId: v.union(v.string(), v.null()) },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(api.inbox.assign, { threadId, userId: a.userId });
@@ -1593,6 +1598,7 @@ export const bulkAssign = mutation({
 
 export const bulkMarkRead = mutation({
   args: { threadIds: v.array(v.string()), read: v.boolean() },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(a.read ? api.inbox.markRead : api.inbox.markUnread, { threadId });
@@ -1602,6 +1608,7 @@ export const bulkMarkRead = mutation({
 
 export const bulkTag = mutation({
   args: { threadIds: v.array(v.string()), tag: v.string(), add: v.boolean() },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(a.add ? api.inbox.addTag : api.inbox.removeTag, { threadId, tag: a.tag });
@@ -1611,6 +1618,7 @@ export const bulkTag = mutation({
 
 export const bulkSnooze = mutation({
   args: { threadIds: v.array(v.string()), until: v.union(v.number(), v.null()) },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(api.inbox.snooze, { threadId, until: a.until });
@@ -1620,6 +1628,7 @@ export const bulkSnooze = mutation({
 
 export const bulkDelete = mutation({
   args: { threadIds: v.array(v.string()) },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(api.inbox.deleteThread, { threadId });
