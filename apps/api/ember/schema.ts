@@ -2,11 +2,13 @@ import { defineSchema, defineTable, v } from "@freecorps/ember-server";
 
 export default defineSchema({
   tables: {
-    // Bounded projection of provider events. No message bodies or recipient lists.
+    // A cache of the last delivery status of a conversation's sends, from the provider's events. No message bodies or
+    // recipient lists. Dropped 30 days after its last event: older sends are read from the email component.
     deliveryMarkers: defineTable({
       threadId: v.string(),
       markers: v.array(v.object({ emailId: v.string(), status: v.string(), reason: v.union(v.string(), v.null()) })),
-    }).index("by_thread", ["threadId"]),
+      at: v.number(),
+    }).index("by_thread", ["threadId"]).index("by_at", ["at"]),
     // A private shortcut, per member. The mailbox permission is rechecked when listing.
     bookmarks: defineTable({
       userId: v.string(), threadId: v.string(), mailbox: v.string(), subject: v.string(),
