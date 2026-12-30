@@ -461,6 +461,7 @@ export const setMark = mutation({
 
 export const thread = query({
   args: { threadId: v.string() },
+  limits: { bytesRead: 64 * 1024 * 1024 }, // The messages, and the sends whose delivery is read live (`withDelivery`).
   handler: (ctx, a) => {
     const { t, m } = threadOf(ctx, a.threadId);
     return { ...withDelivery(ctx, t), marks: marksOf(ctx, m.userId, a.threadId).map((b) => b.kind) };
