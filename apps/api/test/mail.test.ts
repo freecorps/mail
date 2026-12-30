@@ -1209,6 +1209,16 @@ describe("mail app", () => {
     expect((await call("mutation", "inbox:bulkDelete", { threadIds: [ids.p1!, ids.a1!] }, "user:lia")).error.message).toMatch(/only an admin/);
     expect(await thread(ids.p1!)).toBeTruthy();
     expect((await call("mutation", "inbox:bulkTag", { threadIds: [ids.a1!], tag: urgent, add: true }, "user:lia")).value).toBe(1);
+    // Heavy mail: more than the 16 MiB a transaction reads by default, in one step of what the clients send.
+    const filler = "conteudo da mensagem ".repeat(12_000);
+    await Promise.all(Array.from({ length: 45 }, (_, i) => worker.email(inbound("ana@user.test", "va@acme.test", mime({ from: `heavy${i}@user.test`, to: "va@acme.test", subject: `heavy ${i}`, text: filler, id: `heavy-${i}@user.test` })).msg as never, env as never, createExecutionContext())));
+    const heavy = (await call("query", "inbox:view", { view: "all", limit: 100 }, "user:lia")).value.page.filter((t: any) => t.subject.startsWith("heavy")).map((t: any) => t._id);
+    expect(heavy).toHaveLength(45);
+    expect(await call("mutation", "inbox:bulkMarkRead", { threadIds: heavy, read: true }, "user:lia")).toMatchObject({ value: 45 });
+    expect(await call("mutation", "inbox:bulkSetStatus", { threadIds: heavy, status: "closed" }, "user:lia")).toMatchObject({ value: 45 });
+    expect((await admin.inbox.addMember({ user_id: "lia", admin: true })).error).toBeNull();
+    expect(await call("mutation", "inbox:bulkDelete", { threadIds: heavy }, "user:lia")).toMatchObject({ value: 45 });
+    expect((await admin.inbox.addMember({ user_id: "lia", admin: false })).error).toBeNull();
     const byKey = async (qs: string) => (await fetch_(`/inbox/threads?mailbox=va&${qs}`, "GET")).body.page.map((t: any) => t.subject.slice(5));
     expect(await byKey(`tag=${encodeURIComponent(urgent)}`)).toEqual(["a1"]);
     expect((await call("mutation", "inbox:deleteTag", { tagId: urgent }, "user:lia")).error ?? null).toBeNull();
@@ -1608,10 +1618,8 @@ describe("mail app", () => {
 
     await star(kept, "mara");
     await star(purged, "mara");
-    expect((await admin.inbox.upsertMailbox({ name: "ea", address: "ea@acme.test", retention: { closed_days: 1 } })).error).toBeNull();
     expect((await call("mutation", "testing:purgeThread", { threadId: purged })).value).toBe(1);
     expect(await list("mara")).toEqual([kept]);
-    expect((await admin.inbox.upsertMailbox({ name: "ea", address: "ea@acme.test", retention: null })).error).toBeNull();
     await mu("console:removeMember", { userId: "mara" }, "root-1");
     await mu("inbox:deleteThread", { threadId: kept }, "root-1");
   });
@@ -2062,6 +2070,23 @@ describe("mail app", () => {
     await env.EMBER_Q_EMAIL_EVENTS.send(event("delivered", sent.messageId, "ev-marker", { recipient: "rita@user.test" }));
     expect(await until(markers, (m) => m.length > 0)).toMatchObject([{ emailId, status: "delivered" }]);
     expect((await q("inbox:thread", { threadId }, "eva")).messages.find((m: any) => m.emailId === emailId).delivery).toMatchObject({ status: "delivered" });
+    // A later send, then a new event of the first: the first keeps its place, so the cap drops the oldest send.
+    const second = (await mu("inbox:reply", { threadId, text: "Outra" }, "eva")).emailId;
+    const sent2 = await until(async () => (await call("query", "testing:email", { id: second })).value, (e) => !!e?.messageId);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("delivered", sent2.messageId, "ev-marker-2", { recipient: "rita@user.test" }));
+    await until(markers, (m) => m.length > 1);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("complained", sent.messageId, "ev-marker-3", { recipient: "rita@user.test" }));
+    expect(await until(markers, (m) => m[0].status !== "delivered")).toMatchObject([{ emailId }, { emailId: second, status: "delivered" }]);
+    // Thirty days after the last event the markers go; the conversation still shows how each send ended.
+    const shown = async () => (await q("inbox:thread", { threadId }, "eva")).messages.filter((m: any) => m.emailId).map((m: any) => m.delivery?.status);
+    const before = await shown();
+    const day = 24 * 3600 * 1000;
+    expect((await call("mutation", "testing:ageDeliveryMarkers", { threadId, at: Date.now() - 29 * day })).value).toBe(0);
+    expect((await call("mutation", "testing:ageDeliveryMarkers", { threadId, at: Date.now() - 31 * day })).value).toBe(1);
+    expect(await markers()).toEqual([]);
+    expect(await shown()).toEqual(before);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("delivered", sent2.messageId, "ev-marker-4", { recipient: "rita@user.test" }));
+    await until(markers, (m) => m.length > 0);
     await mu("inbox:deleteThread", { threadId }, "root-1");
     expect(await markers()).toEqual([]);
   });

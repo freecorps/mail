@@ -417,9 +417,12 @@ export function rememberDelivery(ctx: MutationCtx, threadId: string, emailId: st
   const delivery = deliveryOf(ctx, emailId);
   if (!delivery) return;
   const row = ctx.db.query("deliveryMarkers").withIndex("by_thread", (q) => q.eq("threadId", threadId)).first();
-  const markers = [...(row?.markers ?? []).filter((x) => x.emailId !== emailId), { emailId, ...delivery }].slice(-DELIVERY_MARKED);
-  if (row) ctx.db.patch(row._id, { markers });
-  else ctx.db.insert("deliveryMarkers", { threadId, markers });
+  const marker = { emailId, ...delivery };
+  const known = row?.markers ?? [];
+  // In its place when it is already there, so the cap always drops the oldest send.
+  const markers = known.some((x) => x.emailId === emailId) ? known.map((x) => (x.emailId === emailId ? marker : x)) : [...known, marker].slice(-DELIVERY_MARKED);
+  if (row) ctx.db.patch(row._id, { markers, at: ctx.now });
+  else ctx.db.insert("deliveryMarkers", { threadId, markers, at: ctx.now });
 }
 
 function withDelivery(ctx: QueryCtx, t: NonNullable<FunctionReturnType<typeof email.thread>>) {
@@ -427,8 +430,8 @@ function withDelivery(ctx: QueryCtx, t: NonNullable<FunctionReturnType<typeof em
   if (!outbound.length) return t;
   const row = ctx.db.query("deliveryMarkers").withIndex("by_thread", (q) => q.eq("threadId", t.thread._id)).first();
   const cached = new Map((row?.markers ?? []).map(({ emailId, status, reason }) => [emailId, { status, reason }]));
-  // Recent sends and legacy rows without an event still update live. Avoid a component read per old message.
-  for (const m of outbound.filter((x) => !cached.has(x.emailId!)).slice(-8)) {
+  // A send without a marker (no event yet, or from before markers, or its marker expired) is read live.
+  for (const m of outbound.filter((x) => !cached.has(x.emailId!))) {
     const marker = deliveryOf(ctx, m.emailId!);
     if (marker) cached.set(m.emailId!, marker);
   }
@@ -1233,18 +1236,31 @@ export const pruneSendRequests = internalMutation({
   },
 });
 
-/** The stars and pins (with the subject they copy) of conversations their mailbox's retention deleted: the component
- * purges those by itself, without `deleteThread` (daily, ember/crons.ts), 50 at a time. */
+/** The stars and pins (with the subject they copy) of conversations a mailbox's retention deleted: the component purges
+ * those by itself, without `deleteThread` (daily, ember/crons.ts), 50 at a time. Every mark is checked, also where the
+ * retention was turned off since. */
 export const pruneBookmarks = internalMutation({
   args: { cursor: v.optional(v.string()) },
+  limits: { bytesRead: 64 * 1024 * 1024 },
   handler: (ctx, a): number => {
-    const purged = new Set(ctx.runQuery(email.mailboxes, {}).filter((b) => b.retention).map((b) => b.name));
-    if (!purged.size) return 0;
     const page = ctx.db.query("bookmarks").withIndex("by_thread_user").paginate({ numItems: 50, cursor: a.cursor ?? null });
-    const gone = new Set(page.page.filter((b) => purged.has(b.mailbox)).map((b) => b.threadId).filter((threadId) => !ctx.runQuery(email.thread, { threadId: toThreadId(threadId) })));
+    const gone = [...new Set(page.page.map((b) => b.threadId))].filter((threadId) => !ctx.runQuery(email.thread, { threadId: toThreadId(threadId) }));
     for (const threadId of gone) clearThreadState(ctx, threadId);
     if (!page.isDone) ctx.scheduler.runAfter(0, internal.inbox.pruneBookmarks, { cursor: page.continueCursor });
-    return gone.size;
+    return gone.length;
+  },
+});
+
+/** Delivery markers are a cache: this long after a conversation's last provider event they go (daily), and with them the
+ * ones of conversations the retention deleted. */
+export const DELIVERY_MARKER_TTL_MS = 30 * 24 * 3600 * 1000;
+export const pruneDeliveryMarkers = internalMutation({
+  args: {},
+  handler: (ctx) => {
+    const old = ctx.db.query("deliveryMarkers").withIndex("by_at", (q) => q.lt("at", ctx.now - DELIVERY_MARKER_TTL_MS)).take(500);
+    for (const r of old) ctx.db.delete(r._id);
+    if (old.length === 500) ctx.scheduler.runAfter(0, internal.inbox.pruneDeliveryMarkers, {});
+    return old.length;
   },
 });
 
@@ -1649,6 +1665,9 @@ export const notSpam = mutation({
   },
 });
 
+/** Every conversation of the selection is read whole (its messages too). The clients send long selections in steps
+ * (`inSteps` in packages/core). */
+const BULK_LIMITS = { bytesRead: 64 * 1024 * 1024 };
 // Nested mutations share the transaction and identity. Any denied thread rolls back the whole selection.
 function selection(ids: string[]) {
   if (!ids.length || ids.length > VIEW_MAX) throw new EmberError("ValidationError", `select 1 to ${VIEW_MAX} conversations`);
@@ -1657,6 +1676,7 @@ function selection(ids: string[]) {
 
 export const bulkSetStatus = mutation({
   args: { threadIds: v.array(v.string()), status: threadStatus },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(api.inbox.setStatus, { threadId, status: a.status });
@@ -1666,6 +1686,7 @@ export const bulkSetStatus = mutation({
 
 export const bulkAssign = mutation({
   args: { threadIds: v.array(v.string()), userId: v.union(v.string(), v.null()) },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(api.inbox.assign, { threadId, userId: a.userId });
@@ -1675,6 +1696,7 @@ export const bulkAssign = mutation({
 
 export const bulkMarkRead = mutation({
   args: { threadIds: v.array(v.string()), read: v.boolean() },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(a.read ? api.inbox.markRead : api.inbox.markUnread, { threadId });
@@ -1684,6 +1706,7 @@ export const bulkMarkRead = mutation({
 
 export const bulkTag = mutation({
   args: { threadIds: v.array(v.string()), tag: v.string(), add: v.boolean() },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(a.add ? api.inbox.addTag : api.inbox.removeTag, { threadId, tag: a.tag });
@@ -1693,6 +1716,7 @@ export const bulkTag = mutation({
 
 export const bulkSnooze = mutation({
   args: { threadIds: v.array(v.string()), until: v.union(v.number(), v.null()) },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(api.inbox.snooze, { threadId, until: a.until });
@@ -1702,6 +1726,7 @@ export const bulkSnooze = mutation({
 
 export const bulkDelete = mutation({
   args: { threadIds: v.array(v.string()) },
+  limits: BULK_LIMITS,
   handler: (ctx, a): number => {
     const ids = selection(a.threadIds);
     for (const threadId of ids) ctx.runMutation(api.inbox.deleteThread, { threadId });
