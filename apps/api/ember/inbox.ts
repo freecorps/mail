@@ -848,10 +848,13 @@ function clearThreadState(ctx: MutationCtx, threadId: string) {
   for (const d of ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", threadId)).collect()) ctx.db.delete(d._id);
 }
 
+/** The admins read the audit log: what an owner does in their personal mailbox stays out of it. */
+const audited = (ctx: QueryCtx, mailbox: string | null | undefined) => !mailbox || ownerOf(ctx.db, mailbox) === null;
+
 function removeThread(ctx: MutationCtx, threadId: string, actor: string) {
   clearThreadState(ctx, threadId);
   const result = ctx.runMutation(email.deleteThread, { threadId: toThreadId(threadId) });
-  if (result.deleted) audit.log(ctx, { action: "thread.delete", actor, target: threadId });
+  if (result.deleted && audited(ctx, result.mailbox)) audit.log(ctx, { action: "thread.delete", actor, target: threadId });
   return result;
 }
 
@@ -1661,7 +1664,7 @@ export const senderRules = query({
 // Record opaque ids only. Patterns, domains, freeform notes and message content stay out of the audit log.
 function saveRule(ctx: MutationCtx, args: FunctionArgs<typeof email.setSenderRule> & { author: string }) {
   const rule = ctx.runMutation(email.setSenderRule, args);
-  audit.log(ctx, { actor: args.author, action: "senderRule." + args.action, target: rule._id });
+  if (audited(ctx, args.mailbox)) audit.log(ctx, { actor: args.author, action: "senderRule." + args.action, target: rule._id });
   return rule;
 }
 
@@ -1680,7 +1683,7 @@ function ruleIdOf(ctx: MutationCtx, mailbox: string | null, input: string): stri
 function deleteRule(ctx: MutationCtx, args: { mailbox: string | null; pattern: string }, actor: string) {
   const target = ruleIdOf(ctx, args.mailbox, args.pattern);
   const deleted = ctx.runMutation(email.removeSenderRule, args);
-  if (deleted) audit.log(ctx, { actor, action: "senderRule.delete", ...(target ? { target } : {}) });
+  if (deleted && audited(ctx, args.mailbox)) audit.log(ctx, { actor, action: "senderRule.delete", ...(target ? { target } : {}) });
   return deleted;
 }
 

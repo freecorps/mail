@@ -1190,6 +1190,8 @@ describe("mail app", () => {
       expect.objectContaining({ actor: "root-1", table: "thread.delete", docId: shared._id }),
     ]));
     expect(JSON.stringify(audit)).not.toContain("Delete by key");
+    // What wolf deleted in their own mailbox is not for the admins.
+    expect(audit.filter((x: any) => x.docId === own._id)).toEqual([]);
     await send("wolf@acme.test", "Personal again", "del-4@user.test");
     const again = await find("wolf", "wolf", "Personal again");
     const refused = await SELF.fetch(`${BASE}/inbox/threads/${again._id}`, { method: "DELETE", headers: { authorization: "Bearer admin-secret" } });
@@ -2075,7 +2077,8 @@ describe("mail app", () => {
     // The audit log names the rule that went, never its pattern.
     const removals = (await q("console:auditLog", { cursor: null }, "root-1")).page.filter((x: any) => x.table === "senderRule.delete");
     expect(removals).toContainEqual(expect.objectContaining({ actor: "key:admin", docId: key.body.id }));
-    expect(removals).toContainEqual(expect.objectContaining({ actor: "eva", docId: own._id }));
+    // The owner's rules in their personal mailbox are not in the admins' log, neither made nor removed.
+    expect((await q("console:auditLog", { cursor: null }, "root-1")).page.filter((x: any) => x.docId === own._id)).toEqual([]);
     expect(JSON.stringify(removals)).not.toMatch(/golpe|chato/);
   });
 
