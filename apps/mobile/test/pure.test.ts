@@ -72,6 +72,31 @@ describe("email HTML", () => {
     expect(HEIGHT_PROBE).toContain("zoom");
   });
 
+  it("the probe reports the document's height, floats included, and does not follow its own resizes", () => {
+    const posted: string[] = [];
+    let resized = () => {};
+    const win = {
+      innerWidth: 390,
+      innerHeight: 80,
+      addEventListener() {},
+      ReactNativeWebView: { postMessage: (m: string) => posted.push(m) },
+      ResizeObserver: class { constructor(f: () => void) { resized = f; } observe() {} },
+    };
+    const doc = { body: { style: {}, getBoundingClientRect: () => ({ height: 52 }) }, documentElement: { clientWidth: 390, scrollWidth: 390, scrollHeight: 446 }, images: [] };
+    new Function("window", "document", "ResizeObserver", HEIGHT_PROBE)(win, doc, win.ResizeObserver);
+    expect(posted).toEqual(["446"]);
+    // The WebView took the height just reported: nothing new to say, also for mail sized in vh.
+    win.innerHeight = 446;
+    doc.documentElement.scrollHeight = 490;
+    resized();
+    expect(posted).toEqual(["446"]);
+    // The content itself changed, or the phone turned.
+    resized();
+    win.innerWidth = 844;
+    resized();
+    expect(posted).toEqual(["446", "490", "490"]);
+  });
+
   it("only the initial document loads in the WebView; taps on http(s)/mailto/tel go to the OS", () => {
     expect(isInitialLoad("about:blank")).toBe(true);
     expect(isInitialLoad("https://evil.test")).toBe(false);
