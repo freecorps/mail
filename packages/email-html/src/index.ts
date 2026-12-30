@@ -6,8 +6,8 @@
 //    (no file access, every navigation cancelled, taps handed to the OS after `isExternalLink`).
 // 2. A Content-Security-Policy meta tag (first thing in <head>, before any email markup): no scripts, frames,
 //    objects, forms, fonts or media from the network; images only from `data:`, from the inline attachments the app
-//    resolved (cid: → signed attachment URL), and — only after "Load images" — from http(s). Remote CSS (`<link>`,
-//    `@import`, `url(...)`) falls under the same rules, so tracking pixels stay blocked.
+//    resolved (cid: → signed attachment URL), and — only after "Load images" — from http(s), CSS `url(...)` images
+//    included. Remote stylesheets (`<link>`, `@import`) never load, "Load images" or not.
 // 3. A string sanitizer that removes what CSP would block anyway (scripts, event handlers, frames, meta refresh,
 //    base, forms) and drops every URL attribute outside an allowlist, so nothing depends on CSP support alone.
 
@@ -121,7 +121,8 @@ export function isAnchorLink(url: string): boolean {
 }
 
 const REMOTE_IMG = /<img\b[^>]*\bsrc\s*=\s*["']?\s*(?:https?:)?\/\//i;
-const REMOTE_CSS = /url\(\s*["']?\s*(?:https?:)?\/\//i;
+// Not `@import url(...)`: a stylesheet never loads, so there is nothing to offer.
+const REMOTE_CSS = /url\((?<!@import\s*url\()\s*["']?\s*(?:https?:)?\/\//i;
 const REMOTE_BG = /\bbackground\s*=\s*["']?\s*(?:https?:)?\/\//i;
 
 /** Whether the message would load anything from the network if images were allowed (shows the "Load images" bar). */
@@ -143,13 +144,14 @@ function safeDecode(s: string): string {
   }
 }
 
+// Where a `cid:` loads something: an attribute the sanitizer lets it through in, or CSS url(). Not a match of the whole
+// tag: a `>` inside a quoted value (`alt="a > b"`) would end it early, and unclosed tags would cost quadratic time.
+const CID_REF = /((?:\b(?:src|srcset|lowsrc|dynsrc|background|poster)\s*=|url\()\s*(?:["']\s*)?)cid:([^"')\s>]+)/gi;
+
 /** `cid:` references → the resolved attachment URLs (unknown ones become about:blank, never fetched). */
 export function resolveCid(html: string, cid: Record<string, string>): string {
   const entries = new Map(Object.entries(cid).map(([id, url]) => [id.toLowerCase(), url]));
-  return html.replace(/<[^>]*>|url\(\s*["']?cid:[^)]*\)/gi, (tag) =>
-    tag.replace(/(["'(\s=])cid:([^"')\s>]+)/gi, (_m, pre: string, id: string) =>
-      pre + (entries.get(safeDecode(id).toLowerCase()) ?? entries.get(id.toLowerCase()) ?? "about:blank")),
-  );
+  return html.replace(CID_REF, (_m, pre: string, id: string) => pre + (entries.get(safeDecode(id).toLowerCase()) ?? entries.get(id.toLowerCase()) ?? "about:blank"));
 }
 
 export function contentSecurityPolicy(o: EmailDocumentOptions): string {
