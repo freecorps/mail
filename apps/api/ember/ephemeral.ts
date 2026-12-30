@@ -9,6 +9,7 @@
 // inbox closed sooner has its `expiresAt` moved and its address removed, in a transaction of its own, so access ends
 // whatever becomes of the deletion that follows. Mail that comes later is refused by the address's shape (`admit`), not
 // taken by the catch-all.
+import { MINUTE, RateLimiter } from "@freecorps/ember-rate-limit";
 import { v } from "@freecorps/ember-server";
 import { components, internalMutation, internalQuery, type DatabaseReader, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -122,6 +123,17 @@ export const message = internalQuery({
   },
 });
 
+/** MCP tool calls of one key: a wait is one call, so an agent at work stays far below. */
+const limiter = new RateLimiter(components.rateLimit, { mcp: { kind: "token bucket", rate: 120, period: MINUTE } });
+/** Counts one tool call: 0 when it may go on, else the ms to wait. */
+export const allowCall = internalMutation({
+  args: { key: v.string() },
+  handler: (ctx, a): number => {
+    const r = limiter.limit(ctx, "mcp", { key: a.key });
+    return r.ok ? 0 : r.retryAfter;
+  },
+});
+
 // ---------------------------------------------------------------------------------------------------- receiving
 
 /**
@@ -155,7 +167,8 @@ export function noteInbound(ctx: MutationCtx, e: { mailbox: string; messageId: s
   // Only mail that skipped `admit` gets here with the inbox full.
   if (box.received >= MAX_MESSAGES) close(ctx, box);
   else {
-    const from = e.from.name ? `${e.from.name} <${e.from.email}>` : e.from.email;
+    // The name is the sender's to choose: a long one must not push the address out.
+    const from = e.from.name ? `${e.from.name.slice(0, 60)} <${e.from.email}>` : e.from.email;
     ctx.db.insert("ephemeralMessages", { inbox: box._id, message: e.messageId, threadId: e.threadId, at: ctx.now, from: from.slice(0, 320), subject: e.subject.slice(0, 500), spam: e.status === "spam" });
     ctx.db.patch(box._id, { received: box.received + 1 });
     if (box.received + 1 - box.admitted >= MAX_UNCHECKED) close(ctx, box);

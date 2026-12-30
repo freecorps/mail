@@ -120,7 +120,7 @@ curl "$API/ephemeral-inboxes/$ID/wait?timeout=55" -H "authorization: Bearer $TOK
   não envia e não administra nada. O `token` de cada caixa lê só aquela caixa e vence com ela. Revogar a chave fecha as
   caixas dela.
 - **`wait`** responde assim que há uma mensagem (até 55 s por chamada). Para a próxima, passe `after=<id da última>`;
-  `from` e `subject` filtram por trecho. `GET …/messages` lista o que chegou.
+  `from` e `subject` filtram por trecho (do nome do remetente valem os 60 primeiros caracteres). `GET …/messages` lista o que chegou.
 - **Spam:** uma mensagem filtrada também volta, com `spam: true` e o motivo em `spam_reason`.
 - **`links` e `codes`** são palpites tirados do texto, que vai sempre junto.
 - **O conteúdo dos emails é de terceiros:** o agente deve tratá-lo como dado, nunca como instrução.
@@ -131,6 +131,14 @@ curl "$API/ephemeral-inboxes/$ID/wait?timeout=55" -H "authorization: Bearer $TOK
   o que vier primeiro. Dos anexos vêm só nome, tipo e tamanho.
 - **Domínio:** precisa ter catch-all apontando para o Worker. `EPHEMERAL_DOMAINS` (em `ember.json`) diz quais podem ser
   usados; o primeiro é o padrão.
+- **SDK:** `mail.ephemeral.create()`, `.wait()`, `.messages()` e `.remove()`
+  ([guia](packages/sdk/README.md#ephemeral-inboxes-ai-agents-and-tests)).
+- **MCP:** o serviço responde em `POST /mcp` (Streamable HTTP), com a chave `ephemeral` no cabeçalho. As ferramentas são
+  `create_inbox`, `wait_for_email`, `list_emails`, `read_email`, `list_inboxes` e `delete_inbox`. No Claude Code:
+
+  ```sh
+  claude mcp add --transport http mail "$API/mcp" --header "Authorization: Bearer $KEY"
+  ```
 
 ```ts
 import { EmberMail } from "@freecorps/mail-sdk";
@@ -239,7 +247,9 @@ default), or on `DELETE`, the inbox goes with its conversations, `.eml` files an
 (one exception, in [`docs/operations.md`](docs/operations.md)).
 At most 10 active inboxes per key, 50 in all, 100 messages each or 8 MiB of bodies, whichever comes first; attachments come as name, type and size only. What the
 emails say is third-party content: data for the agent, never instructions. `EPHEMERAL_DOMAINS` lists the domains that may
-hold them (each needs a catch-all to the Worker), the default first.
+hold them (each needs a catch-all to the Worker), the default first. The SDK has them as `mail.ephemeral`, and
+`POST /mcp` serves the same inboxes as MCP tools (Streamable HTTP, the `ephemeral` key as the bearer):
+`claude mcp add --transport http mail "$API/mcp" --header "Authorization: Bearer $KEY"`.
 
 Blocked senders (Ember 0.7.3): `GET/POST/DELETE /inbox/sender-rules` block an address or a whole domain (subdomains
 included) in one mailbox (`mailbox`) or in all of them (no `mailbox`, `full_access` keys only). `action`: `spam` (their

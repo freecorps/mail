@@ -8,6 +8,7 @@ import { createFunctionHandle, defineApp, v } from "@freecorps/ember-server";
 import { email } from "@freecorps/ember-email";
 import { pushComponent } from "@freecorps/ember-push";
 import { audit } from "@freecorps/ember-audit";
+import { rateLimit } from "@freecorps/ember-rate-limit";
 import { internal } from "./_generated/api";
 
 // Declared env (Ember 0.10): `ember deploy` stops when a required one is neither a Worker secret nor a var in ember.json
@@ -48,4 +49,6 @@ export default defineApp({
     },
   })
   // Audit rows are kept 90 days in the shard, then archived to the files bucket (R2) by the component's daily cron.
-  .use(audit, { config: { retainDays: 90 } });
+  .use(audit, { config: { retainDays: 90 } })
+  // The MCP server's calls per key (ember/ephemeral.ts).
+  .use(rateLimit);
