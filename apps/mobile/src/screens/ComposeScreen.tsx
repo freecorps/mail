@@ -32,8 +32,8 @@ import { createDraftSaver, draftHasContent, replyDraftArgs } from "../model/draf
 import { isPersonal } from "../model/threads";
 import { forwardedFiles, forwardSubject, forwardText, replyAllCc } from "../model/forward";
 import type { AttachmentArg } from "../lib/uploads";
-import { replaceFailure, sendReplacement, threadGone } from "../model/replace";
-import { keepUndoneCompose, takeUndoneCompose } from "../model/undone-compose";
+import { replaceFailure, sendFailure, sendReplacement, threadGone } from "../model/replace";
+import { keepUndoneCompose, sameDraft, takeUndoneCompose } from "../model/undone-compose";
 import { emberClient } from "../ember";
 import { newRequestId } from "../lib/request-id";
 import { useSendLater } from "../model/send";
@@ -81,6 +81,9 @@ type Init = {
   attachments?: AttachmentArg[];
 };
 
+/** What a send carries, as written. */
+type Written = { to: string[]; cc: string[]; bcc: string[]; subject: string; text: string; bodyHtml?: string; files: AttachmentArg[] };
+
 export function ComposeScreen() {
   const p = useLocalSearchParams<Params>();
   // "Desfazer" on a new message whose draft had no id yet: what it had, read once when the sheet opens.
@@ -105,10 +108,17 @@ export function ComposeScreen() {
   // it again, until the member has typed: then what they typed stays.
   const edited = useRef(false);
   const frozen = useRef<string | null>(null);
+  // A send that came back refused: whether its draft is still there to go on with.
+  const own = useRef<boolean | null>(null);
   // A note needs to know the thread's mailbox is not personal (no internal notes there).
   if (threadId && !detail && live.status !== "loading") return <EmptyState icon={Icons.error} title={t("thread.notFound")} />;
-  if ((threadId && !detail) || ((!undone || (undone.apart && threadId)) && !drafts && !waited) || (p.mode === "note" && !boxes)) return <Loading />;
-  const apart = !!(undone?.replaceEmailId || undone?.apart);
+  if ((threadId && !detail) || ((!undone || (undone.apart && threadId) || undone.refused) && !drafts && !waited) || (p.mode === "note" && !boxes)) return <Loading />;
+  // Decided once: from then on that draft follows what is typed here.
+  if (undone?.refused && own.current === null) {
+    const draft = drafts?.find((d) => (threadId ? d.kind === (p.forwardThread ? "forward" : "reply") : d._id === p.draftId));
+    own.current = !!draft && sameDraft(draft, undone, p.forwardMessage);
+  }
+  const apart = !!(undone?.replaceEmailId || undone?.apart || (undone?.refused && !own.current));
   const list = apart ? [] : drafts ?? [];
 
   let init: Init;
@@ -261,6 +271,8 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   // A recipients row with an address that is not valid (shown under that row).
   const [invalid, setInvalid] = useState<{ field: "to" | "cc" | "bcc"; message: string } | null>(null);
   const done = useRef(false);
+  // "Descartar" while a schedule was on its way: refused, it stays discarded.
+  const discarded = useRef(false);
   // Sent: the guard below comes off first (a render), then the sheet closes, or gives way to the message it became.
   const [leaving, setLeaving] = useState<boolean | { pathname: "/compose"; params: Record<string, string> }>(false);
   useEffect(() => {
@@ -324,7 +336,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     // would ask again.
     const leave = () => setLeaving(true);
     const discard = () => {
-      done.current = true;
+      done.current = discarded.current = true;
       void saver.discard();
       leave();
     };
@@ -367,20 +379,28 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   const goneNotice = (files: AttachmentArg[]) => t(ownFiles(files).length < files.length ? "compose.replaceGoneFiles" : "compose.replaceGone");
   // What stops a send with the composer open, or brings it back: an alert, since the app's notices show under the sheet.
   const notSent = (why: string) => Alert.alert(t("compose.notSent"), why);
+  const failed = (e: unknown) => {
+    const why = sendFailure(e);
+    Alert.alert(t(why.title), t(why.body));
+  };
+  const latest = useRef<Written>(null!);
+  latest.current = { ...rich, to: toNow, cc: ccNow, bcc: bccNow, subject, text: body, files: uploads.attachments };
   // Its conversation was deleted, and the draft with it: the text goes on as a new message to the same people. A
   // scheduled forward lives in a conversation of its own and is still pending: the new message goes on replacing it, and
   // takes over the files of the deleted message, which the pending one carries too.
-  const orphan = (e: unknown, o: { to: string[]; cc: string[]; bcc: string[]; text: string; files: AttachmentArg[] }) => {
+  const orphan = (e: unknown, tapped: Written) => {
     if (kind === "compose" || !threadGone(e)) return false;
+    // Still open while it was being scheduled: with what was typed since.
+    const o = done.current ? tapped : latest.current;
     const pending = kind === "forward" && replaces;
     const taken = pending ? forwarded.map((a) => ({ file: a.file, filename: a.filename, contentType: a.contentType })) : [];
     const kept = pending ? [...taken, ...o.files] : ownFiles(o.files);
     notSent(t(kept.length < o.files.length || (!pending && forwarded.length) ? "compose.threadGoneFiles" : "compose.threadGone"));
     const restore = keepUndoneCompose({
-      ...rich,
+      ...(o.bodyHtml ? { bodyHtml: o.bodyHtml } : {}),
       ...(pending ? { replaceEmailId: replaces, replaceFiles: [...originals, ...taken.map((a) => a.file)], ...(init.replaceAt !== undefined ? { replaceAt: init.replaceAt } : {}) } : { apart: true }),
       signature: withSignature, mailbox: from ?? "",
-      to: isReply ? (thread ? [thread.contact] : []) : o.to, cc: o.cc, bcc: o.bcc, subject: subject.trim(), text: o.text, attachments: kept,
+      to: isReply ? (thread ? [thread.contact] : []) : o.to, cc: o.cc, bcc: o.bcc, subject: o.subject.trim(), text: o.text, attachments: kept,
     });
     const next = { pathname: "/compose" as const, params: { ...(from ? { mailbox: from } : {}), restore } };
     if (done.current) router.push(next);
@@ -418,7 +438,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     const bcc = bccNow;
     const text = bodyHtml ? body : body.trim();
     const files = uploads.attachments;
-    const sent = { to, cc, bcc, text, files };
+    const sent = { ...rich, to, cc, bcc, subject, text, files };
     // With no draft behind it, it would wait in the queue with the composer closed: refused later, the text is lost.
     if (!drafted && !connected) return notSent(t(replaces ? "compose.replaceOffline" : "common.offline"));
     if (later || (replaces && !canUndoReplace({ originalAt: init.replaceAt, now: Date.now(), delayMs: undoDelay * 1000 }))) return schedule(sendAt ?? 0, sent);
@@ -439,9 +459,10 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     const draftId = () => saver.id() ?? undefined;
     // An edited scheduled message has no draft: "Desfazer" brings it back from memory, still replacing the original
     // (`gone`: the original is no longer there to replace).
-    const restored = (gone = false) =>
+    const restored = (gone = false, refused = false) =>
       keepUndoneCompose({
         ...rich,
+        ...(refused ? { refused } : {}),
         ...(gone || (!replaces && !drafted) ? { apart: true } : {}),
         ...(replaces && !gone ? { replaceEmailId: replaces, replaceFiles: originals, ...(init.replaceAt !== undefined ? { replaceAt: init.replaceAt } : {}) } : {}),
         ...(isReply && init.threadId ? { threadId: init.threadId } : {}),
@@ -461,15 +482,15 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       // From memory, over its draft if there is one: a draft first saved offline goes away with the send.
       if (!replaces) return void run().catch((e) => {
         if (orphan(e, sent) || replaceFailure(e) === "dropped") return;
-        notSent(t("compose.sendFailed"));
-        router.push({ pathname: "/compose", params: { ...params, restore: restored() } });
+        failed(e);
+        router.push({ pathname: "/compose", params: { ...params, restore: restored(false, true) } });
       });
       void sendReplacement({
         connected: () => emberClient.connectionState().connected,
         send: run,
         offline: () => (notSent(t("compose.replaceOffline")), open(params)),
         gone: () => (notSent(goneNotice(files)), open(params, true)),
-        failed: (e) => orphan(e, sent) || (notSent(t("compose.sendFailed")), open(params)),
+        failed: (e) => orphan(e, sent) || (failed(e), open(params)),
       });
     };
     if (note && init.threadId) {
@@ -529,7 +550,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
    * composer stays open ("Agendando…"), and a refusal keeps the text and the draft. Offline it is queued: the sheet
    * closes saying it will be scheduled when the connection is back, and how it ended is said when it reaches the server.
    */
-  const schedule = (sendAt: number, o: { to: string[]; cc: string[]; bcc: string[]; text: string; files: AttachmentArg[] }) => {
+  const schedule = (sendAt: number, o: Written) => {
     if (scheduling) return;
     setScheduling(true);
     saver.pause();
@@ -592,7 +613,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
         notify(sendAt <= Date.now() ? t("compose.sent") : t("compose.scheduledAt", { when }));
       },
       failed: (e, prepared) => {
-        if (orphan(e, o)) return;
+        if (discarded.current || orphan(e, o)) return;
         const gone = !!replaces && !done.current && replaceFailure(e) === "gone";
         if (!gone) refused(e);
         // Still open (online): the text stays, and editing goes on saving that same draft.

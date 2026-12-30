@@ -20,6 +20,7 @@ import { outbox } from "../model/outbox";
 import { undoStore } from "../model/undo";
 import { useLanguagePref } from "../prefs";
 import { DeviceLockProvider } from "../device-lock";
+import { ReturnedSends } from "../returned-sends";
 import { SessionProvider, useSession } from "../session";
 import { useColors, useHeaderColors, useListStackOptions } from "../theme";
 import { clearWidgets } from "../widgets";
@@ -118,6 +119,7 @@ function RootStack() {
       </Stack>
       {/* "Desfazer" after an archive floats over whichever list is showing (also after archiving from a conversation). */}
       {phase === "member" ? <UndoBanner reduced={reduced} /> : null}
+      {phase === "member" ? <ReturnedSends /> : null}
     </>
   );
 }

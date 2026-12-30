@@ -29,5 +29,14 @@ export async function sendReplacement(o: { connected(): boolean; send(): Promise
   }
 }
 
+export interface FailureNotice {
+  title: "compose.notSent" | "compose.unsure";
+  body: "compose.sendFailed" | "compose.unsureBody" | "compose.replaceGone" | "compose.replaceGoneFiles" | "compose.threadGone" | "compose.threadGoneFiles";
+}
+
+/** What to say of a send that failed for no known reason. Its answer may be what was lost: then it may have gone out. */
+export const sendFailure = (e: unknown): FailureNotice =>
+  (e as { outcome?: unknown } | null)?.outcome === "unknown" ? { title: "compose.unsure", body: "compose.unsureBody" } : { title: "compose.notSent", body: "compose.sendFailed" };
+
 /** The conversation a send answers, or forwards from, was deleted (its draft too): the text has to go on as a new message. */
 export const threadGone = (e: unknown): boolean => /thread not found/i.test(e instanceof Error ? e.message : String(e ?? ""));

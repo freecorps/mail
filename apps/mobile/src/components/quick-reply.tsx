@@ -20,7 +20,7 @@ import { editableFormat, formattedBody, fillSavedReply } from "@freecorps/mail-e
 import { keepUndoneCompose } from "../model/undone-compose";
 import { replyVars, draftReplyMode, quoteHeader, quotedMessage, replyState, replySubject, type ReplyMode } from "../model/compose";
 import { createDraftSaver, replyDraftArgs } from "../model/draft-saver";
-import { replaceFailure, threadGone } from "../model/replace";
+import { replaceFailure, sendFailure, threadGone } from "../model/replace";
 import { newRequestId } from "../lib/request-id";
 import { useSendLater } from "../model/send";
 import { corner, hairline, inputAccent, radius, spacing, type, useColors } from "../theme";
@@ -274,8 +274,9 @@ export function QuickReply({
           void reply(draftId).catch((e) => {
             if (orphan(e) || replaceFailure(e) === "dropped") return;
             // Refused, with the bar closed: the text comes back in the full composer.
-            Alert.alert(t("compose.notSent"), t("compose.sendFailed"));
-            const restore = keepUndoneCompose({ ...rich(body), mailbox: thread.mailbox, threadId, to: [], cc: sentCc, bcc: sentBcc, subject: thread.subject, text: body, attachments: files });
+            const why = sendFailure(e);
+            Alert.alert(t(why.title), t(why.body));
+            const restore = keepUndoneCompose({ ...rich(body), refused: true, mailbox: thread.mailbox, threadId, to: [], cc: sentCc, bcc: sentBcc, subject: thread.subject, text: body, attachments: files });
             router.push({ pathname: "/compose", params: { threadId, mode, restore } });
           });
           saver.sent(draftId);

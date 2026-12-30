@@ -20,6 +20,8 @@ const at = vi.hoisted(() => ({
   drafts: [] as unknown[] | undefined,
   saveDraft: vi.fn(async (_: Record<string, unknown>) => ({ id: "d1" })),
   send: undefined as (() => void) | false | undefined,
+  /** Closing with something written. */
+  closing: undefined as (() => void) | undefined,
   /** A time of "Enviar mais tarde". */
   later: undefined as (() => void) | undefined,
   /** The delay ran out / "Desfazer". */
@@ -43,7 +45,7 @@ vi.mock("expo-router", () => {
     Stack: Object.assign(nothing, { Screen: nothing, Title: nothing, Toolbar }),
     useIsFocused: () => true,
     useLocalSearchParams: () => at.params,
-    usePreventRemove: () => {},
+    usePreventRemove: (_: boolean, closing: () => void) => void (at.closing = closing),
   };
 });
 vi.mock("../src/api", () => ({ api: { inbox: new Proxy({}, { get: (_, name) => name }) } }));
@@ -405,13 +407,82 @@ describe("the conversation was deleted before a scheduled reply got there", () =
     expect(at.push).toHaveBeenCalledTimes(1);
     at.params = at.push.mock.calls[0]![0].params;
     expect(at.params).toMatchObject({ threadId: "t1" });
-    // The draft may be gone by then (first saved offline, it goes away with the send).
-    at.drafts = [];
     cleanup();
     render(<ComposeScreen />);
     await tapSend();
     await delayEnds();
+    // The same draft goes with it, so no copy stays behind.
+    expect(at.reply).toHaveBeenCalledTimes(2);
+    expect(at.reply.mock.lastCall![0]).toMatchObject({ draftId: "d1" });
     expect(at.reply.mock.lastCall![0]).toMatchObject({ threadId: "t1", text: "Até amanhã", cc: ["rui@user.test"], attachments: [mine] });
+  });
+
+  /** Sent from the composer and refused: the composer that comes back, over these drafts. */
+  const refused = async (first: unknown, now: unknown[], error = refusal("too many"), from = "the composer") => {
+    at.drafts = [first];
+    at.reply.mockRejectedValueOnce(error);
+    at.forward.mockReset().mockResolvedValue({ emailId: "e2" }).mockRejectedValueOnce(error);
+    if (from === "the bar") bar();
+    else render(<ComposeScreen />);
+    await tapSend();
+    await delayEnds();
+    at.params = at.push.mock.calls[0]![0].params;
+    at.drafts = now;
+    cleanup();
+    await autosaved(() => render(<ComposeScreen />));
+  };
+
+  it("refused with its draft gone (first saved offline, it went away with the send): saved again as it opens", async () => {
+    at.params = { threadId: "t1" };
+    await refused(written, []);
+    expect(at.saveDraft).toHaveBeenCalledTimes(1);
+    expect(at.saveDraft.mock.calls[0]![0]).toMatchObject({ kind: "reply", threadId: "t1", text: "Até amanhã", cc: ["rui@user.test"], attachments: [mine] });
+  });
+
+  it.each(["the bar", "the composer"])("refused, sent from %s, with another reply started since: that draft is neither written over nor sent", async (from) => {
+    at.params = { threadId: "t1" };
+    await refused(written, [{ ...written, text: "Outra resposta" }], undefined, from);
+    expect(at.saveDraft).not.toHaveBeenCalled();
+    await tapSend();
+    await delayEnds();
+    expect(at.reply).toHaveBeenCalledTimes(2);
+    expect(at.reply.mock.lastCall![0]).toMatchObject({ text: "Até amanhã" });
+    expect(at.reply.mock.lastCall![0]).not.toHaveProperty("draftId");
+  });
+
+  it("a refused forward never becomes the one started since", async () => {
+    at.params = { forwardThread: "t1", forwardMessage: "m1" };
+    const draft = { ...written, kind: "forward", messageId: "m1", to: ["leo@user.test"], subject: "Fwd: Oi" };
+    await refused(draft, [{ ...draft, messageId: "m2", to: ["eva@user.test"], text: "Outro" }]);
+    expect(at.saveDraft).not.toHaveBeenCalled();
+    await tapSend();
+    await delayEnds();
+    expect(at.forward).toHaveBeenCalledTimes(2);
+    expect(at.forward.mock.lastCall![0]).toMatchObject({ messageId: "m1", to: ["leo@user.test"], text: "Até amanhã" });
+    expect(at.forward.mock.lastCall![0]).not.toHaveProperty("draftId");
+  });
+
+  it("no answer: it may have gone out, and the notice says so", async () => {
+    at.params = { threadId: "t1" };
+    await refused(written, [written], Object.assign(refusal("signed out"), { outcome: "unknown" }));
+    expect(at.alert).toHaveBeenCalledWith("compose.unsure", "compose.unsureBody");
+  });
+
+  it("discarded while it was being scheduled: refused, it stays discarded", async () => {
+    at.drafts = [written];
+    at.params = { threadId: "t1" };
+    const answers = queued();
+    at.connected = true;
+    render(<ComposeScreen />);
+    await act(async () => at.later!());
+    act(() => at.closing!());
+    const discard = (at.alert.mock.lastCall![2] as Array<{ text: string; onPress(): void }>).find((b) => b.text === "compose.discard")!;
+    await act(async () => discard.onPress());
+    at.alert.mockClear();
+    await answers();
+    expect(at.alert).not.toHaveBeenCalled();
+    expect(at.push).not.toHaveBeenCalled();
+    expect(at.replace).not.toHaveBeenCalled();
   });
 
   it("another refusal of a new message: it comes back over its draft", async () => {
@@ -424,10 +495,12 @@ describe("the conversation was deleted before a scheduled reply got there", () =
     expect(back()).toMatchObject({ to: ["ana@user.test"], text: "Corrigido" });
   });
 
-  it("signed out: nothing sent from the bar comes back", async () => {
+  it.each(["the bar", "the composer"])("signed out: nothing sent from %s comes back", async (from) => {
     at.drafts = [written];
+    at.params = { threadId: "t1" };
     at.reply.mockRejectedValueOnce(refusal("dropped", "discarded"));
-    bar();
+    if (from === "the bar") bar();
+    else render(<ComposeScreen />);
     await tapSend();
     await delayEnds();
     expect(at.push).not.toHaveBeenCalled();

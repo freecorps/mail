@@ -10,7 +10,8 @@ import type { ConnectivityEvent, EmberClient } from "@freecorps/ember-react-nati
 import { EmberProvider } from "@freecorps/ember-react-native";
 import { afterEach, describe, expect, it } from "vitest";
 import { api, type Message } from "../src/api";
-import { createMailClient } from "../src/client";
+import { createMailClient, type MailClientOptions } from "../src/client";
+import { returnedSend, type ReturnedSend } from "../src/model/returned";
 import { useThreadList } from "../src/model/threads";
 import { setReplicaUser } from "../src/offline/replica";
 import { useThread } from "../src/model/thread";
@@ -22,7 +23,7 @@ afterEach(() => {
   for (const c of cleanups.splice(0)) c();
 });
 
-function makeClient(srv: ReturnType<typeof mailServer>, db: ReturnType<typeof tempDir>, online: boolean) {
+function makeClient(srv: ReturnType<typeof mailServer>, db: ReturnType<typeof tempDir>, online: boolean, more: Partial<MailClientOptions> = {}) {
   let emit: (e: ConnectivityEvent) => void = () => {};
   let isOnline = online;
   const client = createMailClient({
@@ -34,6 +35,7 @@ function makeClient(srv: ReturnType<typeof mailServer>, db: ReturnType<typeof te
     backoff: { initialMs: 5, maxMs: 20 },
     connectivity: { isOnline: () => isOnline, subscribe: (e) => ((emit = e), () => {}) },
     openDatabaseSync: db.open,
+    ...more,
   });
   cleanups.push(() => client.close());
   return {
@@ -132,6 +134,31 @@ describe("offline inbox (expo-sqlite + FTS5, real mail service)", () => {
     const server = srv.q("inbox:thread", { threadId: a.threadId }, "agent-1");
     expect(server.messages.map((m: Message) => m.direction)).toEqual(["inbound", "outbound"]);
     expect(server.thread.status).toBe("waiting");
+  });
+
+  it("a reply queued offline, refused after a restart: its text comes back from the queue", async () => {
+    const srv = mailServer();
+    srv.seed();
+    const { threadId } = srv.inbound({ from: "ana@user.test", subject: "Fatura", text: "Oi" });
+    const db = tempDir();
+    cleanups.push(db.cleanup);
+    const c0 = makeClient(srv, db, true);
+    await c0.client.query(api.inbox.thread, { threadId });
+    await c0.client.flushStorage();
+    c0.client.close();
+    const c1 = makeClient(srv, db, false);
+    void c1.client.mutation(api.inbox.reply, { threadId, text: "Até amanhã", cc: ["rui@user.test"], sendAt: Date.now() + 3_600_000 }).catch(() => {});
+    await c1.client.flushStorage();
+    c1.client.close();
+
+    // Meanwhile a colleague deletes the conversation.
+    srv.m("@email/lib:deleteThread", { threadId });
+    const back: Array<ReturnedSend | null> = [];
+    const c2 = makeClient(srv, db, false, { onRestoredMutationResult: (m, r) => void (r.ok || back.push(returnedSend(m.fn, m.args, r.error))) });
+    c2.goOnline();
+    await waitFor(() => expect(back).toHaveLength(1));
+    expect(back[0]).toMatchObject({ notice: { body: "compose.threadGone" }, params: {}, compose: { refused: true, text: "Até amanhã", cc: ["rui@user.test"] } });
+    expect(back[0]!.params).toEqual({});
   });
 
   it("views offline: the cross-mailbox lists come from the replica, assigned to the signed-in member", async () => {
