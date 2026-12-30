@@ -19,6 +19,7 @@ import { KeyCommandsRoot } from "../keys";
 import { outbox } from "../model/outbox";
 import { undoStore } from "../model/undo";
 import { useLanguagePref } from "../prefs";
+import { DeviceLockProvider } from "../device-lock";
 import { SessionProvider, useSession } from "../session";
 import { useColors, useHeaderColors, useListStackOptions } from "../theme";
 import { clearWidgets } from "../widgets";
@@ -33,13 +34,15 @@ export default function RootLayout() {
       <KeyboardProvider>
         <ThemeProvider value={theme}>
           <I18nProvider locale={lang.locale} clock24={lang.clock24}>
-            <KeyCommandsRoot>
-              <EmberProvider client={emberClient}>
-                <SessionProvider lang={lang}>
-                  <RootStack />
-                </SessionProvider>
-              </EmberProvider>
-            </KeyCommandsRoot>
+            <EmberProvider client={emberClient}>
+              <SessionProvider lang={lang}>
+                <DeviceLockProvider>
+                  <KeyCommandsRoot>
+                    <RootStack />
+                  </KeyCommandsRoot>
+                </DeviceLockProvider>
+              </SessionProvider>
+            </EmberProvider>
           </I18nProvider>
           <StatusBar style="auto" />
         </ThemeProvider>

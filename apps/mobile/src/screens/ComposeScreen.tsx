@@ -19,6 +19,7 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { api, type Draft, type DraftKind, type Mailbox, type Message, type SaveDraftArgs, type Thread } from "../api";
 import { Icons, useMaterialSource, useToolbarIcon } from "../components/icons";
 import { TokenField } from "../components/token-field";
+import { AttachmentMenu } from "../components/AttachmentMenu";
 import { UploadStrip } from "../components/Uploads";
 import { IconButton, Loading, MenuButton, Separator, ThemedText } from "../components/ui";
 import { useI18n } from "../i18n";
@@ -641,9 +642,9 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
             {t("forward.files", { list: init.files.join(", ") })}
           </ThemedText>
         ) : null}
-        {note ? null : <UploadStrip items={uploads.items} onRemove={(id) => (uploads.remove(id), touch())} />}
+        {note ? null : <UploadStrip items={uploads.items} onRetry={uploads.retry} onRemove={(id) => (uploads.remove(id), touch())} />}
         <View style={styles.actions}>
-          {note ? null : <IconButton variant="plain" icon={Icons.attach} label={t("attach.add")} onPress={() => (touch(), void uploads.add().catch(() => {}))} />}
+          {note ? null : <AttachmentMenu add={uploads.add} onEdit={touch} />}
           <MenuButton label={t("compose.savedReplies")} icon={Icons.note} items={savedItems} />
         </View>
         {note ? null : (

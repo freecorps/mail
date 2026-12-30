@@ -69,7 +69,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         },
       },
     },
-    en: { CFBundleDisplayName: "Ember Mail" },
+    en: {
+      CFBundleDisplayName: "Ember Mail",
+      // The permission prompts are in Portuguese in Info.plist (the plugins below); these are their English.
+      ios: {
+        NSFaceIDUsageDescription: "Use Face ID to unlock your messages.",
+        NSPhotoLibraryUsageDescription: "Choose photos to attach to a message.",
+        NSCameraUsageDescription: "Take photos to attach to a message.",
+      },
+    },
   },
   plugins: [
     // First, so its Xcode mod runs after every other plugin's (mods run in reverse order): separates the push and
@@ -77,6 +85,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     "./plugins/extension-plists.js",
     "expo-router",
     "expo-secure-store",
+    ["expo-local-authentication", { faceIDPermission: "Use o Face ID para desbloquear suas mensagens." }],
+    ["expo-image-picker", {
+      photosPermission: "Escolha fotos para anexar à mensagem.",
+      cameraPermission: "Tire fotos para anexar à mensagem.",
+      microphonePermission: false,
+    }],
     ["expo-notifications", { defaultChannel: "mail" }],
     ["expo-sqlite", { enableFTS: true }],
     "expo-localization",

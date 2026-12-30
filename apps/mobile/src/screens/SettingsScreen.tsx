@@ -13,6 +13,7 @@ import { useI18n } from "../i18n";
 import type { SwipeKind } from "../model/list-actions";
 import { UNDO_SEND_DELAYS, type UndoSendDelay } from "../model/outbox";
 import { blockImagesFrom, useImageSenders, setListPrefs, setUndoSendDelay, useListPrefs, useUndoSendDelay, type LanguagePref } from "../prefs";
+import { useDeviceLock } from "../device-lock";
 import { useSession } from "../session";
 import { useColors } from "../theme";
 
@@ -21,6 +22,7 @@ export function SettingsScreen() {
   const { t } = useI18n();
   const c = useConnectionState();
   const session = useSession();
+  const lock = useDeviceLock();
   const user = session.auth.user;
   const push = session.push;
   const pushText = !push
@@ -86,6 +88,7 @@ export function SettingsScreen() {
     <BrandHost style={{ flex: 1 }}>
       <FieldGroup>
         <FieldGroup.Section title={t("settings.account")}>
+          <Switch label={t("lock.enable")} value={lock.enabled} onValueChange={lock.change} />
           <ListItem leading={<NativeIcon icon={Icons.account} color={colors.tint} />} supportingText={user?.name ? user.email : undefined}>
             <Text>{user?.name ?? user?.email ?? "—"}</Text>
           </ListItem>

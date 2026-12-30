@@ -8,7 +8,7 @@ import type { Upload } from "../lib/uploads";
 import { corner, hairline, radius, spacing, useColors } from "../theme";
 import { Icons, Symbol } from "./icons";
 import { ThemedText } from "./themed-text";
-import { NativeIcon } from "./ui";
+import { NativeButton, NativeIcon } from "./ui";
 
 function useStatus() {
   const { t, locale } = useI18n();
@@ -21,7 +21,7 @@ function useStatus() {
 }
 
 /** Rows above the reply input. */
-export function UploadStrip({ items, onRemove }: { items: Upload[]; onRemove(id: string): void }) {
+export function UploadStrip({ items, onRemove, onRetry }: { items: Upload[]; onRetry(id: string): void; onRemove(id: string): void }) {
   const c = useColors();
   const { t } = useI18n();
   const status = useStatus();
@@ -29,7 +29,8 @@ export function UploadStrip({ items, onRemove }: { items: Upload[]; onRemove(id:
   return (
     <View style={styles.strip}>
       {items.map((u) => (
-        <Pressable key={u.id} onPress={() => onRemove(u.id)} accessibilityRole="button" accessibilityLabel={t("attach.remove", { name: u.name })} style={[styles.row, { backgroundColor: c.groupedBackground, borderColor: c.separator }]}>
+        <View key={u.id}>
+        <Pressable onPress={() => onRemove(u.id)} accessibilityRole="button" accessibilityLabel={t("attach.remove", { name: u.name })} style={[styles.row, { backgroundColor: c.groupedBackground, borderColor: c.separator }]}>
           <Symbol icon={u.status === "failed" ? Icons.error : Icons.attach} size={16} color={u.status === "failed" ? c.danger : c.secondaryLabel} />
           <View style={{ flex: 1 }}>
             <ThemedText variant="subheadline" numberOfLines={1}>
@@ -41,6 +42,8 @@ export function UploadStrip({ items, onRemove }: { items: Upload[]; onRemove(id:
           </View>
           <Symbol icon={Icons.close} size={14} color={c.secondaryLabel} />
         </Pressable>
+        {u.status === "failed" ? <NativeButton label={t("common.retry")} onPress={() => onRetry(u.id)} /> : null}
+        </View>
       ))}
     </View>
   );

@@ -58,6 +58,21 @@ describe("useUploads", () => {
     expect(canSchedule(result.current.items)).toEqual({ ok: false, reason: "links", total: big });
   });
 
+  it("retries the original file once without a second picker or duplicate row", async () => {
+    const upload = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue("stored");
+    const pick = vi.fn(async () => [{ uri: "file:///x", name: "x.png", mimeType: "image/png", size: 9 }]);
+    const { result } = renderHook(() => useUploads(upload, pick));
+    await act(() => result.current.add());
+    const id = result.current.items[0]!.id;
+    expect(result.current.failed).toBe(true);
+    await act(async () => { result.current.retry(id); result.current.retry(id); });
+    expect(pick).toHaveBeenCalledTimes(1);
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload.mock.calls[1]![0].uri).toBe("file:///x");
+    expect(result.current.items).toHaveLength(1);
+    expect(result.current.attachments).toEqual([{ file: "stored", filename: "x.png", contentType: "image/png", size: 9 }]);
+  });
+
   it("a failed upload blocks sending until removed; removing an upload in flight aborts it", async () => {
     const runs: Array<{ done: ReturnType<typeof deferred<string>>; signal: AbortSignal }> = [];
     const uploadOne = vi.fn((o: any) => {
