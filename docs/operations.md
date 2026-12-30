@@ -218,6 +218,12 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
     repositório), conferida antes contra o Worker no ar (var, binding `API`, data de compatibilidade iguais).
   - `ember-dashboard` republicado com o CLI 0.11.0 (`ember dashboard deploy`), que ligou também `ember-prunae-prod`
     (sem token admin: só métricas dela).
+- **Deploy de 2026-12-30** (#105: caixas silenciosas e o `e2e` que não notifica ninguém; Ember 0.12.3, sem mudança).
+  - Ensaio com `ember deploy --preflight --env prod`: `global:main` aceitaria, 1 passo (a tabela `quietMailboxes`). Num
+    checkout sem deploy anterior, o comando pede `--url https://<url do serviço>` e `CLOUDFLARE_ACCOUNT_ID`.
+  - `ops deploy` do `main`: 20 s, shard pronto no schema novo, sem `migrationError`. Inventário antes e depois: só
+    adição. O `e2e` novo criou `teste-a@` e `teste-b@` já silenciosas e passou: entregas em 2–3 s, SPF, DKIM e DMARC
+    `pass`, respostas nas threads certas, conversas apagadas no fim.
 - **Ember 0.11.0** (do 0.10.0). Se partir do 0.9.0, valem também os passos do 0.10.0 acima.
   - O Worker pode responder a `/api/auth/token` e `/api/auth/get-session` com uma autorização temporária
     vinculada à sessão (grant). A web a recebe num cookie HttpOnly e o app a mantém em memória.
