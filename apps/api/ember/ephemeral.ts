@@ -125,9 +125,13 @@ export const message = internalQuery({
 // ---------------------------------------------------------------------------------------------------- receiving
 
 /**
- * Before a message of `bytes` to an ephemeral address is stored (ember/spam.ts): whether it is taken, and if so it is
- * counted. Not when the inbox is gone, expired or full. `key`: the hash of its Message-ID. Sent again, because it was
- * not stored or by mistake, it is not counted again: `admitted` must not run ahead of what is stored (MAX_UNCHECKED).
+ * Before a message of `bytes` to an ephemeral address is stored (ember/spam.ts): whether it is taken. Not when the inbox
+ * is gone, expired or full.
+ *
+ * One that is taken is counted, once: `key` is the hash of its Message-ID, and the same one sent again adds only the
+ * bytes it has over the first. Never fewer: the component keeps the first it stored and drops the rest, so taking bytes
+ * off would let an inbox hold more than MAX_STORED_BYTES. What is counted and then not stored lets as many more messages
+ * skip this check before the inbox closes (MAX_UNCHECKED).
  */
 export const admit = internalMutation({
   args: { mailbox: v.string(), bytes: v.number(), key: v.optional(v.string()) },

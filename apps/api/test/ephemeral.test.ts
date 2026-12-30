@@ -324,6 +324,17 @@ describe("ephemeral inboxes", () => {
     for (const b of [again, burst]) expect(await until(() => left(b), (x) => !x.row)).toEqual(GONE);
   });
 
+  it("a message sent again with more in it counts what it adds: small ones first do not get around the size limit", async () => {
+    const box = await create();
+    const big = { text: "word ".repeat(19_800), html: `<p>${"word ".repeat(38_000)}</p>` };
+    for (let i = 0; i < 20; i++) expect(await deliver(box.address, { id: `grows-${i}` })).toBeNull();
+    let taken = 0;
+    while (taken < 20 && (await deliver(box.address, { id: `grows-${taken}`, ...big })) === null) taken++;
+    expect(taken).toBeGreaterThan(10);
+    expect(taken).toBeLessThan(20);
+    await http("DELETE", `/ephemeral-inboxes/${box.id}`, agent);
+  });
+
   it("the deletion goes in steps: more than one transaction may read, in many conversations", async () => {
     const box = await create();
     // As if a hundred had been let in: that much mail can skip the check before the inbox closes.
