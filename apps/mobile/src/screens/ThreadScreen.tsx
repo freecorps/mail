@@ -374,6 +374,8 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
       bcc: (m.bcc ?? []).map(addr),
       subject: m.subject,
       text: plan.text,
+      // Its formatting, while the text is the one that HTML was written with.
+      ...(m.html && plan.text === m.text ? { bodyHtml: m.html } : {}),
       attachments: plan.as === "reply" ? files : plan.attachments,
     });
     if (plan.as === "reply") router.push({ pathname: "/compose", params: { threadId, mode: m.cc.length ? "all" : "reply", restore } });
