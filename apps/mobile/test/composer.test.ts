@@ -415,6 +415,39 @@ describe("draft autosave", () => {
       }
     });
 
+    it("from a reply to a note in the same bar, closed while it waits: a reply written after it does not replace it", async () => {
+      const { composer, answer, saved } = open();
+      const s = composer();
+      s.update(args("Resposta"));
+      void s.flush();
+      s.sent();
+      s.update({ ...args("Nota"), kind: "note" });
+      void s.close();
+      const next = composer();
+      next.update(args("Outra resposta"));
+      void next.flush();
+      await answer();
+      expect(saved()).toEqual(["Resposta", "Outra resposta", "Nota"]);
+    });
+
+    it("sent before its row had an id, with the next one already in it: that one stays", async () => {
+      const { composer, answer, remove } = open();
+      const bar = composer();
+      bar.update(args("Primeira"));
+      void bar.flush();
+      const sheet = composer();
+      sheet.adopt("optimistic:m1", args(""));
+      sheet.pause();
+      const next = composer();
+      next.adopt("optimistic:m1", args(""));
+      next.update(args("Segunda"));
+      void next.flush();
+      sheet.sent(sheet.id());
+      await answer();
+      await answer();
+      expect(remove).not.toHaveBeenCalled();
+    });
+
     it("sent as it was opened, with the next one already over it: it does not take that one along", () => {
       const { composer } = open();
       const s = composer();

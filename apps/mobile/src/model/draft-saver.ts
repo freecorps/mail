@@ -111,7 +111,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
     const t = temp;
     temp = null;
     if (t && !o.sent) void removeQuietly(t.id);
-    const save = t?.key ? lastSaves.get(t.key) : undefined;
+    const save = t?.key && !overtaken() ? lastSaves.get(t.key) : undefined;
     return { drop: () => void (save ? save.id.then((x) => (x && lastSaves.get(t!.key!)?.by === save.by ? removeQuietly(x) : undefined)) : undefined) };
   };
 
@@ -197,6 +197,8 @@ export function createDraftSaver(o: DraftSaverOptions) {
     update(args: SaveDraftArgs) {
       if (closed) return;
       left = null;
+      // (The bar goes from a reply to a note: another draft.)
+      place = keyOf(args);
       pending = args;
       stopTimer();
       timer = set(() => {
