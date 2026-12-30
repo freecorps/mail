@@ -386,6 +386,15 @@ function dropDraft(store: Store, ref: DraftRef) {
   }
 }
 
+/** Removes the temporary row of a message sent before its draft's first save was answered. */
+function dropUnsaved(store: Store, kind: Draft["kind"], a: { threadId?: string; mailbox?: string; text: string }) {
+  const same = (d: Draft) =>
+    isOptimisticId(d._id) && d.kind === kind && d.text.trim() === a.text.trim() && (kind === "compose" ? d.mailbox === a.mailbox : d.threadId === a.threadId);
+  for (const { args, value } of store.getAllQueries<any>("inbox:drafts") as DraftLists) {
+    if (value?.some(same)) store.setQuery<any>("inbox:drafts", args, value.filter((d) => !same(d)));
+  }
+}
+
 /** Puts a saved draft into the cached `inbox:drafts` answers it belongs to (the server's upsert rules), newest first. */
 function saveDraftLocally(store: Store, a: SaveDraftArgs, at: number, mid: string) {
   const cached = store.getAllQueries<any>("inbox:drafts") as DraftLists;
@@ -587,12 +596,14 @@ export function inboxOptimisticUpdates(now: () => number = Date.now): InboxUpdat
     if (p) store.setQuery<any>("inbox:notifications", {}, nextNotificationPrefs(p, a));
   };
   // A send with `draftId` deletes that draft (on the server in the same transaction; here at once, with the row of its
-  // first save if that still shows under a temporary id).
+  // first save if that still shows under a temporary id). Without one, its first save has no answer yet: that row goes,
+  // unless the next message is already in it.
   const sentKind = { "inbox:reply": "reply", "inbox:note": "note", "inbox:compose": "compose", "inbox:forward": "forward" } as const;
   for (const name of Object.keys(sentKind) as Array<keyof typeof sentKind>) {
     const base = updates[name]!;
-    updates[name] = (store, args: { draftId?: string; threadId?: string; mailbox?: string }, rec) => {
+    updates[name] = (store, args: { draftId?: string; threadId?: string; mailbox?: string; text: string }, rec) => {
       base(store, args, rec);
+      if (!args.draftId) dropUnsaved(store, sentKind[name], args);
       if (args.draftId) dropDraft(store, { id: args.draftId, kind: sentKind[name], threadId: args.threadId, mailbox: args.mailbox });
     };
   }

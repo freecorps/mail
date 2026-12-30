@@ -282,7 +282,8 @@ describe("draft autosave", () => {
     expect(s.detach()).toMatchObject({ id: null, written: args("Antes") });
   });
 
-  it("a draft not on the server yet: saved without its temporary id, and that row leaves the lists with it", async () => {
+  it("a draft not on the server yet: saved without its temporary id, and that row leaves the lists when discarded", async () => {
+    // (A send takes its row off by itself.)
     for (const end of ["sent", "detach", "discard", "emptied"] as const) {
       const save = vi.fn(async (_: SaveDraftArgs) => ({ id: "d1" }));
       const remove = vi.fn(async () => true);
@@ -294,7 +295,7 @@ describe("draft autosave", () => {
         await s.flush();
         expect(save).not.toHaveBeenCalled();
       } else await s[end]();
-      expect(remove.mock.calls).toEqual([["optimistic:m1"]]);
+      expect(remove.mock.calls).toEqual(end === "discard" || end === "emptied" ? [["optimistic:m1"]] : []);
     }
     const save = vi.fn(async (_: SaveDraftArgs) => ({ id: "d1" }));
     const s = createDraftSaver({ save, remove: async () => true, delay: 0 });
@@ -311,12 +312,12 @@ describe("draft autosave", () => {
     /** One draft per conversation, as on the server; each save is answered when told. */
     const open = () => {
       threadId++;
-      const answers: Array<() => void> = [];
-      const save = vi.fn((_: SaveDraftArgs) => new Promise<{ id: string }>((resolve) => answers.push(() => resolve({ id: "d1" }))));
+      const answers: Array<(refused?: Error) => void> = [];
+      const save = vi.fn((_: SaveDraftArgs) => new Promise<{ id: string }>((resolve, reject) => answers.push((no) => (no ? reject(no) : resolve({ id: "d1" })))));
       const remove = vi.fn(async (_: string) => true);
       const composer = () => createDraftSaver({ save, remove, delay: 10_000 });
-      const answer = async () => {
-        answers.shift()!();
+      const answer = async (refused?: Error) => {
+        answers.shift()!(refused);
         for (let i = 0; i < 5; i++) await flush();
       };
       const saved = () => save.mock.calls.map(([a]) => a.text);
@@ -371,6 +372,59 @@ describe("draft autosave", () => {
       first.release();
       await answer();
       expect(remove).not.toHaveBeenCalled();
+    });
+
+    it("sent while the next one is being written over the same draft: it does not take that one along", async () => {
+      const { composer, answer, saved } = open();
+      const s = composer();
+      s.update(args("Primeira"));
+      void s.flush();
+      await answer();
+      s.pause();
+      // (Waiting for "Desfazer".)
+      expect(s.id()).toBe("d1");
+      const next = composer();
+      next.adopt("d1", args(""));
+      expect(s.id()).toBe("d1");
+      next.update(args("Segunda"));
+      void next.flush();
+      expect(s.id()).toBeNull();
+      expect(next.id()).toBe("d1");
+      // Undone and written in again: it is this one's.
+      s.update(args("Primeira, de novo"));
+      void s.flush();
+      expect(s.id()).toBe("d1");
+      expect(saved()).toEqual(["Primeira", "Segunda", "Primeira, de novo"]);
+    });
+
+    it("a save right behind another that gave no id (a delete, a refusal): its draft goes with the message too", async () => {
+      for (const first of ["delete", "refusal"] as const) {
+        const { composer, answer, saved, remove } = open();
+        const s = composer();
+        if (first === "delete") s.adopt("d1", args(""));
+        s.update(args(first === "delete" ? "" : "Velho"));
+        void s.flush();
+        s.update(args("Novo"));
+        void s.flush();
+        expect(saved().at(-1)).toBe("Novo");
+        if (first === "refusal") await answer(new Error("too many"));
+        remove.mockClear();
+        s.sent(s.id());
+        await answer();
+        expect(remove.mock.calls).toEqual([["d1"]]);
+      }
+    });
+
+    it("sent as it was opened, with the next one already over it: it does not take that one along", () => {
+      const { composer } = open();
+      const s = composer();
+      s.adopt("d1", args(""));
+      s.pause();
+      const next = composer();
+      next.adopt("d1", args(""));
+      next.update(args("Segunda"));
+      void next.flush();
+      expect(s.id()).toBeNull();
     });
 
     it("discarded in a composer that did not write it: a third one's draft stays", async () => {
@@ -662,6 +716,23 @@ describe("drafts offline (optimistic)", () => {
     expect(st.get({})).toHaveLength(2);
     up["inbox:deleteDraft"]!(st.s, { id: st.get({})[0]!._id }, rec());
     expect(st.get({})).toHaveLength(1);
+  });
+
+  it("a send before the first save was answered takes that row, not another message's", () => {
+    const st = store([[{}, []]]);
+    const rows = () => st.get({}).map((d) => `${d.mailbox || d.kind}:${d.text}`).sort();
+    for (const [mailbox, text] of [["support", "a"], ["support", "b"], ["privacy", "a"]]) up["inbox:saveDraft"]!(st.s, { kind: "compose", mailbox, text }, rec());
+    for (const kind of ["note", "reply"] as const) up["inbox:saveDraft"]!(st.s, { kind, threadId: "t1", text: "a" }, rec());
+    up["inbox:saveDraft"]!(st.s, { id: "d9", kind: "compose", mailbox: "vendas", text: "a" }, rec());
+    up["inbox:compose"]!(st.s, { mailbox: "support", to: ["ana@x.com"], subject: "", text: "a " }, rec());
+    expect(rows()).toEqual(["note:a", "privacy:a", "reply:a", "support:b", "vendas:a"]);
+    // A saved one goes by its id only.
+    up["inbox:compose"]!(st.s, { mailbox: "vendas", to: ["ana@x.com"], subject: "", text: "a" }, rec());
+    expect(rows()).toContain("vendas:a");
+    up["inbox:note"]!(st.s, { threadId: "t2", text: "a" }, rec());
+    expect(rows()).toContain("note:a");
+    up["inbox:note"]!(st.s, { threadId: "t1", text: "a" }, rec());
+    expect(rows()).toEqual(["privacy:a", "reply:a", "support:b", "vendas:a"]);
   });
 
   it("the first save's temporary row is replaced, not duplicated, once later saves and sends carry the real id", () => {

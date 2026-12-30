@@ -199,12 +199,16 @@ describe("offline inbox (expo-sqlite + FTS5, real mail service)", () => {
   const ends = {
     "Manter rascunho": (s: DraftSaver) => void s.close(),
     Desfazer: (s: DraftSaver) => (void s.flush(), s.pause()),
-    send: (s: DraftSaver) => (void s.flush(), s.pause(), s.sent(s.id())),
-    schedule: (s: DraftSaver) => (void s.flush(), s.detach().release()),
+    send: (s: DraftSaver, reply: () => Promise<unknown>) => (void s.flush(), s.pause(), void reply().catch(() => {}), s.sent(s.id())),
+    schedule: (s: DraftSaver, reply: (sendAt: number) => Promise<unknown>) => {
+      void s.flush();
+      const { release } = s.detach();
+      void reply(Date.now() + 3_600_000).then(release, () => {});
+    },
     Descartar: (s: DraftSaver) => void s.discard(),
   };
   /** A conversation with no draft, offline from here on. `composer` opens one over it (closing the one before). */
-  async function draftOffline() {
+  async function draftOffline(before?: string) {
     const srv = mailServer();
     srv.seed();
     const { threadId } = srv.inbound({ from: "ana@user.test", subject: "Fatura", text: "Oi" });
@@ -212,6 +216,10 @@ describe("offline inbox (expo-sqlite + FTS5, real mail service)", () => {
     cleanups.push(db.cleanup);
     const c = makeClient(srv, db, true);
     let saver!: DraftSaver;
+    let last = "";
+    let sends = 0;
+    const update = (t: string) => saver.update({ kind: "reply", threadId, text: (last = t), cc: [], attachments: [] });
+    const reply = (sendAt?: number) => c.client.mutation(api.inbox.reply, { threadId, text: last, requestId: `r${++sends}`, ...(sendAt ? { sendAt } : {}) });
     const composer = () => {
       cleanup();
       render(
@@ -222,17 +230,26 @@ describe("offline inbox (expo-sqlite + FTS5, real mail service)", () => {
     };
     composer();
     await waitFor(() => expect(text("draft")).toBe(""));
+    if (before) {
+      update(before);
+      await waitFor(() => expect(text("draft")).toBe(before));
+    }
     act(() => c.goOffline());
     await waitFor(() => expect(c.client.connectionState().connected).toBe(false));
     return {
       composer,
       type: async (t: string) => {
-        saver.update({ kind: "reply", threadId, text: t, cc: [], attachments: [] });
+        update(t);
         await waitFor(() => expect(text("draft")).toBe(`*${t}`));
       },
+      emptied: async () => {
+        update("");
+        await waitFor(() => expect(text("draft")).toBe(""));
+      },
       /** Typed and not saved yet. */
-      typing: (t: string) => saver.update({ kind: "reply", threadId, text: t, cc: [], attachments: [] }),
-      end: (how: keyof typeof ends) => act(async () => ends[how](saver)),
+      typing: update,
+      send: (t: string) => ((last = t), reply()),
+      end: (how: keyof typeof ends) => act(async () => ends[how](saver, reply)),
       /** Back online: what the server, then this device, has. */
       reconnected: async (expected: string) => {
         c.goOnline();
@@ -289,6 +306,42 @@ describe("offline inbox (expo-sqlite + FTS5, real mail service)", () => {
       await d.end("Manter rascunho");
       await d.reconnected("Segunda");
     }
+  });
+
+  it.each(["send", "schedule", "Descartar"] as const)("emptied, then written again, %s: nothing left", async (how) => {
+    const d = await draftOffline("Velho");
+    await d.emptied();
+    d.typing("Novo");
+    await d.end(how);
+    await d.reconnected("");
+  });
+
+  it("what a closed composer still had to save or delete never touches a newer message", async () => {
+    const d = await draftOffline();
+    await d.type("Primeira");
+    await d.end("send");
+    d.typing("Segunda");
+    await d.end("Manter rascunho");
+    d.composer();
+    await d.type("Terceira");
+    await d.reconnected("Terceira");
+
+    const e = await draftOffline();
+    await e.type("Oi");
+    e.typing("");
+    await e.end("Manter rascunho");
+    e.composer();
+    await e.type("Nova");
+    await e.reconnected("Nova");
+  });
+
+  it("the next reply is already written when the one before goes out: it stays in the lists", async () => {
+    const d = await draftOffline();
+    await d.type("Segunda");
+    await act(async () => void d.send("Primeira").catch(() => {}));
+    expect(text("draft")).toBe("*Segunda");
+    await act(async () => void d.send("Segunda").catch(() => {}));
+    expect(text("draft")).toBe("");
   });
 
   it("views offline: the cross-mailbox lists come from the replica, assigned to the signed-in member", async () => {

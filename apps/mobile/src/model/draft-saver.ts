@@ -78,6 +78,12 @@ export function createDraftSaver(o: DraftSaverOptions) {
   let temp: { id: string; key: string | null } | null = null;
   /** This message, for `lastSaves`: another one starts at `sent` and `detach`. */
   let message = {};
+  /** The `lastSaves` key of its draft. */
+  let place: string | null = null;
+  /** Its last save when it stopped being written in (`pause`, `close`): one after it is another message's. */
+  let left: { save: object | undefined } | null = null;
+  const stopHere = () => void (left = { save: place ? lastSaves.get(place) : undefined });
+  const overtaken = () => !!left && !!place && lastSaves.get(place) !== left.save;
   const removeQuietly = (gone: string) => o.remove(gone).then(
     () => {},
     () => {},
@@ -91,27 +97,45 @@ export function createDraftSaver(o: DraftSaverOptions) {
       () => null,
     );
     const key = keyOf(args);
+    place = key;
     if (key) lastSaves.set(key, { by: message, id: answered });
+    if (left) stopHere();
     const by = message;
     return { req, answered, drop: (gone: string) => void (!key || lastSaves.get(key)?.by === by ? removeQuietly(gone) : undefined) };
   };
   /**
-   * Its draft went away with no id known: the row leaves the lists now, and `drop` deletes the draft once its save answers,
-   * whichever composer wrote it.
+   * Its draft goes away with no id known: `drop` deletes it once its save answers, whichever composer wrote it, and takes
+   * its row off the lists now (`sent`: the send does that itself).
    */
-  const leaveTemp = (): { drop(): void } => {
+  const leaveTemp = (o: { sent?: boolean } = {}): { drop(): void } => {
     const t = temp;
     temp = null;
-    if (t) void removeQuietly(t.id);
+    if (t && !o.sent) void removeQuietly(t.id);
     const save = t?.key ? lastSaves.get(t.key) : undefined;
     return { drop: () => void (save ? save.id.then((x) => (x && lastSaves.get(t!.key!)?.by === save.by ? removeQuietly(x) : undefined)) : undefined) };
   };
+
+  const landed = (saved: string, gen: number, drop: (id: string) => void) => {
+    if (discarding || gen === orphaned) drop(saved);
+    else if (gen === generation) id = saved;
+  };
+  const settled = (p: Promise<void>): Promise<void> =>
+    p.finally(() => {
+      // Another one went right behind it.
+      if (inflight !== p) return;
+      inflight = null;
+      inflightId = inflightDrop = null;
+      // What was typed while that save was on its way goes next (also after pause or close).
+      if (pending) void write();
+    });
 
   const write = (): Promise<void> => {
     // `closed` stops new edits, not the ones already pending: they are the latest text.
     if (inflight || !pending) return inflight ?? Promise.resolve();
     const args = pending;
     pending = null;
+    // It waited, and another message is in the draft by now: that one is newer.
+    if (overtaken()) return Promise.resolve();
     const gen = (inflightOf = generation);
     if (!draftHasContent(args)) {
       // Emptied: the draft goes away (nothing to do if it never existed).
@@ -125,10 +149,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
       inflightId = answered;
       inflightDrop = drop;
       inflight = req.then(
-        (r) => {
-          if (discarding || gen === orphaned) drop(r.id);
-          else if (gen === generation) id = r.id;
-        },
+        (r) => landed(r.id, gen, drop),
         (e: unknown) => {
           if (!withId || id !== withId) return;
           // A draft deleted elsewhere (sent or discarded on another device): the latest text starts a new one.
@@ -137,12 +158,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
         },
       );
     }
-    return inflight.finally(() => {
-      inflight = null;
-      inflightId = inflightDrop = null;
-      // What was typed while that save was on its way goes next (also after pause or close).
-      if (pending) void write();
-    });
+    return settled(inflight);
   };
   /** Whether it can be saved right behind the save on its way: into the same draft (not the one of a message already sent). */
   const canFollow = (a: SaveDraftArgs) => draftHasContent(a) && (!!id || (a.kind !== "compose" && inflightOf === generation));
@@ -155,7 +171,17 @@ export function createDraftSaver(o: DraftSaverOptions) {
     if (!inflight || !pending || !canFollow(pending)) return write();
     const args = pending;
     pending = null;
-    return Promise.all([inflight, saveIt(args, id).answered]).then(() => {});
+    const gen = generation;
+    const { req, answered, drop } = saveIt(args, id);
+    let behind: Promise<unknown> = answered;
+    if (!id) {
+      // The one before may give no id (refused, or a delete): this one does.
+      inflightId = answered;
+      inflightDrop = drop;
+      behind = req.then((r) => landed(r.id, gen, drop), () => {});
+    }
+    inflight = Promise.all([inflight, behind]).then(() => {});
+    return settled(inflight);
   };
   const stopTimer = () => {
     if (timer !== null) clear(timer);
@@ -166,6 +192,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
     /** The composer changed: save it after the debounce (the whole draft each time). */
     update(args: SaveDraftArgs) {
       if (closed) return;
+      left = null;
       pending = args;
       stopTimer();
       timer = set(() => {
@@ -184,13 +211,18 @@ export function createDraftSaver(o: DraftSaverOptions) {
      */
     pause() {
       stopTimer();
+      stopHere();
       // Anything still pending is the latest text: write it (now, or after the save on its way).
       if (pending) void writeNow();
     },
-    /** The draft's id, once the server answered (a reply's draft is also found by thread and kind). */
-    id: () => id,
+    /**
+     * The draft's id, once the server answered (a reply's draft is also found by thread and kind). None once the next
+     * message is in it (written while this one waited to go out): the send must not delete that.
+     */
+    id: () => (overtaken() ? null : id),
     /** Starts from a draft of the lists (`of`: its kind and conversation). One not on the server yet has no id to use. */
     adopt(existing: string, of?: DraftKey) {
+      if (of) place = keyOf(of);
       if (id) return;
       if (isOptimisticId(existing)) temp = { id: existing, key: of ? keyOf(of) : null };
       else id = existing;
@@ -204,7 +236,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
       stopTimer();
       if (!usedId && inflight && inflightOf === generation) orphaned = generation;
       if (usedId) temp = null;
-      else leaveTemp().drop();
+      else leaveTemp({ sent: true }).drop();
       id = null;
       generation++;
       message = {};
@@ -219,7 +251,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
       const mine = id;
       const saving = mine || inflightOf !== generation ? null : inflightId;
       const dropSaved = inflightDrop;
-      const left = mine ? null : leaveTemp();
+      const other = mine ? null : leaveTemp({ sent: true });
       const last = written;
       pending = null;
       stopTimer();
@@ -237,7 +269,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
           done = true;
           if (mine) void removeQuietly(mine);
           else if (saving) void saving.then((x) => (x ? dropSaved?.(x) : undefined));
-          else left?.drop();
+          else other?.drop();
         },
       };
     },
@@ -257,6 +289,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
     close(): Promise<void> {
       stopTimer();
       closed = true;
+      if (!left) stopHere();
       if (!pending) return inflight ?? Promise.resolve();
       if (inflight && canFollow(pending)) return writeNow();
       // Resolves once the last pending text is written (after the save on its way, if any).
