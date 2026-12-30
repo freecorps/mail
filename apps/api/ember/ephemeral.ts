@@ -163,7 +163,8 @@ export function noteInbound(ctx: MutationCtx, e: { mailbox: string; messageId: s
   // Only mail that skipped `admit` gets here with the inbox full.
   if (box.received >= MAX_MESSAGES) close(ctx, box);
   else {
-    const from = e.from.name ? `${e.from.name} <${e.from.email}>` : e.from.email;
+    // The name is the sender's to choose: a long one must not push the address out.
+    const from = e.from.name ? `${e.from.name.slice(0, 60)} <${e.from.email}>` : e.from.email;
     ctx.db.insert("ephemeralMessages", { inbox: box._id, message: e.messageId, threadId: e.threadId, at: ctx.now, from: from.slice(0, 320), subject: e.subject.slice(0, 500), spam: e.status === "spam" });
     ctx.db.patch(box._id, { received: box.received + 1 });
     if (box.received + 1 - box.admitted >= MAX_UNCHECKED) close(ctx, box);

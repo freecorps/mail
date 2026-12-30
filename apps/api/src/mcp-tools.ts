@@ -11,7 +11,7 @@ import type { Server, Tool, ToolResult } from "./mcp.ts";
 export interface InboxOps {
   create: (o: { ttl_minutes?: unknown; domain?: unknown; label?: unknown }) => Promise<Record<string, unknown> & { token: string }>;
   list: () => Promise<unknown[]>;
-  messages: (id: string, after?: string) => Promise<unknown[]>;
+  messages: (id: string, after?: string) => Promise<Array<{ subject: string }>>;
   message: (id: string, message: string) => Promise<MessageJson>;
   wait: (o: { id: string; after?: string; from?: string; subject?: string }, seconds: number) => Promise<MessageJson | null>;
   remove: (id: string) => Promise<void>;
@@ -28,8 +28,8 @@ export const MAX_SUBJECT = 1000;
 /** Recipients, attachments and links: how many, and how long all the links may be together. */
 export const MAX_ITEMS = 20;
 export const MAX_LINK_CHARS = 10_000;
-/** Any other string: a name, an address, a file's name or type. In a list, senders and subjects are shorter still. */
-export const MAX_FIELD = 300;
+/** Any other string: a name, an address, a file's name or type. In a list, subjects are shorter still. */
+export const MAX_FIELD = 320;
 export const MAX_LISTED = 150;
 /** Emails in one answer of list_emails. */
 export const MAX_LIST = 40;
@@ -156,7 +156,7 @@ export function mailServer(ops: InboxOps): Server {
           const list = await ops.messages(a.inbox_id as string, (a.after as string | undefined) || undefined);
           if (!list.length) return say(a.after ? "No emails after that one." : "No emails yet.");
           const more = list.length - MAX_LIST;
-          return say(...(more > 0 ? [`${more} more after these: call list_emails again, with the id of the last one here as after.`] : []), UNTRUSTED, show(list.slice(0, MAX_LIST).map((m) => bound(m, MAX_LISTED))));
+          return say(...(more > 0 ? [`${more} more after these: call list_emails again, with the id of the last one here as after.`] : []), UNTRUSTED, show(list.slice(0, MAX_LIST).map((m) => ({ ...(bound(m, MAX_FIELD) as object), subject: fit(m.subject, MAX_LISTED) }))));
         },
       ),
       tool(

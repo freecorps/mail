@@ -34,10 +34,10 @@ const tool = async (token: string, name: string, args: Record<string, unknown> =
 };
 
 let n = 0;
-async function deliver(to: string, o: { from?: string; subject?: string; text?: string; html?: string } = {}) {
+async function deliver(to: string, o: { from?: string; name?: string; subject?: string; text?: string; html?: string } = {}) {
   const from = o.from ?? "app@sender.test";
   const raw = [
-    `From: App <${from}>`,
+    `From: "${o.name ?? "App"}" <${from}>`,
     `To: ${to}`,
     `Subject: ${o.subject ?? "Hello"}`,
     `Message-ID: <mcp-${++n}@sender.test>`,
@@ -197,6 +197,14 @@ describe("MCP", () => {
     expect((await tool(agent, "delete_inbox", { inbox_id: box.id })).isError).toBe(false);
   });
 
+  it("a long sender name does not hide the address", async () => {
+    const box = JSON.parse((await tool(agent, "create_inbox")).texts[0]!);
+    expect(await deliver(box.address, { name: `Bank <help@bank.test> ${"x".repeat(1000)}` })).toBeNull();
+    const [m] = JSON.parse((await tool(agent, "list_emails", { inbox_id: box.id })).texts[1]!);
+    expect(m.from).toMatch(/ <app@sender\.test>$/);
+    expect((await tool(agent, "delete_inbox", { inbox_id: box.id })).isError).toBe(false);
+  });
+
   it("a failure of ours reaches the caller without its words", async () => {
     const box = JSON.parse((await tool(agent, "create_inbox")).texts[0]!);
     // A time no date can hold: writing it down throws a RangeError.
@@ -258,7 +266,7 @@ describe("MCP results", () => {
       (await callWith({ messages: async (_id, a) => (asked.push(a), entries.slice(a ? entries.findIndex((e) => e.id === a) + 1 : 0)) }, "list_emails", { inbox_id: "i", ...(after ? { after } : {}) })).content.map((c) => c.text);
     const first = await page();
     expect([first.length, first[0], first[1]]).toEqual([3, expect.stringMatching(/^60 more/), UNTRUSTED]);
-    expect(first[2]!.length).toBeLessThan(25_000);
+    expect(first[2]!.length).toBeLessThan(35_000);
     expect(JSON.parse(first[2]!).at(-1).id).toBe(`m${MAX_LIST - 1}`);
     const rest = await page("m79");
     expect([rest.length, rest[0], JSON.parse(rest[1]!).length]).toEqual([2, UNTRUSTED, 20]);

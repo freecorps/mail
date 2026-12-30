@@ -576,7 +576,8 @@ export class EmberMail {
     /**
      * Resolves with the first message that matches, already received or not. For the next one, pass `after` with the id
      * of the last. After `timeoutMs` (default 60 s, plus up to 3 s for the last answer to arrive) it resolves with a
-     * `timeout` error, or with the service's own error when it was failing to the end.
+     * `timeout` error, or with the service's own error when it was failing to the end. `timeoutMs: 0` looks once, and
+     * does not try again after a failure.
      */
     wait: async (id: string, o: EphemeralFilter & { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Result<EphemeralMessage>> => {
       const total = o.timeoutMs ?? 60_000;
@@ -617,7 +618,10 @@ export class EmberMail {
         o.signal?.removeEventListener("abort", onAbort);
       }
     },
-    /** Deletes the inbox now, with everything it received. */
+    /**
+     * Deletes the inbox now, with everything it received. A `not_found` error can also mean that it worked: the answer
+     * was lost and the client asked again.
+     */
     remove: (id: string) => this.request<{ object: "ephemeral_inbox"; id: string; deleted: true }>("DELETE", `/ephemeral-inboxes/${encodeURIComponent(id)}`),
   };
 
