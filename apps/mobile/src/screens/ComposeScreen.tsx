@@ -362,11 +362,13 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   const originals = init.replaceFiles ?? (init.replaceEmailId ? init.attachments?.map((a) => a.file) : undefined) ?? [];
   const ownFiles = (files: AttachmentArg[]) => files.filter((f) => !originals.includes(f.file));
   const goneNotice = (files: AttachmentArg[]) => t(ownFiles(files).length < files.length ? "compose.replaceGoneFiles" : "compose.replaceGone");
+  // What stops a send with the composer open, or brings it back: an alert, since the app's notices show under the sheet.
+  const notSent = (why: string) => Alert.alert(t("compose.notSent"), why);
   const send = (sendAt?: number) => {
     // `done`: a second tap while the sheet closes is the same send.
     if (!ready || scheduling || done.current) return;
     const later = sendAt !== undefined;
-    if (later && !schedulable.ok && sendAt! > Date.now() + LINK_SEND_AHEAD_MS) return notify(t("compose.scheduleBlocked"));
+    if (later && !schedulable.ok && sendAt! > Date.now() + LINK_SEND_AHEAD_MS) return Alert.alert(t("compose.scheduleBlocked"));
     // What is still being typed becomes a token (so a bad address shows as one, in red).
     if (typed.to.trim() || typed.cc.trim() || typed.bcc.trim()) {
       setTo(toNow);
@@ -389,7 +391,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     const bcc = bccNow;
     const text = bodyHtml ? body : body.trim();
     const files = uploads.attachments;
-    if (replaces && !connected) return notify(t("common.offline"));
+    if (replaces && !connected) return notSent(t("compose.replaceOffline"));
     if (later || (replaces && !canUndoReplace({ originalAt: init.replaceAt, now: Date.now(), delayMs: undoDelay * 1000 }))) return schedule(sendAt ?? 0, { to, cc, bcc, text, files });
     // The pending save goes first (an undone send gets the text back from the draft); then no more saves.
     void saver.flush();
@@ -430,15 +432,15 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       // An ordinary message keeps its draft; one kept apart from the thread's draft has nothing but this.
       if (!replaces) return void run().catch((e) => {
         if (drafted || replaceFailure(e) === "dropped") return;
-        notify(t("compose.sendFailed"));
+        notSent(t("compose.sendFailed"));
         open(params);
       });
       void sendReplacement({
         connected: () => emberClient.connectionState().connected,
         send: run,
-        offline: () => (notify(t("compose.replaceOffline")), open(params)),
-        gone: () => (notify(goneNotice(files)), open(params, true)),
-        failed: () => (notify(t("compose.sendFailed")), open(params)),
+        offline: () => (notSent(t("compose.replaceOffline")), open(params)),
+        gone: () => (notSent(goneNotice(files)), open(params, true)),
+        failed: () => (notSent(t("compose.sendFailed")), open(params)),
       });
     };
     if (note && init.threadId) {
@@ -536,7 +538,11 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       done.current = true;
       setLeaving(true);
     };
-    const refused = (e: unknown) => notify(isLinkRefusal(e) ? t("compose.scheduleRefused") : t("compose.scheduleFailed"));
+    // Closed already (queued offline): a notice is enough, and seen.
+    const refused = (e: unknown) => {
+      const why = isLinkRefusal(e) ? t("compose.scheduleRefused") : t("compose.scheduleFailed");
+      return done.current ? notify(why) : Alert.alert(why);
+    };
     void runScheduled({
       connected,
       // The draft step first (written, its id known), then the send with that id: only then is anything said.
@@ -557,14 +563,15 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
         notify(sendAt <= Date.now() ? t("compose.sent") : t("compose.scheduledAt", { when }));
       },
       failed: (e, prepared) => {
-        refused(e);
+        const gone = !!replaces && !done.current && replaceFailure(e) === "gone";
+        if (!gone) refused(e);
         // Still open (online): the text stays, and editing goes on saving that same draft.
         if (done.current) return;
         prepared?.restore();
         setScheduling(false);
-        if (!replaces || replaceFailure(e) !== "gone") return;
+        if (!gone) return;
         // The original is gone: the same text, now a message of its own.
-        notify(goneNotice(o.files));
+        notSent(goneNotice(o.files));
         const own = ownFiles(o.files);
         for (const u of uploads.items) if (u.file && !own.some((f) => f.file === u.file) && o.files.some((f) => f.file === u.file)) uploads.remove(u.id);
         touch();

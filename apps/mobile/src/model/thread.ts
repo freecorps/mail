@@ -72,8 +72,11 @@ export function messageItems(messages: readonly Message[], urls: Record<string, 
   return messages.map((m) => ({ message: m, pending: isOptimisticId(m._id), cid: cidMap(m, urls) }));
 }
 
-/** `markOnOpen: false` for a context-menu preview (iOS `Link.Preview`): peeking does not read the conversation. */
-export function useThread(threadId: string, { markOnOpen = true }: { markOnOpen?: boolean } = {}) {
+/**
+ * `peek` for a context-menu preview (iOS `Link.Preview`): no timeline. `markOnOpen: false`: peeking, or a screen behind
+ * another, does not read the conversation.
+ */
+export function useThread(threadId: string, { markOnOpen = true, peek = false }: { markOnOpen?: boolean; peek?: boolean } = {}) {
   const s = useQuerySnapshot(api.inbox.thread, { threadId });
   const urlsSnap = useQuerySnapshot(api.inbox.attachments, !isOptimisticId(threadId) && s.value?.messages.some((m) => m.attachments.length) ? { threadId } : "skip");
   const { online } = useConnectionState();
@@ -85,7 +88,11 @@ export function useThread(threadId: string, { markOnOpen = true }: { markOnOpen?
   const noteM = useMutation(api.inbox.note);
   const deleteM = useMutation(api.inbox.deleteThread);
 
-  const thread: Thread | null = s.value?.thread ?? null;
+  // The device's copy goes on answering for a conversation the server no longer has (deleted by a colleague, or its only
+  // message, a scheduled one, canceled or edited): the timeline, which has no copy here, tells.
+  const timeline = useQuerySnapshot(api.inbox.activity, peek || isOptimisticId(threadId) ? "skip" : { threadId });
+  const gone = (s.status === "success" && s.value === null) || /thread not found/i.test(timeline.error?.message ?? "");
+  const thread: Thread | null = gone ? null : (s.value?.thread ?? null);
   const urls = urlsSnap.value;
   const items = useMemo(() => messageItems(s.value?.messages ?? [], urls), [s.value, urls]);
 
@@ -125,7 +132,8 @@ export function useThread(threadId: string, { markOnOpen = true }: { markOnOpen?
     status: (s.status === "success" ? "ready" : s.status) as LoadStatus,
     error: s.error ?? null,
     /** The server (or the optimistic delete) said there is no such conversation: gone, not failed. */
-    gone: s.status === "success" && s.value === null,
+    gone,
+    activity: timeline.value,
     source: (s.source ?? "server") as Source,
     thread,
     marks: s.value?.marks ?? [],

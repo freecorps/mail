@@ -10,6 +10,7 @@ const at = vi.hoisted(() => ({
   connected: true,
   push: vi.fn(),
   notify: vi.fn(),
+  alert: vi.fn(),
   compose: vi.fn(),
   reply: vi.fn(),
   other: vi.fn(async () => ({})),
@@ -23,7 +24,7 @@ const at = vi.hoisted(() => ({
 }));
 
 const nothing = () => null;
-vi.mock("react-native", () => ({ ActionSheetIOS: {}, Alert: { alert: vi.fn() }, StyleSheet: { create: (x: unknown) => x, hairlineWidth: 1 }, TextInput: nothing, View: nothing }));
+vi.mock("react-native", () => ({ ActionSheetIOS: {}, Alert: { alert: at.alert }, StyleSheet: { create: (x: unknown) => x, hairlineWidth: 1 }, TextInput: nothing, View: nothing }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardAwareScrollView: nothing }));
 vi.mock("@expo/ui", () => ({ Switch: nothing }));
 vi.mock("expo-router", () => {
@@ -121,7 +122,7 @@ beforeEach(() => {
   at.drafts = [];
   at.compose.mockReset().mockResolvedValue({ emailId: "e2" });
   at.reply.mockReset().mockResolvedValue({ emailId: "e2" });
-  for (const f of [at.removed, at.push, at.notify, at.saveDraft]) f.mockClear();
+  for (const f of [at.removed, at.push, at.notify, at.alert, at.saveDraft]) f.mockClear();
 });
 afterEach(cleanup);
 
@@ -154,7 +155,7 @@ describe("Enviar on an edited scheduled message", () => {
     at.connected = false;
     await delayEnds();
     expect(at.compose).not.toHaveBeenCalled();
-    expect(at.notify).toHaveBeenCalledWith("compose.replaceOffline");
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.replaceOffline");
     expect(back()).toMatchObject({ replaceEmailId: "e1", text: "Corrigido" });
   });
 
@@ -163,7 +164,7 @@ describe("Enviar on an edited scheduled message", () => {
     at.compose.mockRejectedValueOnce(refusal("scheduled send is no longer pending"));
     await tapSend();
     await delayEnds();
-    expect(at.notify).toHaveBeenCalledWith("compose.replaceGoneFiles");
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.replaceGoneFiles");
     const c = back()!;
     expect(c).toMatchObject({ apart: true, text: "Corrigido", attachments: [] });
     expect(c.replaceEmailId).toBeUndefined();
@@ -184,7 +185,7 @@ describe("Enviar on an edited scheduled message", () => {
       open(edited({ replaceAt: Date.now() + 1000, attachments: [colleagues] }));
       act(() => void (at.send && at.send()));
     });
-    expect(at.notify).toHaveBeenCalledWith("compose.replaceGoneFiles");
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.replaceGoneFiles");
     expect(at.removed.mock.calls).toEqual([[colleagues.file]]);
     expect(at.saveDraft).toHaveBeenCalledTimes(1);
     await tapSend();
@@ -224,7 +225,7 @@ describe("Enviar on an edited scheduled message", () => {
     await delayEnds();
     expect(at.reply.mock.lastCall![0]).toMatchObject({ threadId: "t1", text: "Corrigido" });
     expect(at.reply.mock.lastCall![0]).not.toHaveProperty("draftId");
-    expect(at.notify).toHaveBeenCalledWith("compose.sendFailed");
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.sendFailed");
     expect(back()).toMatchObject({ apart: true, text: "Corrigido" });
   });
 
@@ -241,7 +242,7 @@ describe("Enviar on an edited scheduled message", () => {
     at.compose.mockRejectedValueOnce(refusal("too many"));
     await tapSend();
     await delayEnds();
-    expect(at.notify).toHaveBeenCalledWith("compose.sendFailed");
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.sendFailed");
     expect(back()).toMatchObject({ replaceEmailId: "e1", attachments: [colleagues] });
   });
 
@@ -251,7 +252,7 @@ describe("Enviar on an edited scheduled message", () => {
     await tapSend();
     await delayEnds();
     expect(at.push).not.toHaveBeenCalled();
-    expect(at.notify).not.toHaveBeenCalled();
+    expect(at.alert).not.toHaveBeenCalled();
   });
 });
 

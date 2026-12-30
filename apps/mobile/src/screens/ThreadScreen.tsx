@@ -110,7 +110,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   // behind a preview stays mounted (unfocused) after the menu closes, so reading needs focus, not just "not a preview".
   const preview = useIsPreview();
   const focused = useIsFocused();
-  const vm = useThread(threadId, { markOnOpen: focused && !preview });
+  const vm = useThread(threadId, { markOnOpen: focused && !preview, peek: preview });
   const thread = vm.thread;
   useReadingThread(focused && !preview && thread ? threadId : null);
   // A conversation made only of a scheduled message goes away with it (canceled, or edited: the new version starts
@@ -128,7 +128,6 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   const zone = deviceTimeZone();
   // Tags, the timeline, scheduled sends and who else is here: none of it in a peek.
   const { index: tagIndex } = useTagIndex();
-  const activity = useLive(api.inbox.activity, preview ? "skip" : { threadId });
   const scheduled = useLive(api.inbox.scheduled, preview ? "skip" : { threadId });
   const present = useLive(api.inbox.presence, preview ? "skip" : { threadId });
   // This member is viewing it while it is on screen (the bar and the composer say "replying" themselves).
@@ -768,7 +767,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   // The quiet timeline between the messages (assignments, tags, snoozes, status by hand), by time.
   const events = preview
     ? []
-    : groupTagRuns((activity ?? []).filter(quiet))
+    : groupTagRuns((vm.activity ?? []).filter(quiet))
         .map((e) => describe(e, { t, me: me?.userId ?? null, when: (at) => formatLater(at, now, locale, clock24, zone) }))
         .filter((e): e is NonNullable<typeof e> => e !== null);
   const items = mergeTimeline(messages, (i) => i.message.at, events);

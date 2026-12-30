@@ -90,6 +90,16 @@ describe("view models", () => {
     expect(result.current.rest).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 
+  it("a conversation canceled by a colleague while open is gone, though the device still has a copy", async () => {
+    const { srv, wrapper, client, b } = setup();
+    const { threadId, emailId } = (await client.mutation(api.inbox.compose, { mailbox: "support", to: ["ana@user.test"], subject: "Depois", text: "Oi", sendAt: Date.now() + 3_600_000 })) as { threadId: string; emailId: string };
+    const { result } = renderHook(() => useThread(threadId), { wrapper });
+    await waitFor(() => expect(result.current.activity?.length).toBe(1));
+    srv.engine.runMutation("inbox:cancelScheduled", { emailId }, { identity: { subject: "agent-2" } });
+    await act(() => client.mutation(api.inbox.markRead, { threadId: b.threadId }));
+    await waitFor(() => expect(result.current).toMatchObject({ gone: true, thread: null }));
+  });
+
   it("thread list: filters, load more, server search", async () => {
     const { wrapper, srv, a } = setup();
     srv.m("@email/lib:setStatus", { threadId: a.threadId, status: "closed" });
