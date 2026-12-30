@@ -1593,6 +1593,30 @@ describe("mail app", () => {
     expect(await list("eva")).toEqual([]);
   });
 
+  it("stars and pins go with the member, and with a conversation the mailbox's retention deleted", async () => {
+    await stateSetup();
+    const member = () => admin.inbox.addMember({ user_id: "mara", name: "Mara", mailboxes: ["ea"] });
+    const list = async (who: string) => (await q("inbox:folder", { kind: "starred" }, who)).rows.map((r: { id: string }) => r.id);
+    const star = (threadId: string, who: string) => mu("inbox:setMark", { threadId, kind: "starred", enabled: true }, who);
+    const kept = await threadIn("ea", "marked and kept");
+    const purged = await threadIn("ea", "marked and purged");
+    expect((await member()).error).toBeNull();
+    await star(kept, "mara");
+    await star(purged, "mara");
+    await mu("console:removeMember", { userId: "mara" }, "root-1");
+    expect((await member()).error).toBeNull();
+    expect(await list("mara")).toEqual([]);
+
+    await star(kept, "mara");
+    await star(purged, "mara");
+    expect((await admin.inbox.upsertMailbox({ name: "ea", address: "ea@acme.test", retention: { closed_days: 1 } })).error).toBeNull();
+    expect((await call("mutation", "testing:purgeThread", { threadId: purged })).value).toBe(1);
+    expect(await list("mara")).toEqual([kept]);
+    expect((await admin.inbox.upsertMailbox({ name: "ea", address: "ea@acme.test", retention: null })).error).toBeNull();
+    await mu("console:removeMember", { userId: "mara" }, "root-1");
+    await mu("inbox:deleteThread", { threadId: kept }, "root-1");
+  });
+
   it("lib:maintain: the email component's own cron (hasUnread backfill, overdue snoozes) runs with the app's", async () => {
     const crons = composeApp({ schema, functions, app, http }).crons;
     expect(JSON.stringify(crons)).toContain("lib:maintain");

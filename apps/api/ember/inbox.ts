@@ -1225,6 +1225,21 @@ export const pruneSendRequests = internalMutation({
   },
 });
 
+/** The stars and pins (with the subject they copy) of conversations their mailbox's retention deleted: the component
+ * purges those by itself, without `deleteThread` (daily, ember/crons.ts), 50 at a time. */
+export const pruneBookmarks = internalMutation({
+  args: { cursor: v.optional(v.string()) },
+  handler: (ctx, a): number => {
+    const purged = new Set(ctx.runQuery(email.mailboxes, {}).filter((b) => b.retention).map((b) => b.name));
+    if (!purged.size) return 0;
+    const page = ctx.db.query("bookmarks").withIndex("by_thread_user").paginate({ numItems: 50, cursor: a.cursor ?? null });
+    const gone = new Set(page.page.filter((b) => purged.has(b.mailbox)).map((b) => b.threadId).filter((threadId) => !ctx.runQuery(email.thread, { threadId: toThreadId(threadId) })));
+    for (const threadId of gone) clearThreadState(ctx, threadId);
+    if (!page.isDone) ctx.scheduler.runAfter(0, internal.inbox.pruneBookmarks, { cursor: page.continueCursor });
+    return gone.size;
+  },
+});
+
 /** Push devices not registered this long are removed by the daily `inbox:prunePushDevices`. The app registers on every
  * launch and the push component refreshes `updatedAt` at most once a day, so 60 days is an app not opened in two months. */
 export const PUSH_DEVICE_TTL_MS = 60 * 24 * 3600 * 1000;
