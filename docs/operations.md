@@ -75,13 +75,12 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   (`EPHEMERAL_DOMAINS` em `ember.json`) e chegam pelo catch-all da zona, sem regra nem DNS novo. Não aparecem no inbox,
   no app nem na administração. `GET /ephemeral-inboxes` com o token admin lista as ativas (nunca o conteúdo) e
   `DELETE /ephemeral-inboxes/:id` apaga uma. Para dar acesso a um agente, crie uma chave "Caixas temporárias (agentes)" em
-  Administração › Chaves de API. Email para um endereço `tmp-…` vencido é recusado. Exceção: um remetente com regra de
-  "permitir" ou de spam não passa pelo filtro que recusa, então os limites da caixa não valem para ele e o atrasado dele
-  cai no catch-all (`geral@`). A caixa fecha sozinha na 20ª mensagem assim; o que vier depois não entra nela e, se o
-  servidor dele tentar de novo, também cai no catch-all. Se essas mensagens trouxerem listas enormes de `Cc` (milhares de
-  endereços), a caixa pode ficar grande demais para apagar. O mesmo vale se ele mandar dezenas de mensagens grandes para
-  uma caixa em que dezenas de outras, aceitas pelo filtro, não chegaram a ser guardadas. Nos dois casos o conteúdo segue
-  escondido de todos e o cron diário tenta de novo.
+  Administração › Chaves de API. Email para um endereço `tmp-…` vencido, apagado ou cheio é
+  recusado, venha de quem vier (`hooks.onRoute`). Um remetente com regra de "permitir" ou de spam não passa pelo filtro
+  que conta o tamanho das mensagens, então a caixa fecha sozinha na 20ª mensagem assim. Se essas mensagens trouxerem listas
+  enormes de `Cc` (milhares de endereços), a caixa pode ficar grande demais para apagar. O mesmo vale se ele mandar dezenas
+  de mensagens grandes para uma caixa em que dezenas de outras, aceitas pelo filtro, não chegaram a ser guardadas. Nos dois
+  casos o conteúdo segue escondido de todos e o cron diário tenta de novo.
 - A saída é redigida: id da conta, subdomínio workers.dev, token admin e caminhos.
 - O token admin é lido do Keychain para uma variável e nunca é impresso.
 - Para usar o token admin à mão, leia-o numa variável sem ecoar:

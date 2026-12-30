@@ -132,7 +132,8 @@ export const screen = internalAction({
     const env: Record<string, unknown> = ctx.env ?? {};
     const m = a.message as ScreenMessage;
     // Before the switch below: an ephemeral inbox that is gone or full refuses its mail, filter or no filter.
-    // So does one whose check failed: the message would go to the catch-all, for people to read.
+    // So does one whose check failed: the message would go to the catch-all, for people to read. `ephemeral:route` has
+    // refused most of those already; here the message is counted too.
     if (isEphemeralAddress(m.recipient)) {
       // The text counts twice: it is stored again for the search.
       const bytes = JSON.stringify(m).length + m.text.length;

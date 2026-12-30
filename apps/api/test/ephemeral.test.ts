@@ -348,13 +348,18 @@ describe("ephemeral inboxes", () => {
     expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual(GONE);
   });
 
-  it("an inbox filled with mail that skipped the check: other mail is refused, and one more of the first closes it", async () => {
+  it("a full inbox refuses all mail, also from a sender with a rule; messages that come at once can close it", async () => {
     const box = await create();
     await call("mutation", "testing:fillInbox", { id: box.id, upTo: 100, admitted: 90 });
     expect(await deliver(box.address, { subject: "checked" })).toBe("Message rejected");
     expect((await http("GET", `/ephemeral-inboxes/${box.id}`, box.token)).body.messages).toBe(100);
     await http("POST", "/inbox/sender-rules", ADMIN, { pattern: "ruled.test", action: "spam" });
-    expect(await deliver(box.address, { subject: "unchecked", from: "a@ruled.test" })).toBeNull();
+    const ruled = (i: number) => deliver(box.address, { subject: `unchecked ${i}`, from: "a@ruled.test" });
+    expect(await ruled(0)).toBe("Message rejected");
+    expect((await http("GET", `/ephemeral-inboxes/${box.id}`, box.token)).status).toBe(200);
+    // All of them past the first check before any is stored: the one too many closes the inbox.
+    await call("mutation", "testing:setReceived", { id: box.id, received: 99 });
+    await Promise.allSettled(Array.from({ length: 6 }, (_, i) => ruled(i + 1)));
     expect((await http("GET", `/ephemeral-inboxes/${box.id}`, box.token)).status).toBe(404);
     const at = { id: box.id, mailbox: box.address.split("@")[0]! };
     expect(await until(async () => (await call("query", "testing:left", at)).value, (x) => !x.row)).toEqual(GONE);
@@ -427,11 +432,14 @@ describe("ephemeral inboxes", () => {
     expect(await deliver(a.address, { subject: "late" })).toBe("Message rejected");
     const box = { id: a.id, mailbox: a.address.split("@")[0]! };
     expect((await call("query", "testing:left", box)).value.row).toBe(true);
+    await http("POST", "/inbox/sender-rules", ADMIN, { pattern: "trusted.test", action: "allow" });
+    const trusted = (to: string) => deliver(to, { subject: "late, from an allowed sender", from: "a@trusted.test" });
+    expect(await trusted(a.address)).toBe("Message rejected");
     // The daily cron takes it.
     expect((await call("mutation", "testing:sweepInboxes", {})).value).toBe(1);
     expect(await until(async () => (await call("query", "testing:left", box)).value, (x) => !x.row)).toEqual(GONE);
     // Gone for good: still refused, with or without a tag, whatever the case. Other addresses reach the catch-all.
-    for (const to of [a.address, a.address.toUpperCase(), a.address.replace("@", "+x@")]) expect(await deliver(to, { subject: "later" })).toBe("Message rejected");
+    for (const to of [a.address, a.address.toUpperCase(), a.address.replace("@", "+x@")]) for (const send of [() => deliver(to, { subject: "later" }), () => trusted(to)]) expect(await send()).toBe("Message rejected");
     expect(await deliver("anything@acme.test", { subject: "for the team" })).toBeNull();
     expect((await http("GET", "/inbox/threads?mailbox=geral", ADMIN)).body.page.map((t: any) => t.subject)).toEqual(["for the team"]);
   });
