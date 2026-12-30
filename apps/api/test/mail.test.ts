@@ -2062,6 +2062,23 @@ describe("mail app", () => {
     await env.EMBER_Q_EMAIL_EVENTS.send(event("delivered", sent.messageId, "ev-marker", { recipient: "rita@user.test" }));
     expect(await until(markers, (m) => m.length > 0)).toMatchObject([{ emailId, status: "delivered" }]);
     expect((await q("inbox:thread", { threadId }, "eva")).messages.find((m: any) => m.emailId === emailId).delivery).toMatchObject({ status: "delivered" });
+    // A later send, then a new event of the first: the first keeps its place, so the cap drops the oldest send.
+    const second = (await mu("inbox:reply", { threadId, text: "Outra" }, "eva")).emailId;
+    const sent2 = await until(async () => (await call("query", "testing:email", { id: second })).value, (e) => !!e?.messageId);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("delivered", sent2.messageId, "ev-marker-2", { recipient: "rita@user.test" }));
+    await until(markers, (m) => m.length > 1);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("complained", sent.messageId, "ev-marker-3", { recipient: "rita@user.test" }));
+    expect(await until(markers, (m) => m[0].status !== "delivered")).toMatchObject([{ emailId }, { emailId: second, status: "delivered" }]);
+    // Thirty days after the last event the markers go; the conversation still shows how each send ended.
+    const shown = async () => (await q("inbox:thread", { threadId }, "eva")).messages.filter((m: any) => m.emailId).map((m: any) => m.delivery?.status);
+    const before = await shown();
+    const day = 24 * 3600 * 1000;
+    expect((await call("mutation", "testing:ageDeliveryMarkers", { threadId, at: Date.now() - 29 * day })).value).toBe(0);
+    expect((await call("mutation", "testing:ageDeliveryMarkers", { threadId, at: Date.now() - 31 * day })).value).toBe(1);
+    expect(await markers()).toEqual([]);
+    expect(await shown()).toEqual(before);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("delivered", sent2.messageId, "ev-marker-4", { recipient: "rita@user.test" }));
+    await until(markers, (m) => m.length > 0);
     await mu("inbox:deleteThread", { threadId }, "root-1");
     expect(await markers()).toEqual([]);
   });

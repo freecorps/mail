@@ -417,9 +417,12 @@ export function rememberDelivery(ctx: MutationCtx, threadId: string, emailId: st
   const delivery = deliveryOf(ctx, emailId);
   if (!delivery) return;
   const row = ctx.db.query("deliveryMarkers").withIndex("by_thread", (q) => q.eq("threadId", threadId)).first();
-  const markers = [...(row?.markers ?? []).filter((x) => x.emailId !== emailId), { emailId, ...delivery }].slice(-DELIVERY_MARKED);
-  if (row) ctx.db.patch(row._id, { markers });
-  else ctx.db.insert("deliveryMarkers", { threadId, markers });
+  const marker = { emailId, ...delivery };
+  const known = row?.markers ?? [];
+  // In its place when it is already there, so the cap always drops the oldest send.
+  const markers = known.some((x) => x.emailId === emailId) ? known.map((x) => (x.emailId === emailId ? marker : x)) : [...known, marker].slice(-DELIVERY_MARKED);
+  if (row) ctx.db.patch(row._id, { markers, at: ctx.now });
+  else ctx.db.insert("deliveryMarkers", { threadId, markers, at: ctx.now });
 }
 
 function withDelivery(ctx: QueryCtx, t: NonNullable<FunctionReturnType<typeof email.thread>>) {
@@ -427,8 +430,8 @@ function withDelivery(ctx: QueryCtx, t: NonNullable<FunctionReturnType<typeof em
   if (!outbound.length) return t;
   const row = ctx.db.query("deliveryMarkers").withIndex("by_thread", (q) => q.eq("threadId", t.thread._id)).first();
   const cached = new Map((row?.markers ?? []).map(({ emailId, status, reason }) => [emailId, { status, reason }]));
-  // Recent sends and legacy rows without an event still update live. Avoid a component read per old message.
-  for (const m of outbound.filter((x) => !cached.has(x.emailId!)).slice(-8)) {
+  // A send without a marker (no event yet, or from before markers, or its marker expired) is read live.
+  for (const m of outbound.filter((x) => !cached.has(x.emailId!))) {
     const marker = deliveryOf(ctx, m.emailId!);
     if (marker) cached.set(m.emailId!, marker);
   }
@@ -1245,6 +1248,19 @@ export const pruneBookmarks = internalMutation({
     for (const threadId of gone) clearThreadState(ctx, threadId);
     if (!page.isDone) ctx.scheduler.runAfter(0, internal.inbox.pruneBookmarks, { cursor: page.continueCursor });
     return gone.size;
+  },
+});
+
+/** Delivery markers are a cache: this long after a conversation's last provider event they go (daily), and with them the
+ * ones of conversations the retention deleted. */
+export const DELIVERY_MARKER_TTL_MS = 30 * 24 * 3600 * 1000;
+export const pruneDeliveryMarkers = internalMutation({
+  args: {},
+  handler: (ctx) => {
+    const old = ctx.db.query("deliveryMarkers").withIndex("by_at", (q) => q.lt("at", ctx.now - DELIVERY_MARKER_TTL_MS)).take(500);
+    for (const r of old) ctx.db.delete(r._id);
+    if (old.length === 500) ctx.scheduler.runAfter(0, internal.inbox.pruneDeliveryMarkers, {});
+    return old.length;
   },
 });
 
