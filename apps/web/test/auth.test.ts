@@ -46,3 +46,43 @@ it("treats only a 401 as signed out and retries after temporary auth failures", 
   await expect(emberToken()).rejects.toThrow("busy");
   await expect(emberToken()).resolves.toBeNull();
 });
+
+it("bypasses the grant after a write of its own, until a request sent after the write has answered", async () => {
+  const sent: [string, string | null][] = [];
+  const answers: (Response | Promise<Response>)[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    sent.push([new URL(req.url).pathname.replace("/api/auth", ""), req.headers.get("x-ember-grant")]);
+    return answers.shift()!;
+  });
+  const token = () => Response.json({ token: "t" }, { headers: { "set-auth-grant": "g" } });
+  const write = () => Response.json({ status: true }, { headers: { "set-auth-grant": "" } });
+  const { authClient, emberToken } = await import("@/lib/auth");
+
+  answers.push(token(), write(), Response.json({}, { status: 503 }), token(), token());
+  await emberToken();
+  await authClient.updateUser({ name: "Bia" });
+  await expect(emberToken()).rejects.toThrow();
+  await authClient.getSession();
+  await emberToken();
+  expect(sent.splice(0)).toEqual([
+    ["/token", null],
+    ["/update-user", null],
+    ["/token", "none"],
+    ["/get-session", "none"],
+    ["/token", null],
+  ]);
+
+  // The answer to a request from between two writes does not end the second one's.
+  let answer!: (r: Response) => void;
+  answers.push(write(), new Promise<Response>((r) => (answer = r)), write(), token(), token());
+  await authClient.updateUser({ name: "Bia R" });
+  const between = emberToken();
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  await authClient.updateUser({ name: "Bia Reis" });
+  answer(token());
+  await between;
+  await emberToken();
+  await emberToken();
+  expect(sent.map(([, grant]) => grant)).toEqual([null, "none", null, "none", null]);
+});

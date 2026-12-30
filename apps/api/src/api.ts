@@ -1,7 +1,7 @@
 // HTTP API helpers: API key auth (Resend-style bearer keys), JSON responses and errors in Resend's shape.
 import { MAX_HTTP_BODY_BYTES, readLimitedText } from "@freecorps/ember-server";
 
-export type Permission = "full_access" | "sending_access" | "inbox";
+export type Permission = "full_access" | "sending_access" | "inbox" | "ephemeral";
 export type Principal = { keyId: string | null; permission: Permission; project: string; domain?: string };
 
 export class ApiError extends Error {
@@ -27,6 +27,13 @@ export function errorResponse(e: unknown): Response {
   if (/^(Invalid|.*is required|.*at most|.*must be|header )/.test(message)) return json({ statusCode: 422, name: "validation_error", message }, 422);
   console.error(`mail api: ${message}`);
   return json({ statusCode: 500, name: "application_error", message: "internal error" }, 500);
+}
+
+/** An error for a model to read: only what this API words for its callers, since any other may carry internals. */
+export function ownWords(e: unknown): string {
+  if (e instanceof ApiError) return e.message;
+  console.error(`mail mcp: ${(e as Error)?.message ?? String(e)}`);
+  return "Internal error. Try again.";
 }
 
 export async function sha256Hex(s: string): Promise<string> {
