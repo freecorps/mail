@@ -588,11 +588,10 @@ http.route({
     const retention = retentionArg(b.retention);
     if (b.owner !== undefined && b.owner !== null && (typeof b.owner !== "string" || !b.owner)) throw new ApiError(422, "validation_error", "owner must be a user id, or null to make the mailbox shared");
     // Absent fields keep their stored value; null (or "" for display_name) clears them.
-    const id = await ctx.runMutation(email.upsertMailbox, { name: b.name, address: b.address, ...(b.display_name !== undefined ? { displayName: b.display_name || null } : {}), ...(b.auto_reply !== undefined ? { autoReply: b.auto_reply } : {}), ...(b.catch_all !== undefined ? { catchAll: b.catch_all } : {}), ...(retention !== undefined ? { retention } : {}) });
+    // `quiet`: no pushes and no unread badge (test mailboxes); absent: as it was.
+    const id = await ctx.runMutation(internal.quiet.saveMailbox, { ...(b.quiet !== undefined ? { quiet: b.quiet } : {}), mailbox: { name: b.name, address: b.address, ...(b.display_name !== undefined ? { displayName: b.display_name || null } : {}), ...(b.auto_reply !== undefined ? { autoReply: b.auto_reply } : {}), ...(b.catch_all !== undefined ? { catchAll: b.catch_all } : {}), ...(retention !== undefined ? { retention } : {}) } });
     // `owner`: personal to that user (only they see it); null: shared again; absent: as it was.
     if (b.owner !== undefined) await ctx.runMutation(internal.access.setOwner, { mailbox: b.name, userId: b.owner });
-    // `quiet`: no pushes and no unread badge (test mailboxes); absent: as it was.
-    if (b.quiet !== undefined) await ctx.runMutation(internal.quiet.set, { mailbox: b.name, quiet: b.quiet });
     return json({ id }, 201);
   }),
 });
