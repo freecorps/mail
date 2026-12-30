@@ -332,7 +332,12 @@ export type SetNotificationsArgs = { mailbox?: string; enabled?: boolean; previe
 
 
 const q = makeFunctionReference;
+export type AccessRequest = { id: string; userId: string; name: string | null; email: string | null };
 export const api = {
+  console: {
+    pendingAccess: q<"query", Record<string, never>, AccessRequest[]>("console:pendingAccess"),
+    decideAccess: q<"mutation", { id: string; email: string | null; mailboxes: string[] | null }, boolean>("console:decideAccess"),
+  },
   inbox: {
     me: q<"query", Record<string, never>, Me | null>("inbox:me"),
     requestAccess: q<"mutation", Record<string, never>, null>("inbox:requestAccess"),
