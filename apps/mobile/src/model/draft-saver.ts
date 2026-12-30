@@ -119,6 +119,12 @@ export function createDraftSaver(o: DraftSaverOptions) {
     if (discarding || gen === orphaned) drop(saved);
     else if (gen === generation) id = saved;
   };
+  const refused = (e: unknown, withId: string | null, gen: number) => {
+    if (!withId || id !== withId) return;
+    // A draft deleted elsewhere (sent or discarded on another device): the latest text starts a new one.
+    id = null;
+    if (gen === generation && !discarding && /draft not found/i.test(e instanceof Error ? e.message : "")) pending ??= written;
+  };
   const settled = (p: Promise<void>): Promise<void> =>
     p.finally(() => {
       // Another one went right behind it.
@@ -150,12 +156,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
       inflightDrop = drop;
       inflight = req.then(
         (r) => landed(r.id, gen, drop),
-        (e: unknown) => {
-          if (!withId || id !== withId) return;
-          // A draft deleted elsewhere (sent or discarded on another device): the latest text starts a new one.
-          id = null;
-          if (gen === generation && !discarding && /draft not found/i.test(e instanceof Error ? e.message : "")) pending ??= written;
-        },
+        (e: unknown) => refused(e, withId, gen),
       );
     }
     return settled(inflight);
@@ -173,13 +174,16 @@ export function createDraftSaver(o: DraftSaverOptions) {
     pending = null;
     const gen = generation;
     const { req, answered, drop } = saveIt(args, id);
-    let behind: Promise<unknown> = answered;
-    if (!id) {
+    const withId = id;
+    if (!withId) {
       // The one before may give no id (refused, or a delete): this one does.
       inflightId = answered;
       inflightDrop = drop;
-      behind = req.then((r) => landed(r.id, gen, drop), () => {});
     }
+    const behind = req.then(
+      (r) => (withId ? undefined : landed(r.id, gen, drop)),
+      (e: unknown) => refused(e, withId, gen),
+    );
     inflight = Promise.all([inflight, behind]).then(() => {});
     return settled(inflight);
   };

@@ -476,6 +476,25 @@ describe("draft autosave", () => {
     expect(late.mock.lastCall![0]).toEqual(args("Antes um dois"));
     expect(l.id()).toBe("d3");
 
+    // Deleted between two saves: the one behind is refused, and its text starts a new draft (also once closed).
+    const replies: Array<() => void> = [];
+    const between = vi.fn((a: SaveDraftArgs) =>
+      a.id
+        ? new Promise<{ id: string }>((resolve, reject) => replies.push(replies.length ? () => reject(new Error("draft not found")) : () => resolve({ id: "d1" })))
+        : Promise.resolve({ id: "d4" }),
+    );
+    const b = createDraftSaver({ save: between, remove: async () => true, delay: 0 });
+    b.adopt("d1");
+    b.update(args("Antes um"));
+    void b.flush();
+    b.update(args("Antes um dois"));
+    void b.close();
+    for (const a of replies) a();
+    await flush();
+    await flush();
+    expect(between.mock.lastCall![0]).toEqual(args("Antes um dois"));
+    expect(b.id()).toBe("d4");
+
     // Refused for another reason: not tried again by itself.
     const no = vi.fn(async (_: SaveDraftArgs): Promise<{ id: string }> => Promise.reject(new Error("too many")));
     const t = createDraftSaver({ save: no, remove: async () => true, delay: 0 });
