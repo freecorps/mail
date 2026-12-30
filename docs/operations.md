@@ -272,6 +272,15 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   - Prova das caixas efêmeras por HTTP e por MCP: ok. Web: `ember-mail-web` republicado, HTML no ar igual ao do build.
   - **Para voltar:** o caminho é o do quarto deploy, a partir do commit 5dbaac3. A volta com as tabelas e o índice desta
     pilha não foi ensaiada: rode antes o preflight desse commit.
+- **Sexto deploy de 2026-12-30** (#118, #119, #120, #123 e #125: editar uma mensagem agendada com arquivos grandes ou de
+  colegas, conteúdo coberto no seletor de apps, rascunhos que não se perdem, build de release do Android; SDK 0.4.0).
+  - Ordem: API, publicada da branch do #118 antes do merge; os cinco PRs de uma vez (um só build do app, porque o #119 e
+    o #125 mudam o código nativo); web; SDK.
+  - Preflight aceito, `ops deploy` em 28 s, shard pronto, inventário só com adição, `e2e` ok. A API não mudou entre esse
+    deploy e o merge. Web: `ember-mail-web` republicado, HTML e arquivos no ar iguais aos do build.
+  - SDK: a tag `sdk-v0.4.0` publicou `@freecorps/mail-sdk` pelo `sdk-release.yml`.
+  - **Para voltar:** a API volta ao commit do quinto deploy (`e551746`), sem mudança de schema a desfazer. Um app novo
+    com a API antiga não consegue salvar a edição de uma mensagem agendada que leva arquivos de um colega.
 - **Ember 0.11.0** (do 0.10.0). Se partir do 0.9.0, valem também os passos do 0.10.0 acima.
   - O Worker pode responder a `/api/auth/token` e `/api/auth/get-session` com uma autorização temporária
     vinculada à sessão (grant). A web a recebe num cookie HttpOnly e o app a mantém em memória.
