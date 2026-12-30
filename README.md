@@ -226,9 +226,9 @@ cd apps/web && bun run dev   # web inbox at http://localhost:5180 (proxies to th
 
 For operations, production deploys and teardown, see [`docs/operations.md`](docs/operations.md).
 
-#See the [inbox rollout guide](docs/implementacao.md) (pt-BR) for search operators, shortcuts, limits and outstanding work.
+See the [inbox rollout guide](docs/implementacao.md) (pt-BR) for search operators, shortcuts, limits and outstanding work.
 
-## API (summary)
+### API (summary)
 
 `POST /emails` (+ `Idempotency-Key`), `POST /emails/batch`, `GET /emails` (filters: `status`, `tag`, `to`, `since`,
 `until`), `GET /emails/:id`, `GET /emails/:id/events`, `POST /emails/:id/cancel`, `/domains`, `/api-keys`
