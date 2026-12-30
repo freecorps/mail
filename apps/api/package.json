@@ -10,7 +10,6 @@
     "typecheck": "ember codegen && tsc -p tsconfig.json --noEmit",
     "test": "ember codegen && tsc -p tsconfig.json --noEmit && vitest run",
     "dev": "ember dev",
-    "deploy": "ember deploy --wait",
     "ops": "bun scripts/prod.ts",
     "domains": "bun scripts/domains.ts"
   },

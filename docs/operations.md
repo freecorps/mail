@@ -244,6 +244,21 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
     2026-07-28): cada um criou uma caixa, recebeu um email real de `teste-a@` em 3 a 4 s, com o link e o código, e a
     apagou. A chave da prova foi revogada e passou a receber 401.
   - A web não mudou.
+- **Quarto deploy de 2026-12-30** (#112: Ember 0.12.3 → 0.13.5; caixa efêmera vencida, apagada ou cheia recusa todo email).
+  - Preflight: 1 passo (a tabela `email$sensitive`, vazia). `ops deploy` do `main`: 52 s, shard pronto no schema novo, sem
+    `migrationError`. Inventário: só adição. `e2e`: ok.
+  - Prova das caixas efêmeras por HTTP e por MCP: ok. Com uma regra de "permitir" para `teste-a@`, o email atrasado dele
+    voltou com bounce e não entrou em nenhuma caixa. A chave, a caixa, a regra e a supressão da prova foram apagadas.
+  - Web: `ember-mail-web` republicado do mesmo commit, porque parte da correção de segurança do Ember 0.12.3 fica no
+    cliente. O app sai pelo `mobile.yml`, sem build nativo (`ember-expo-push` continua em 0.12.3).
+  - **Para voltar ao 0.12:** o `ops deploy` do commit anterior deve parar na checagem de volta de schema (a tabela nova).
+    Em `apps/api`, no commit 284d28b, com `bun install` feito e as variáveis da Cloudflare, rode
+    `EMBER_ADMIN_TOKEN="$(security find-generic-password -a ember -s ember-mail-prod-admin -w)" bunx ember deploy --env prod --wait --allow-schema-rollback`.
+    Isso só vale enquanto o `defineApp` tiver `storage: { compactFormat: 3 }`: sem ele, as tabelas novas passam a um
+    formato que o 0.12 recusa. A ida e a volta foram ensaiadas localmente, com poucos dados. Tire o `compactFormat` num
+    deploy seguinte, quando o 0.13 tiver rodado sem problema.
+  - `ember deploy` sem `--env` agora é recusado, porque o `ember.json` tem mais de um ambiente. O script `deploy` de
+    `apps/api` saiu: a produção é publicada pelo `ops deploy`.
 - **Ember 0.11.0** (do 0.10.0). Se partir do 0.9.0, valem também os passos do 0.10.0 acima.
   - O Worker pode responder a `/api/auth/token` e `/api/auth/get-session` com uma autorização temporária
     vinculada à sessão (grant). A web a recebe num cookie HttpOnly e o app a mantém em memória.
