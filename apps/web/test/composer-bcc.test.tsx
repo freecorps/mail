@@ -86,6 +86,18 @@ describe("reply Cco", () => {
     expect(screen.queryByRole("combobox", { name: "Cc" })).toBeNull();
   });
 
+  it("an empty reply keeps a draft for a Cc the member chose, not for the one reply all fills in", async () => {
+    const { a, client, wrapper } = setup();
+    const drafts = async () => (await client.query(api.inbox.drafts, { threadId: a.threadId })).map((d) => d.cc);
+    render(<Reply threadId={a.threadId} />, { wrapper });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Responder a todos" }));
+    await screen.findByText("latest@user.test");
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(await drafts()).toEqual([]);
+    fireEvent.change(screen.getByRole("combobox", { name: "Cc" }), { target: { value: "added@user.test," } });
+    await waitFor(async () => expect(await drafts()).toEqual([["latest@user.test", "added@user.test"]]), { timeout: 3000 });
+  });
+
   it("a bad address is named under the field (marked invalid) and nothing is sent", async () => {
     const { a, client, wrapper } = setup();
     await client.mutation(api.inbox.saveDraft, { kind: "reply", threadId: a.threadId, text: "Corrigido", bodyHtml: "<p>Corrigido</p>" });

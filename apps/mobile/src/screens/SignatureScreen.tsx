@@ -73,7 +73,7 @@ export function SignatureScreen() {
       saverFor(mailbox).cancel();
       formats.current.delete(mailbox ?? "");
     }
-    if (on) void set({ mailbox, plainOnly: true, text: start || "—" }).catch(() => {});
+    if (on) void set({ mailbox, plainOnly: true, text: start || "—" }).catch(() => notify(t("common.error")));
     else void del({ mailbox, mobileEditor: true }).catch(() => notify(t("common.error")));
   };
 
