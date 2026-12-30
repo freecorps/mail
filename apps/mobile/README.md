@@ -178,6 +178,9 @@ app's `google-services.json` at build time (`GOOGLE_SERVICES_JSON`, a path outsi
     before JS listens, and expo-quick-actions only reads the launch options. Worth reporting upstream.
   - iOS: the app lock's screen (`LockWindow.swift`), in a window above everything: a React Native `Modal` does not open
     over a sheet, and a screen opened while locked closes it.
+  - With the lock on, the app switcher shows no mail (`setCover`). iOS: a window with a padlock from the moment a scene
+    stops being active until it is back, or until the lock takes over. Android: no thumbnail (13 and later), or
+    `FLAG_SECURE` (before 13), which also blocks screenshots.
   - Android: the home-screen widgets (`setWidget`, `MailWidgets.kt`).
 - **Testing on a simulator**:
   - iOS: `xcrun simctl push <udid> app.freecorps.mail payload.apns` with an `aps.category` of `mail` and the data

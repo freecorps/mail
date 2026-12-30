@@ -60,6 +60,70 @@ final class LockWindows {
   private var windows: [UIWindow] = []
   private var observers: [NSObjectProtocol] = []
 
+  // With the lock on, the inbox is covered as soon as a scene stops being active, before iOS takes the picture the app
+  // switcher shows. (The lock itself comes later, from JS, once the app is in the background.)
+  private var covers: [UIWindow] = []
+  private var coverObservers: [NSObjectProtocol] = []
+  /** The app went to the background and its lock has not come up yet: the cover waits for it. */
+  private var awaitingLock = false
+
+  func setCover(_ on: Bool) {
+    guard on else {
+      coverObservers.forEach(NotificationCenter.default.removeObserver)
+      coverObservers = []
+      awaitingLock = false
+      uncover()
+      return
+    }
+    guard coverObservers.isEmpty else { return }
+    let center = NotificationCenter.default
+    coverObservers = [
+      center.addObserver(forName: UIScene.willDeactivateNotification, object: nil, queue: .main) { [weak self] note in
+        (note.object as? UIWindowScene).map { self?.cover($0) }
+      },
+      center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+        guard let self else { return }
+        self.awaitingLock = self.windows.isEmpty && self.observers.isEmpty
+        // A scene that was already inactive gets no other notice: the lock came off (Face ID) and the member left before
+        // it was active again.
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { self.cover(scene) }
+      },
+      center.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { [weak self] note in
+        guard let self, !self.awaitingLock, let scene = note.object as? UIWindowScene else { return }
+        self.uncover(scene)
+      },
+    ]
+  }
+
+  private func cover(_ scene: UIWindowScene) {
+    // The lock covers its scene already (the Face ID prompt also makes the app inactive).
+    guard !(windows + covers).contains(where: { $0.windowScene === scene }) else { return }
+    let icon = UIImageView(image: UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(textStyle: .largeTitle)))
+    icon.tintColor = .secondaryLabel
+    icon.translatesAutoresizingMaskIntoConstraints = false
+    let screen = UIViewController()
+    screen.view.backgroundColor = .systemBackground
+    screen.view.addSubview(icon)
+    NSLayoutConstraint.activate([
+      icon.centerXAnchor.constraint(equalTo: screen.view.centerXAnchor),
+      icon.centerYAnchor.constraint(equalTo: screen.view.centerYAnchor),
+    ])
+    let window = UIWindow(windowScene: scene)
+    window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 2)
+    window.rootViewController = screen
+    window.isHidden = false // Not key: what is being typed keeps the keyboard when the member comes straight back.
+    covers.append(window)
+  }
+
+  /** Takes the cover off one scene, or off all of them. */
+  private func uncover(_ scene: UIWindowScene? = nil) {
+    for window in covers where scene == nil || window.windowScene === scene {
+      window.isHidden = true
+      window.rootViewController = nil
+    }
+    covers.removeAll { $0.isHidden }
+  }
+
   func show(_ options: LockOptions) {
     model.options = options
     if observers.isEmpty {
@@ -72,6 +136,8 @@ final class LockWindows {
     }
     cover()
     silenceOthers()
+    awaitingLock = false
+    uncover()
   }
 
   func hide() {

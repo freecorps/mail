@@ -6,7 +6,7 @@
 // - The quick action that launched the app. Under the UIScene life cycle Expo forwards a cold-start shortcut as
 //   `application(_:performActionFor:)`, before JS listens, and expo-quick-actions reads its `initial` only from the
 //   launch options (empty with scenes). The subscriber below keeps the latest shortcut until JS takes it.
-// - The app lock's window (LockWindow.swift).
+// - The app lock's window, and the cover the app switcher shows while the lock is on (LockWindow.swift).
 import ExpoModulesCore
 import UIKit
 
@@ -67,5 +67,14 @@ public class MailSystemModule: Module {
     AsyncFunction("hideLock") { () in
       LockWindows.shared.hide()
     }.runOnQueue(.main)
+
+    AsyncFunction("setCover") { (on: Bool) in
+      LockWindows.shared.setCover(on)
+    }.runOnQueue(.main)
+
+    // A reload of the JS: the new one turns it on again if the lock is on.
+    OnDestroy {
+      DispatchQueue.main.async { LockWindows.shared.setCover(false) }
+    }
   }
 }
