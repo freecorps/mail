@@ -27,8 +27,9 @@ function AccountLock({ storageKey, children }: { storageKey: string; children: R
   const busy = useRef(false);
   useEffect(() => {
     const sub = AppState.addEventListener("change", (next) => {
-      if (next !== "background") return;
-      state.background();
+      if (next === "active") state.returned(Date.now());
+      else if (next !== "background") return;
+      else state.left(Date.now());
       setView(state.snapshot());
     });
     return () => { sub.remove(); state.background(); };
