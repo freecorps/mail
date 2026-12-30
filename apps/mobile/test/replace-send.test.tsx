@@ -277,7 +277,7 @@ describe("Enviar on an edited scheduled message", () => {
     await tapSend();
     await delayEnds();
     expect(at.forward.mock.lastCall![0]).toMatchObject({ replaceEmailId: "e1" });
-    // The deleted message's files go along: the scheduled one, still pending, carries them too.
+    // The deleted message's files go along, once each: the scheduled one, still pending, carries them too.
     expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.threadGone");
     const files = [{ file: "f-ana", filename: "ana.pdf", contentType: "application/pdf" }, colleagues];
     const c = back()!;
@@ -393,7 +393,48 @@ describe("the conversation was deleted before a scheduled reply got there", () =
     expect(back()).toMatchObject(asNew);
   });
 
-  it("another refusal of the bar opens nothing", async () => {
+  it.each(["the bar", "the composer"])("another refusal of a message sent from %s: it comes back, and can go again", async (from) => {
+    at.drafts = [written];
+    at.params = { threadId: "t1" };
+    at.reply.mockRejectedValueOnce(refusal("too many"));
+    if (from === "the bar") bar();
+    else render(<ComposeScreen />);
+    await tapSend();
+    await delayEnds();
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.sendFailed");
+    expect(at.push).toHaveBeenCalledTimes(1);
+    at.params = at.push.mock.calls[0]![0].params;
+    expect(at.params).toMatchObject({ threadId: "t1" });
+    // The draft may be gone by then (first saved offline, it goes away with the send).
+    at.drafts = [];
+    cleanup();
+    render(<ComposeScreen />);
+    await tapSend();
+    await delayEnds();
+    expect(at.reply.mock.lastCall![0]).toMatchObject({ threadId: "t1", text: "Até amanhã", cc: ["rui@user.test"], attachments: [mine] });
+  });
+
+  it("another refusal of a new message: it comes back over its draft", async () => {
+    at.params = { mailbox: "support", restore: keepUndoneCompose(edited({ replaceEmailId: undefined, apart: true })) };
+    await autosaved(() => render(<ComposeScreen />));
+    at.compose.mockRejectedValueOnce(refusal("too many"));
+    await tapSend();
+    await delayEnds();
+    expect(at.push.mock.calls[0]![0].params).toMatchObject({ mailbox: "support", draftId: "d1" });
+    expect(back()).toMatchObject({ to: ["ana@user.test"], text: "Corrigido" });
+  });
+
+  it("signed out: nothing sent from the bar comes back", async () => {
+    at.drafts = [written];
+    at.reply.mockRejectedValueOnce(refusal("dropped", "discarded"));
+    bar();
+    await tapSend();
+    await delayEnds();
+    expect(at.push).not.toHaveBeenCalled();
+    expect(at.alert).not.toHaveBeenCalled();
+  });
+
+  it("another refusal of a schedule: the bar stays open with the text", async () => {
     at.drafts = [written];
     at.reply.mockRejectedValue(refusal("too many"));
     const onClose = bar();

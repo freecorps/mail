@@ -62,6 +62,8 @@ type Init = {
   /** Kept apart from the thread's drafts: it replaces a scheduled message, or did until that one was gone. */
   apart?: boolean;
   signature?: boolean;
+  /** It came back from memory: its Cc is the one it had, not reply all's. */
+  kept?: boolean;
   kind: DraftKind;
   mode: ReplyMode;
   threadId?: string;
@@ -176,7 +178,7 @@ export function ComposeScreen() {
   return (
     <Composer
       key={frozen.current ?? key}
-      init={{ ...init, bodyHtml: undone && undone.text === init.text ? undone.bodyHtml : init.draft?.bodyHtml, replaceEmailId: undone?.replaceEmailId, replaceAt: undone?.replaceAt, replaceFiles: undone?.replaceFiles, apart, signature: undone?.signature }}
+      init={{ ...init, bodyHtml: undone && undone.text === init.text ? undone.bodyHtml : init.draft?.bodyHtml, replaceEmailId: undone?.replaceEmailId, replaceAt: undone?.replaceAt, replaceFiles: undone?.replaceFiles, apart, kept: !!undone, signature: undone?.signature }}
       thread={detail?.thread ?? null}
       messages={detail?.messages ?? []}
       // A new conversation gets a draft of its own; a thread has one per kind, which may hold something else.
@@ -224,7 +226,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   const own = useMemo(() => mailboxes.map((b) => b.address), [mailboxes]);
   const others = useMemo(() => (thread ? replyAllCc(messages as Message[], box?.address ?? "", thread.contact) : []), [messages, thread, box?.address]);
   const [to, setTo] = useState<string[]>(init.to);
-  const [cc, setCc] = useState<string[]>(init.draft || init.apart ? init.cc : mode === "all" ? others : init.cc);
+  const [cc, setCc] = useState<string[]>(init.draft || init.kept ? init.cc : mode === "all" ? others : init.cc);
   const [bcc, setBcc] = useState<string[]>(init.draft?.bcc ?? init.bcc ?? []);
   // What is still being typed in each recipients row: it counts as a token when sending and in the draft.
   const [typed, setTyped] = useState({ to: "", cc: "", bcc: "" });
@@ -456,11 +458,11 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     const reopen = (params: Record<string, string>) => () => open(params);
     // The new version of a scheduled message: whatever stops it after the sheet closed, the text comes back.
     const deliver = (run: () => Promise<unknown>, params: Record<string, string>) => {
-      // An ordinary message keeps its draft; one kept apart from the thread's draft has nothing but this.
+      // From memory, over its draft if there is one: a draft first saved offline goes away with the send.
       if (!replaces) return void run().catch((e) => {
-        if (orphan(e, sent) || drafted || replaceFailure(e) === "dropped") return;
+        if (orphan(e, sent) || replaceFailure(e) === "dropped") return;
         notSent(t("compose.sendFailed"));
-        open(params);
+        router.push({ pathname: "/compose", params: { ...params, restore: restored() } });
       });
       void sendReplacement({
         connected: () => emberClient.connectionState().connected,
@@ -506,7 +508,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
         { kind: "compose", text },
         () => {
           const id = draftId();
-          deliver(() => composeM({ ...args, ...(id ? { draftId: id } : {}) }), { mailbox: from });
+          deliver(() => composeM({ ...args, ...(id ? { draftId: id } : {}) }), { mailbox: from, ...(id ? { draftId: id } : {}) });
           saver.sent(id);
         },
         () => {
