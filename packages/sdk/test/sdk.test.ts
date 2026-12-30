@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { EmberMail, verifyWebhook, WebhookVerificationError } from "../src/index.ts";
 
 function fake(status = 200, reply: unknown = { id: "e1" }) {
@@ -51,6 +51,142 @@ describe("EmberMail", () => {
       "POST /inbox/threads/t1/reply",
       "DELETE /api-keys/k1",
     ]);
+  });
+
+  test("ephemeral: paths, and wait goes on over several requests until a message, the deadline or an error", async () => {
+    const { calls, f } = fake(200, {});
+    const mail = new EmberMail("em_x", { baseUrl: "https://mail.test", fetch: f });
+    await mail.ephemeral.create({ ttl_minutes: 30 });
+    await mail.ephemeral.list();
+    await mail.ephemeral.get("i 1");
+    await mail.ephemeral.messages("i1");
+    await mail.ephemeral.messages("i1", { after: "m1", from: "@app.test", subject: "Olá & oi" });
+    await mail.ephemeral.message("i1", "m1");
+    await mail.ephemeral.remove("i1");
+    expect(calls[0]!.body).toEqual({ ttl_minutes: 30 });
+    expect(calls.map((c) => `${c.method} ${c.url.slice("https://mail.test".length)}`)).toEqual([
+      "POST /ephemeral-inboxes",
+      "GET /ephemeral-inboxes",
+      "GET /ephemeral-inboxes/i%201",
+      "GET /ephemeral-inboxes/i1/messages",
+      "GET /ephemeral-inboxes/i1/messages?after=m1&from=%40app.test&subject=Ol%C3%A1+%26+oi",
+      "GET /ephemeral-inboxes/i1/messages/m1",
+      "DELETE /ephemeral-inboxes/i1",
+    ]);
+  });
+
+  test("ephemeral.wait: several requests until a message, the deadline, an error or an abort; never past its time", async () => {
+    vi.useFakeTimers();
+    try {
+      const seen: Array<{ after: string | null; timeout: number; at: number }> = [];
+      /** `answer` gets the request's number (from 1) and how long it may hold; after `ms` it gives a body, or an HTTP status. */
+      const service = (answer: (n: number, holdMs: number) => { ms: number; body?: unknown; status?: number; headers?: Record<string, string> }) => {
+        seen.length = 0;
+        const start = performance.now();
+        const f = ((u: string, init: RequestInit) =>
+          new Promise((resolve, reject) => {
+            const q = new URL(u).searchParams;
+            seen.push({ after: q.get("after"), timeout: Number(q.get("timeout")), at: performance.now() - start });
+            const a = answer(seen.length, Number(q.get("timeout")) * 1000);
+            init.signal!.addEventListener("abort", () => reject(new Error("aborted")));
+            if (a.ms !== Infinity) setTimeout(() => resolve(typeof a.body === "string" ? new Response(a.body) : Response.json(a.body ?? {}, { status: a.status ?? 200, headers: a.headers ?? {} })), a.ms);
+          })) as unknown as typeof fetch;
+        return new EmberMail("emi_x", { baseUrl: "https://mail.test", fetch: f });
+      };
+      const run = async (mail: EmberMail, o: Parameters<EmberMail["ephemeral"]["wait"]>[1] = {}) => {
+        const start = performance.now();
+        let done: { r: Awaited<ReturnType<EmberMail["ephemeral"]["wait"]>>; ms: number } | undefined;
+        void mail.ephemeral.wait("i1", o).then((r) => (done = { r, ms: performance.now() - start }));
+        while (!done) await vi.advanceTimersByTimeAsync(100);
+        return done;
+      };
+      const none = { message: null };
+      const message = { id: "m2", subject: "Hi", from: { email: "a@b.test" } };
+
+      // Three requests: two held to the end, then the message.
+      const got = await run(service((n, hold) => (n < 3 ? { ms: hold, body: none } : { ms: 10, body: { message } })), { after: "m1", timeoutMs: 120_000 });
+      expect(got.r).toEqual({ data: message, error: null });
+      expect(seen.map((s) => [s.after, Math.round(s.timeout)])).toEqual([["m1", 50], ["m1", 50], ["m1", 20]]);
+
+      // Nothing: 60 s by default. A service that hangs, or asks to retry much later, does not stretch it.
+      const quiet = await run(service((_n, hold) => ({ ms: hold, body: none })));
+      expect(quiet.r.error).toMatchObject({ name: "timeout", retryable: true });
+      expect(Math.round(quiet.ms / 1000)).toBe(60);
+      expect((await run(service(() => ({ ms: Infinity })), { timeoutMs: 1000 })).ms).toBeLessThan(4500);
+      const down = await run(service(() => ({ ms: 1, status: 503, headers: { "retry-after": "60" } })), { timeoutMs: 1000 });
+      expect([down.r.error?.statusCode, down.ms < 4500]).toEqual([503, true]);
+      // Asked to come back in 5 s, it does.
+      expect((await run(service((n) => (n === 1 ? { ms: 0, status: 503, headers: { "retry-after": "5" } } : { ms: 0, body: { message } })))).r.data).toEqual(message);
+      expect(Math.round(seen[1]!.at / 1000)).toBe(5);
+      // Longer than a timer can be, or no number at all.
+      for (const timeoutMs of [Infinity, 2 ** 31]) expect((await run(service((n) => ({ ms: 10, body: n < 3 ? none : { message } })), { timeoutMs })).r.data).toEqual(message);
+      expect((await run(service(() => ({ ms: 1, body: none })), { timeoutMs: NaN })).r.error?.name).toBe("validation_error");
+      expect(seen).toHaveLength(0);
+      // A request that hangs is given up 10 s past what it asked for, and tried again.
+      expect((await run(service((n) => (n === 1 ? { ms: Infinity } : { ms: 1, body: { message } })), { timeoutMs: 120_000 })).ms).toBeLessThan(62_000);
+
+      // A short outage does not end a long wait; one that lasts is what it reports.
+      expect((await run(service((n) => (n < 6 ? { ms: 1, status: 502 } : { ms: 1, body: { message } })), { timeoutMs: 300_000 })).r.data).toEqual(message);
+      expect((await run(service(() => ({ ms: 1, status: 502 })), { timeoutMs: 5000 })).r.error).toMatchObject({ statusCode: 502 });
+
+      // Whatever answers at once is not asked in a tight loop.
+      await run(service(() => ({ ms: 0, body: none })), { timeoutMs: 10_000 });
+      expect(seen.length).toBeLessThanOrEqual(12);
+      // One look, no wait.
+      expect((await run(service(() => ({ ms: 1, body: none })), { timeoutMs: 0 })).r.error?.name).toBe("timeout");
+      expect(seen).toMatchObject([{ timeout: 0 }]);
+
+      // An inbox that expired meanwhile, or something else answering at that address, ends it.
+      expect((await run(service(() => ({ ms: 1, status: 404, body: { statusCode: 404, name: "not_found", message: "gone" } })))).r.error).toMatchObject({ statusCode: 404, name: "not_found" });
+      for (const body of ["", "<html>", {}]) expect((await run(service(() => ({ ms: 1, body })))).r.error).toMatchObject({ name: "invalid_response", retryable: false });
+      expect(seen).toHaveLength(1);
+
+      // The system's clock set back an hour during the wait does not stretch it: `wait` must not measure with `Date.now()`
+      // (with it, this one ends only at the 3 s of grace, after 8 s).
+      setTimeout(() => vi.setSystemTime(Date.now() - 3_600_000), 1500);
+      const back = await run(service((_n, hold) => ({ ms: Math.min(hold, 1000), body: none })), { timeoutMs: 5000 });
+      expect(back.ms).toBeLessThan(6000);
+      expect(seen.length).toBeLessThanOrEqual(7);
+
+      const ctl = new AbortController();
+      setTimeout(() => ctl.abort(), 2000);
+      const cut = await run(service((_n, hold) => ({ ms: hold, body: none })), { signal: ctl.signal });
+      expect([cut.r.error?.name, cut.ms < 2500]).toEqual(["aborted", true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a body that stalls or is cut after its headers: the timeout and the signal still hold", async () => {
+    let asked = 0;
+    /** Answers the headers and half a body; then nothing more, or a broken connection. */
+    const half = (end: "stall" | "cut", status = 200) =>
+      new EmberMail("em_x", {
+        baseUrl: "https://mail.test",
+        retries: 0,
+        fetch: (async (_u: string, init: RequestInit) => {
+          asked++;
+          const body = new ReadableStream({
+            start(c) {
+              c.enqueue(new TextEncoder().encode('{"message":'));
+              if (end === "cut") setTimeout(() => c.error(new TypeError("terminated")), 5);
+              else init.signal!.addEventListener("abort", () => c.error(new Error("aborted")));
+            },
+          });
+          return new Response(body, { status });
+        }) as typeof fetch,
+      });
+    expect((await half("stall").emails.get("e1", { timeoutMs: 20 })).error).toMatchObject({ name: "timeout", outcome: "unknown", retryable: true });
+    expect((await half("cut").emails.get("e1")).error).toMatchObject({ name: "network_error", outcome: "unknown", retryable: true });
+    // The status alone already says it was refused.
+    expect((await half("cut", 422).emails.get("e1")).error).toMatchObject({ statusCode: 422, outcome: "not_sent", retryable: false });
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 20);
+    expect((await half("stall").ephemeral.wait("i1", { signal: ctl.signal })).error).toMatchObject({ name: "aborted" });
+    // Cut connections are a short outage: the wait asks again, and reports them only when they last.
+    asked = 0;
+    expect((await half("cut").ephemeral.wait("i1", { timeoutMs: 1100 })).error).toMatchObject({ name: "network_error", retryable: true });
+    expect(asked).toBeGreaterThan(1);
   });
 
   test("sends retry a server error or no answer with the same idempotency key; a refusal (4xx) is not retried", async () => {
