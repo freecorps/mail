@@ -561,7 +561,13 @@ describe("mail app", () => {
     expect(await listed("quietbox")).toMatchObject({ quiet: false, catch_all: true });
     expect(await pushed(t._id)).toContain("heitor");
     expect((await make({ quiet: true })).error).toMatchObject({ statusCode: 422 });
+    // No longer the catch-all: the old mark does not come back.
     expect((await admin.inbox.upsertMailbox({ name: "quietbox", address: "quietbox@acme.test", catch_all: false })).error).toBeNull();
+    expect(await listed("quietbox")).toMatchObject({ quiet: false, catch_all: false });
+    expect(await pushed(t._id)).toContain("heitor");
+    // Both at once are refused, and nothing is saved.
+    expect((await admin.inbox.upsertMailbox({ name: "quietbox", address: "quietbox@acme.test", display_name: "Changed", catch_all: true, quiet: true })).error).toMatchObject({ statusCode: 422 });
+    expect(await listed("quietbox")).toMatchObject({ quiet: false, catch_all: false, display_name: null });
 
     // Quiet belongs to that mailbox, not to its name: made again with the same name, it notifies.
     expect((await make({ quiet: true })).error).toBeNull();
