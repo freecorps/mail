@@ -6,7 +6,7 @@ import type { AttachmentArg } from "./lib/uploads";
 export type ThreadStatus = "open" | "waiting" | "closed" | "spam";
 export type Direction = "inbound" | "outbound" | "note";
 
-import type { Address, PageOpts, ThreadsArgs, ContactData } from "@freecorps/mail-core";
+import type { Address, PageOpts, ThreadsArgs, ContactData, FolderArgs, FolderResult } from "@freecorps/mail-core";
 export type { Address, PageOpts, ThreadsArgs } from "@freecorps/mail-core";
 
 export interface Attachment {
@@ -341,6 +341,7 @@ export const api = {
     views: q<"query", Record<string, never>, ViewCounts>("inbox:views"),
     thread: q<"query", { threadId: string }, ThreadDetail>("inbox:thread"),
     search: q<"query", { query: string; mailbox?: string }, SearchHit[]>("inbox:search"),
+    folder: q<"query", FolderArgs, FolderResult>("inbox:folder"),
     contacts: q<"query", Record<string, never>, ContactData>("inbox:contacts"),
     recent: q<"query", { threads?: number }, { threads: Thread[]; messages: Message[] }>("inbox:recent"),
     members: q<"query", { mailbox: string }, Member[]>("inbox:members"),

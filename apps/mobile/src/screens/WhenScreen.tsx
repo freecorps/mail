@@ -21,12 +21,16 @@ export function WhenScreen() {
   const ios = process.env.EXPO_OS === "ios";
   // The current request, not the one at mount: a later snooze or send later that reuses this sheet runs its own pick.
   const req = useSyncExternalStore(subscribeWhenRequest, whenRequest);
-  const [now] = useState(Date.now);
+  const [now, setNow] = useState(Date.now);
   const zone = deviceTimeZone();
   const [picked, setPicked] = useState(() => defaultCustom(now));
   const [error, setError] = useState(false);
   useEffect(() => {
-    if (!req) router.back();
+    if (!req) return router.back();
+    const current = Date.now();
+    setNow(current);
+    setPicked(defaultCustom(current));
+    setError(false);
   }, [req]);
   const choices = useMemo(() => (req ? laterChoices(req.purpose, { now, timeZone: zone, locale, clock24 }) : []), [req, now, zone, locale, clock24]);
   const detail = formatLater(picked, now, locale, clock24, zone);

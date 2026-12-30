@@ -2,6 +2,7 @@
 // waiting: apps/api `inbox:view`) and a "Mailboxes" section (icon, name, the address as subtitle, unread count), as a
 // native grouped list (SwiftUI Form / Material 3 list). Compose: a navigation bar button on iOS, a FAB on Android.
 // Offline / pending shows as a row of its own.
+import { FOLDERS } from "@freecorps/mail-core";
 import { FieldGroup, ListItem, Text } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
 import { router, useIsFocused } from "expo-router";
@@ -18,6 +19,7 @@ import { type, useColors, useTagColors } from "../theme";
 const MAILBOX_ICONS: Record<string, IconSpec> = { support: Icons.support, privacy: Icons.privacy };
 const mailboxIcon = (b: Mailbox) => (b.personal ? Icons.account : (MAILBOX_ICONS[b.name] ?? Icons.mailbox));
 
+const folderIcons = { drafts: Icons.compose, scheduled: Icons.scheduled, unassigned: Icons.unassign, sent: Icons.sent, spam: Icons.spam };
 const VIEW_ICONS: Record<InboxView, IconSpec> = { all: Icons.viewAll, assigned: Icons.viewAssigned, unread: Icons.viewUnread, waiting: Icons.viewWaiting, snoozed: Icons.snooze };
 
 /**
@@ -79,6 +81,9 @@ export function HomeScreen() {
                 <Text>{t(`views.${v}`)}</Text>
               </ListItem>
             ))}
+            {FOLDERS.map(kind => <ListItem key={kind} onPress={() => router.push({ pathname: "/folder", params: { kind } })} leading={<NativeIcon icon={folderIcons[kind]} color={c.tint} />}>
+              <Text>{t(`folders.${kind}`)}</Text>
+            </ListItem>)}
           </FieldGroup.Section>
           <FieldGroup.Section title={t("home.mailboxes")}>
             {vm.mailboxes.map((b) => (

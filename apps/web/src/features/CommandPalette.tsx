@@ -189,8 +189,7 @@ function Body(p: PaletteProps & { close: () => void }) {
               label={th.status === "closed" ? t("thread.unarchive") : t("thread.archive")}
               keys={["e"]}
               onSelect={run(() => {
-                swallow(setStatus({ threadId: th._id, status: th.status === "closed" ? "open" : "closed" }));
-                toast(th.status === "closed" ? t("thread.reopened") : t("thread.archived"));
+                actions.archive([{ threadId: th._id, status: th.status, unread: th.unreadCount > 0 }]);
               })}
             />
             <Item

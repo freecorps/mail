@@ -41,6 +41,9 @@ export function TagEditScreen() {
     left.current = true;
     router.back();
   }, [gone]);
+  const onLeave = useRef<() => void>(() => {});
+  const pendingName = useRef<string | null>(null);
+  useEffect(() => () => { if (!left.current) onLeave.current(); }, []);
   if (!tags) return <Loading />;
   if (gone) return null;
   const shownName = name ?? tag?.name ?? "";
@@ -51,8 +54,13 @@ export function TagEditScreen() {
 
   const saveName = () => {
     if (isNew || !tag || problem || clean === tag.name) return;
-    void update({ tagId: tag._id, name: clean }).catch(() => {});
+    if (pendingName.current === clean) return;
+    pendingName.current = clean;
+    void update({ tagId: tag._id, name: clean }).catch(() => notify(t("common.error"))).finally(() => {
+      if (pendingName.current === clean) pendingName.current = null;
+    });
   };
+  onLeave.current = saveName;
   const pickColor = (k: TagColor) => {
     haptics.selection();
     setColor(k);

@@ -1,7 +1,8 @@
 // The admin screen (`?a=<section>`, admins only): section nav and the section. Server info (an action) is fetched
 // once here and shared by the overview and domains.
 import { useEffect, useState } from "react";
-import { ArrowLeft, Ban, Globe, Inbox as InboxIcon, KeyRound, LayoutDashboard, Send, Users, Webhook } from "lucide-react";
+import { AuditLog } from "./AuditLog";
+import { History, ArrowLeft, Ban, Globe, Inbox as InboxIcon, KeyRound, LayoutDashboard, Send, Users, Webhook } from "lucide-react";
 import { useAction } from "@freecorps/ember-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/context";
@@ -24,6 +25,7 @@ registerStrings({ "pt-BR": adminPtBR, en: adminEn });
 
 const ICONS: Record<AdminSection, typeof Globe> = {
   overview: LayoutDashboard,
+  audit: History,
   domains: Globe,
   mailboxes: InboxIcon,
   members: Users,
@@ -85,7 +87,7 @@ export function AdminView(p: { section: AdminSection; onSection: (s: AdminSectio
           })}
         </ul>
       </nav>
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-5xl px-4 py-6 md:px-8 md:py-8">
           <SectionBoundary key={p.section}>
             {p.section === "overview" && <Overview server={server} serverError={serverError} onOpen={p.onSection} />}
@@ -96,9 +98,10 @@ export function AdminView(p: { section: AdminSection; onSection: (s: AdminSectio
             {p.section === "webhooks" && <Webhooks />}
             {p.section === "emails" && <Emails />}
             {p.section === "suppressions" && <Suppressions />}
+            {p.section === "audit" && <AuditLog />}
           </SectionBoundary>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

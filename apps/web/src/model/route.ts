@@ -5,7 +5,17 @@ import { VIEWS, type View } from "@/lib/api";
 import { THREAD_FILTERS, useDebounced, type ThreadFilter } from "./threads";
 
 /** Sections of the admin screen (`?a=`). */
-export const ADMIN_SECTIONS = ["overview", "domains", "mailboxes", "members", "keys", "webhooks", "emails", "suppressions"] as const;
+export const ADMIN_SECTIONS = [
+  "overview",
+  "domains",
+  "mailboxes",
+  "members",
+  "keys",
+  "webhooks",
+  "emails",
+  "suppressions",
+  "audit",
+] as const;
 export type AdminSection = (typeof ADMIN_SECTIONS)[number];
 
 export interface Route {

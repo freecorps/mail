@@ -2,10 +2,11 @@
 // On wide windows the panes are resizable (widths and the sidebar's collapsed state are prefs) and the reading mode
 // decides where a conversation opens: its own pane (split), or over the list at full width (full, focus). Phones show
 // one pane at a time.
+import { FOLDERS, type MailFolder } from "@freecorps/mail-core";
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Columns2, Columns3, LayoutList, PenSquare, Settings, WifiOff } from "lucide-react";
-import { useConnectionState, useEmberClient, useMutation } from "@freecorps/ember-react";
+import { useConnectionState, useEmberClient } from "@freecorps/ember-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -51,6 +52,7 @@ import { Today } from "./Today";
 
 // Split out of the main bundle: the palette loads while the browser is idle after the inbox shows (it opens with no
 // animation, so it must be there by the first ⌘K), and the admin screen only for admins who open it.
+const FolderDialog = lazy(() => import("./FolderDialog"));
 const loadPalette = () => import("./CommandPalette");
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
 const LazyAdminView = lazy(() => import("./admin/AdminView").then((m) => ({ default: m.AdminView })));
@@ -118,6 +120,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
   const rows = mailbox || view ? list_.rows : NO_ROWS;
   const counts = useViewCounts();
   const hasSpam = useHasSpam(view ? null : mailbox);
+  const [folderDialog, setFolderDialog] = useState<MailFolder | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
   const newMessage = useCallback(
@@ -151,7 +154,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
   const search = useRef<HTMLInputElement>(null);
   const actions = useThreadActions();
   const client = useEmberClient();
-  const markUnread = useMutation(api.inbox.markUnread);
+
   const { online } = useConnectionState();
 
   // The shell: wide windows get resizable panes; the sidebar collapses to a rail (button, `[`, or dragging it narrow).
@@ -252,10 +255,16 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
   // Title with the unread count (tabs in the background still tell there is mail).
   useEffect(() => {
     if (adminSection) return; // the admin screen titles the tab itself
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (icon) icon.href = boxes.totalUnread > 0 ? "/unread.svg" : "/favicon.svg";
     document.title = boxes.totalUnread > 0 ? `(${boxes.totalUnread}) ${t("app.name")}` : t("app.name");
+    return () => {
+      if (icon) icon.href = "/favicon.svg";
+      document.title = t("app.name");
+    };
   }, [boxes.totalUnread, t, adminSection]);
 
-  const modal = helpOpen || paletteOpen;
+  const modal = helpOpen || paletteOpen || !!folderDialog;
   const state = useRef({ rows, cursor, thread: route.thread, modal, admin: !!adminSection, selected, mailbox: view ? null : mailbox });
   useLayoutEffect(() => {
     state.current = { rows, cursor, thread: route.thread, modal, admin: !!adminSection, selected, mailbox: view ? null : mailbox };
@@ -312,6 +321,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
           // A row the server has not confirmed yet is not acted on.
           const row = s.rows.find((r) => r.threadId === target);
           if (row?.pending) return;
+          if (s.thread === target) open(null);
           actions.archive([row ? toTarget(row) : { threadId: target, status: cachedStatus(client, target), unread: false }]);
           return;
         }
@@ -326,6 +336,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
           if (!target) return;
           const row = s.rows.find((r) => r.threadId === target);
           if (row?.pending) return;
+          if (s.thread === target) open(null);
           actions.spam([row ? toTarget(row) : { threadId: target, status: cachedStatus(client, target), unread: false }]);
           return;
         }
@@ -345,11 +356,14 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
           anchor.current = r.cursor;
           return;
         }
-        case "unread":
-          if (!s.thread) return;
-          void markUnread({ threadId: s.thread }).catch(() => {});
-          navigate({ thread: null }, { push: true });
+        case "unread": {
+          const picked = visibleSelection(s.selected, s.rows);
+          const rows = picked.length ? picked : s.rows.filter((r) => r.threadId === target && !r.pending);
+          if (rows.length) actions.toggleRead(rows.map(toTarget));
+          else if (s.thread) actions.toggleRead([{ threadId: s.thread, unread: false, status: null }]);
+          if (s.thread && (!picked.length || picked.some((r) => r.threadId === s.thread))) open(null);
           return;
+        }
         case "reply":
         case "note":
           if (!s.thread) return;
@@ -410,7 +424,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, open, actions, client, markUnread, toggleSidebar, setSelected, newMessage]);
+  }, [navigate, open, actions, client, toggleSidebar, setSelected, newMessage]);
 
   // Where the list goes. A view or a mailbox starts on "all" (a status tab from elsewhere may not apply); search stays.
   const goView = useCallback(
@@ -481,6 +495,11 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
               {t(`views.${v}`)}
             </DropdownMenuRadioItem>
           ))}
+          {FOLDERS.map((kind) => (
+            <DropdownMenuItem key={kind} onSelect={() => setFolderDialog(kind)}>
+              {t(`folders.${kind}`)}
+            </DropdownMenuItem>
+          ))}
           {allTags.length > 0 && (
             <>
               <DropdownMenuSeparator />
@@ -529,6 +548,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
 
   const sidebar = (
     <Sidebar
+      onGlobal={setFolderDialog}
       me={me}
       mailboxes={boxes.mailboxes}
       loading={boxes.status === "loading"}
@@ -750,6 +770,16 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
           <PenSquare aria-hidden="true" />
         </Button>
       )}
+      <Suspense fallback={null}>
+        {folderDialog && (
+          <FolderDialog
+            key={folderDialog}
+            kind={folderDialog}
+            close={() => setFolderDialog(null)}
+            open={(id) => navigate({ admin: null, thread: id }, { push: true })}
+          />
+        )}
+      </Suspense>
       {/* One boundary each: a part still loading never blanks one already on screen. */}
       <Suspense fallback={null}>
         {dockUsed && <ComposeDock mailboxes={boxes.mailboxes} defaultMailbox={view ? null : mailbox} onOpenThread={(id) => open(id)} />}

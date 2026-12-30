@@ -213,7 +213,7 @@ function MemberDialog(p: {
   const ids = { name: useId(), admin: useId(), own: useId(), address: useId() };
   return (
     <Dialog open onOpenChange={(o) => !o && p.onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent closeLabel={t("common.close")} className="sm:max-w-md">
         <form
           className="grid gap-4"
           onSubmit={(e) => {

@@ -136,7 +136,7 @@ function MailboxDialog({ box, onClose }: { box: MailboxRow | null; onClose: () =
   const domain = address.includes("@") ? address.slice(address.lastIndexOf("@") + 1) : "";
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent closeLabel={t("common.close")} className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <form
           className="grid gap-4"
           onSubmit={(e) => {
