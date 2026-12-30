@@ -1,5 +1,6 @@
 import { useI18n } from "../i18n";
 import { pickFiles, type PickedFile } from "../lib/uploads";
+import { withPicker } from "../model/lock";
 import { notify } from "../model/undo";
 import { Icons } from "./icons";
 import { MenuButton } from "./ui";
@@ -34,7 +35,7 @@ export function AttachmentMenu({ add, onEdit, onDone }: {
   };
   const choose = (source: Source) => {
     void add(async () => {
-      const files = await select(source);
+      const files = await withPicker(() => select(source));
       if (files.length) onEdit();
       return files;
     }).catch(() => notify(t("common.error"))).finally(onDone);

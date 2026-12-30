@@ -1994,6 +1994,29 @@ describe("mail app", () => {
     expect(learned).toMatchObject({ spam: 0, ham: 1 });
   });
 
+  it("a message labeled spam, ham and then neither before the job runs leaves no trained word", async () => {
+    expect((await call("mutation", "testing:relabelToNull", {})).value).toBe(1);
+    const left = await until(async () => (await call("query", "testing:forgotten", {})).value, (v) => v.pending === 0);
+    expect(left.pending).toBe(0);
+    expect(left.word).toBeNull();
+    expect(left.sender?.spam ?? 0).toBe(0);
+    expect(left.sender?.ham ?? 0).toBe(0);
+  });
+
+  it("a delivery event writes the thread's marker, and deleting the conversation removes it", async () => {
+    await stateSetup();
+    const threadId = await threadIn("ea", "marcador de entrega");
+    const { emailId } = await mu("inbox:reply", { threadId, text: "Resposta" }, "eva");
+    const markers = async () => (await call("query", "testing:deliveryMarkers", { threadId })).value;
+    const sent = await until(async () => (await call("query", "testing:email", { id: emailId })).value, (e) => !!e?.messageId);
+    expect(await markers()).toEqual([]);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("delivered", sent.messageId, "ev-marker", { recipient: "rita@user.test" }));
+    expect(await until(markers, (m) => m.length > 0)).toMatchObject([{ emailId, status: "delivered" }]);
+    expect((await q("inbox:thread", { threadId }, "eva")).messages.find((m: any) => m.emailId === emailId).delivery).toMatchObject({ status: "delivered" });
+    await mu("inbox:deleteThread", { threadId }, "root-1");
+    expect(await markers()).toEqual([]);
+  });
+
   it("presence: who else is viewing or replying on a thread, for who sees it; never oneself", async () => {
     await stateSetup();
     const t = await threadIn("ea", "presença");

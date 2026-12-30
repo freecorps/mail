@@ -4,7 +4,7 @@ import { Alert, AppState, Modal, View } from "react-native";
 import { Icons } from "./components/icons";
 import { EmptyState } from "./components/ui";
 import { useI18n } from "./i18n";
-import { lockKey, lockState } from "./model/lock";
+import { lockKey, lockState, pickerOpen } from "./model/lock";
 import { useSession } from "./session";
 import { useColors } from "./theme";
 
@@ -30,8 +30,10 @@ function AccountLock({ storageKey, children }: { storageKey: string; children: R
   const busy = useRef(false);
   useEffect(() => {
     const sub = AppState.addEventListener("change", (next) => {
-      if (next !== "background") return;
-      state.background();
+      if (next === "active") state.returned(Date.now());
+      else if (next !== "background") return;
+      else if (process.env.EXPO_OS === "android" && pickerOpen()) state.picking(Date.now());
+      else state.background();
       setView(state.snapshot());
     });
     return () => { sub.remove(); state.background(); };
