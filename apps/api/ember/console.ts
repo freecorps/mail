@@ -10,8 +10,9 @@ import { action, components, internalQuery, mutation, query, type DatabaseReader
 import { internal } from "./_generated/api";
 import { isDomainName } from "@freecorps/ember-email/cloudflare";
 import { newToken, sha256Hex } from "../src/api.ts";
+import { isEphemeralAddress } from "../src/ephemeral.ts";
 import { newSecret } from "../src/webhooks.ts";
-import { owners, type Member } from "./access.ts";
+import { isEphemeralOwner, owners, type Member } from "./access.ts";
 import { PERMISSIONS } from "./keys.ts";
 
 const email = components.email.lib;
@@ -66,13 +67,16 @@ export const server = action({
   },
 });
 
+/** The mailboxes of the admin screens: without the ephemeral inboxes (ember/ephemeral.ts), which come and go. */
+const lastingMailboxes = (ctx: Pick<QueryCtx, "runQuery">, owned: Map<string, string>) => ctx.runQuery(email.mailboxes, {}).filter((b) => !isEphemeralOwner(owned.get(b.name)));
+
 /** Counts for the overview (mailbox counts exclude personal mailboxes). */
 export const overview = query({
   args: {},
   handler: (ctx) => {
     adminOf(ctx);
     const personal = owners(ctx.db);
-    const boxes = ctx.runQuery(email.mailboxes, {});
+    const boxes = lastingMailboxes(ctx, personal);
     const shared = boxes.map((b) => b.name).filter((n) => !personal.has(n));
     const unread = ctx.runQuery(email.unread, { mailboxes: shared });
     const domains = ctx.db.query("domains").collect();
@@ -80,7 +84,7 @@ export const overview = query({
       domains: domains.length,
       domainsVerified: domains.filter((d) => d.status === "verified").length,
       mailboxes: boxes.length,
-      personalMailboxes: personal.size,
+      personalMailboxes: boxes.filter((b) => personal.has(b.name)).length,
       threads: shared.reduce((n, b) => n + (unread[b]?.threads ?? 0), 0),
       unread: shared.reduce((n, b) => n + (unread[b]?.unread ?? 0), 0),
       keys: ctx.db.query("apiKeys").collect().filter((k) => !k.revokedAt).length,
@@ -191,7 +195,7 @@ export const mailboxes = query({
     adminOf(ctx);
     const personal = owners(ctx.db);
     const members = ctx.db.query("members").collect();
-    const boxes = ctx.runQuery(email.mailboxes, {}).sort((a, b) => a.name.localeCompare(b.name));
+    const boxes = lastingMailboxes(ctx, personal).sort((a, b) => a.name.localeCompare(b.name));
     const unread = ctx.runQuery(email.unread, { mailboxes: boxes.map((b) => b.name).filter((n) => !personal.has(n)) });
     return boxes.map((b) => {
       const owner = personal.get(b.name) ?? null;
@@ -230,6 +234,7 @@ export const saveMailbox = mutation({
     adminOf(ctx);
     const name = a.name.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name)) throw new Error("name: lowercase letters, digits, _ and - (up to 64)");
+    if (isEphemeralAddress(a.address.trim()) || isEphemeralAddress(`${name}@`)) throw new Error("tmp-… addresses belong to ephemeral inboxes");
     const retention = a.retention === undefined ? undefined : a.retention && (a.retention.closedDays || a.retention.spamDays) ? a.retention : null;
     return ctx.runMutation(email.upsertMailbox, {
       name,
@@ -256,9 +261,13 @@ export const members = query({
   },
 });
 
-/** Grants (or answers a request): only the fields sent change. An admin cannot take their own admin away. */
+/**
+ * Grants (or answers a request): only the fields sent change. An admin cannot take their own admin away.
+ * `personalAddress`: also creates their personal mailbox at that address (the grant dialog suggests one), in the same
+ * transaction: the grant and the mailbox both happen or neither does.
+ */
 export const saveMember = mutation({
-  args: { userId: v.string(), name: v.optional(v.union(v.string(), v.null())), mailboxes: v.optional(v.array(v.string())), admin: v.optional(v.boolean()) },
+  args: { userId: v.string(), name: v.optional(v.union(v.string(), v.null())), mailboxes: v.optional(v.array(v.string())), admin: v.optional(v.boolean()), personalAddress: v.optional(v.string()) },
   handler: (ctx, a) => {
     const me = adminOf(ctx);
     if (a.userId === me.userId && a.admin === false) throw new Error("you cannot remove your own admin access");
@@ -275,6 +284,7 @@ export const saveMember = mutation({
       ...(a.name !== undefined ? { name: a.name?.trim() || null } : {}),
       ...(a.mailboxes !== undefined ? { mailboxes: [...new Set(a.mailboxes)] } : {}),
       ...(a.admin !== undefined ? { admin: a.admin } : {}),
+      ...(a.personalAddress !== undefined ? { personalAddress: a.personalAddress } : {}),
     }) as string;
   },
 });

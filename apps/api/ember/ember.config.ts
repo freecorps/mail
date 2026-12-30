@@ -7,8 +7,8 @@
 import { createFunctionHandle, defineApp, v } from "@freecorps/ember-server";
 import { email } from "@freecorps/ember-email";
 import { pushComponent } from "@freecorps/ember-push";
-import { rateLimit } from "@freecorps/ember-rate-limit";
 import { audit } from "@freecorps/ember-audit";
+import { rateLimit } from "@freecorps/ember-rate-limit";
 import { internal } from "./_generated/api";
 
 // Declared env (Ember 0.10): `ember deploy` stops when a required one is neither a Worker secret nor a var in ember.json
@@ -28,16 +28,21 @@ export default defineApp({
     // The spam filter's switches (ember/spam.ts): "off" turns it off / keeps it local.
     SPAM_FILTER: v.optional(v.string()),
     SPAM_LOOKUPS: v.optional(v.string()),
+    // Domains that may hold ephemeral inboxes, comma-separated, the default first (ember/ephemeral.ts). Every address of
+    // theirs must reach this Worker (the zone's catch-all).
+    EPHEMERAL_DOMAINS: v.optional(v.string()),
   },
+  // New tables in the format Ember 0.12 reads: production can still go back to it. To drop once 0.13 has proved itself.
+  storage: { compactFormat: 3 },
 })
-  .use(rateLimit)
   .use(email, {
     config: {
       // Per sending project (API key tenant). Mailbox replies use the project "mailbox:<name>".
       rateLimit: { rate: 600, period: 60_000, capacity: 600 },
-      // onScreen: the spam and phishing filter, before a message is stored (ember/spam.ts); onInbound: push and
-      // webhooks; onEvent: delivery events → webhooks (ember/webhooks.ts).
-      hooks: { onScreen: createFunctionHandle(internal.spam.screen), onInbound: createFunctionHandle(internal.support.onInbound), onEvent: createFunctionHandle(internal.support.onEvent) },
+      // onRoute: an ephemeral inbox that is gone or full refuses its mail (ember/ephemeral.ts); onScreen: the spam and
+      // phishing filter, before a message is stored (ember/spam.ts); onInbound: push and webhooks; onEvent: delivery
+      // events → webhooks (ember/webhooks.ts).
+      hooks: { onRoute: createFunctionHandle(internal.ephemeral.route), onScreen: createFunctionHandle(internal.spam.screen), onInbound: createFunctionHandle(internal.support.onInbound), onEvent: createFunctionHandle(internal.support.onEvent) },
     },
   })
   .use(pushComponent, {
@@ -47,4 +52,6 @@ export default defineApp({
     },
   })
   // Audit rows are kept 90 days in the shard, then archived to the files bucket (R2) by the component's daily cron.
-  .use(audit, { config: { retainDays: 90 } });
+  .use(audit, { config: { retainDays: 90 } })
+  // The MCP server's calls per key (ember/ephemeral.ts).
+  .use(rateLimit);
