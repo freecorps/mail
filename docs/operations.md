@@ -279,6 +279,9 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   - Preflight aceito, `ops deploy` em 28 s, shard pronto, inventário só com adição, `e2e` ok. A API não mudou entre esse
     deploy e o merge. Web: `ember-mail-web` republicado, HTML e arquivos no ar iguais aos do build.
   - SDK: a tag `sdk-v0.4.0` publicou `@freecorps/mail-sdk` pelo `sdk-release.yml`.
+  - App: 1.1.0 (38) no TestFlight, compilado num Mac com `eas build --local`: o GitHub não conseguiu uma máquina `xcode-27`.
+    Um build feito à mão não deixa a marca do `mobile.yml`, então ele tenta outro build no próximo push
+    da `main`, mesmo que seja só de documentação: cancele essa execução se o app não mudou.
   - **Para voltar:** a API volta ao commit do quinto deploy (`e551746`), sem mudança de schema a desfazer. Um app novo
     com a API antiga não consegue salvar a edição de uma mensagem agendada que leva arquivos de um colega.
 - **Ember 0.11.0** (do 0.10.0). Se partir do 0.9.0, valem também os passos do 0.10.0 acima.
