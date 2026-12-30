@@ -160,7 +160,7 @@ export function QuickReply({
 
   const busy = mode !== "note" && (uploads.busy || uploads.failed);
   const canSend = !!text.trim() && !busy && (mode !== "note" || notes);
-  // "Enviar mais tarde" (the mode menu's submenu): not for a note, and not with files past 10 MB in all (links).
+  // "Enviar mais tarde" (the mode menu's submenu): notes stay internal, large files have a shorter scheduling window.
   const schedulable = canSchedule(uploads.items.map((i) => ({ size: i.size })));
   // A scheduled reply waiting for the server's answer: the bar keeps its text until it confirms.
   const [scheduling, setScheduling] = useState(false);

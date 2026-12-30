@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { EmberProvider } from "@freecorps/ember-react";
 import { useState, type ReactNode } from "react";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ComposeDock } from "@/features/ComposeDock";
@@ -189,33 +189,34 @@ describe("compose window", () => {
 
   it("pasted duplicates make one chip (the address in any case)", () => {
     const { wrapper } = setup();
-    let chips: string[] = [];
+    const changed = vi.fn();
     function Field() {
       const [value, setValue] = useState<string[]>(["bia@acme.test"]);
-      chips = value;
-      return <RecipientInput label="Para" value={value} onChange={setValue} contacts={[]} />;
+      return (
+        <RecipientInput
+          label="Para"
+          value={value}
+          onChange={(next) => {
+            changed(next);
+            setValue(next);
+          }}
+          contacts={[]}
+        />
+      );
     }
     render(<Field />, { wrapper });
     const to = screen.getByRole("combobox", { name: "Para" });
     fireEvent.paste(to, { clipboardData: { getData: () => "ana@user.test, ANA@user.test; Bia <BIA@acme.test>" } });
-    expect(chips).toEqual(["bia@acme.test", "ana@user.test"]);
+    expect(changed).toHaveBeenLastCalledWith(["bia@acme.test", "ana@user.test"]);
   });
 
   it("text still typed becomes a chip when the field goes away (minimize), not only on blur", () => {
     const { wrapper } = setup();
-    let chips: string[] = [];
-    let hide: () => void = () => {};
-    function Field() {
-      const [value, setValue] = useState<string[]>([]);
-      const [shown, setShown] = useState(true);
-      chips = value;
-      hide = () => setShown(false);
-      return shown ? <RecipientInput label="Para" value={value} onChange={setValue} contacts={[]} /> : null;
-    }
-    render(<Field />, { wrapper });
+    const changed = vi.fn();
+    const field = render(<RecipientInput label="Para" value={[]} onChange={changed} contacts={[]} />, { wrapper });
     fireEvent.change(screen.getByRole("combobox", { name: "Para" }), { target: { value: "ana@user.test" } });
-    act(() => hide());
-    expect(chips).toEqual(["ana@user.test"]);
+    field.unmount();
+    expect(changed).toHaveBeenLastCalledWith(["ana@user.test"]);
   });
 
   it("Enter in an empty To field does not send (after making a chip); ⌘Enter still does", () => {
@@ -232,17 +233,26 @@ describe("compose window", () => {
 
   it("picking a suggestion whose name has a comma makes one chip", () => {
     const { wrapper } = setup();
-    let chips: string[] = [];
+    const changed = vi.fn();
     function Field() {
       const [value, setValue] = useState<string[]>([]);
-      chips = value;
-      return <RecipientInput label="Para" value={value} onChange={setValue} contacts={[{ name: "Lima, Caio", email: "caio@user.test" }]} />;
+      return (
+        <RecipientInput
+          label="Para"
+          value={value}
+          onChange={(next) => {
+            changed(next);
+            setValue(next);
+          }}
+          contacts={[{ name: "Lima, Caio", email: "caio@user.test" }]}
+        />
+      );
     }
     render(<Field />, { wrapper });
     const to = screen.getByRole("combobox", { name: "Para" }) as HTMLInputElement;
     fireEvent.change(to, { target: { value: "cai" } });
     fireEvent.keyDown(to, { key: "Enter" });
-    expect(chips).toEqual(['"Lima, Caio" <caio@user.test>']);
+    expect(changed).toHaveBeenLastCalledWith(['"Lima, Caio" <caio@user.test>']);
     expect(screen.getByText("Lima, Caio")).toBeTruthy();
     expect(screen.queryByTitle(/Endereço inválido/)).toBeNull();
   });
