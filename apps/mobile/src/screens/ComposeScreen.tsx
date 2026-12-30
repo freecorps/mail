@@ -428,13 +428,18 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       });
     const open = (params: Record<string, string>, gone = false) => router.push({ pathname: "/compose", params: drafted ? params : { ...params, restore: restored(gone) } });
     const reopen = (params: Record<string, string>) => () => open(params);
-    // Its conversation was deleted, and the draft with it: the text goes on as a new message to the same people.
+    // Its conversation was deleted, and the draft with it: the text goes on as a new message to the same people. A
+    // scheduled forward lives in a conversation of its own and is still pending: the new message goes on replacing it.
     const orphan = (e: unknown) => {
       if (kind === "compose" || !/thread not found/i.test(e instanceof Error ? e.message : String(e ?? ""))) return false;
-      notSent(t("compose.threadGone"));
+      const pending = kind === "forward" && replaces;
+      const kept = pending ? files : ownFiles(files);
+      notSent(t(kept.length < files.length || forwarded.length ? "compose.threadGoneFiles" : "compose.threadGone"));
       const restore = keepUndoneCompose({
-        ...rich, apart: true, signature: withSignature, mailbox: from ?? "",
-        to: isReply ? (thread ? [thread.contact] : []) : to, cc, bcc, subject: subject.trim(), text, attachments: ownFiles(files),
+        ...rich,
+        ...(pending ? { replaceEmailId: replaces, replaceFiles: originals, ...(init.replaceAt !== undefined ? { replaceAt: init.replaceAt } : {}) } : { apart: true }),
+        signature: withSignature, mailbox: from ?? "",
+        to: isReply ? (thread ? [thread.contact] : []) : to, cc, bcc, subject: subject.trim(), text, attachments: kept,
       });
       router.push({ pathname: "/compose", params: { ...(from ? { mailbox: from } : {}), restore } });
       return true;

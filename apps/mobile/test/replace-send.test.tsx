@@ -13,6 +13,7 @@ const at = vi.hoisted(() => ({
   alert: vi.fn(),
   compose: vi.fn(),
   reply: vi.fn(),
+  forward: vi.fn(),
   other: vi.fn(async () => ({})),
   removed: vi.fn(),
   drafts: [] as unknown[] | undefined,
@@ -38,7 +39,7 @@ vi.mock("expo-router", () => {
   };
 });
 vi.mock("../src/api", () => ({ api: { inbox: new Proxy({}, { get: (_, name) => name }) } }));
-const thread = { thread: { _id: "t1", mailbox: "support", subject: "Oi", contact: "ana@user.test" }, messages: [] };
+const thread = { thread: { _id: "t1", mailbox: "support", subject: "Oi", contact: "ana@user.test" }, messages: [{ _id: "m1", mailbox: "support", subject: "Oi", direction: "inbound", from: { email: "ana@user.test" }, to: [], cc: [], text: "Oi", at: 1, attachments: [{ file: "f-ana", filename: "ana.pdf", contentType: "application/pdf" }] }] };
 vi.mock("@freecorps/ember-react-native", () => ({
   useConnectionState: () => ({ connected: at.connected }),
   useQuerySnapshot: (name: string, args: unknown) => {
@@ -46,7 +47,7 @@ vi.mock("@freecorps/ember-react-native", () => ({
     const value = args === "skip" ? undefined : values[name];
     return { status: value ? "success" : "loading", value };
   },
-  useMutation: (name: string) => ({ compose: at.compose, reply: at.reply, saveDraft: at.saveDraft })[name] ?? at.other,
+  useMutation: (name: string) => ({ compose: at.compose, reply: at.reply, forward: at.forward, saveDraft: at.saveDraft })[name] ?? at.other,
 }));
 vi.mock("../src/ember", () => ({ emberClient: { connectionState: () => ({ connected: at.connected }) } }));
 vi.mock("../src/components/EmailHtmlView", () => ({ EmailHtmlView: nothing }));
@@ -72,7 +73,7 @@ vi.mock("../src/lib/uploads", async () => {
 vi.mock("../src/lib/request-id", () => ({ newRequestId: () => "r" }));
 vi.mock("../src/lib/haptics", () => ({ haptics: { success() {}, light() {}, selection() {} } }));
 vi.mock("../src/lib/when", () => ({ formatLater: () => "", laterChoices: () => [] }));
-vi.mock("../src/lib/format", () => ({ formatFull: () => "" }));
+vi.mock("../src/lib/format", () => ({ formatFull: () => "", clockOf: () => "" }));
 vi.mock("../src/model/send", () => ({ useSendLater: () => (_: unknown, run: () => void, undo: () => void) => void ((at.run = run), (at.undo = undo)) }));
 vi.mock("../src/model/scheduled-forwards", () => ({ rememberScheduledForward: vi.fn() }));
 vi.mock("../src/model/undo", () => ({ notify: at.notify }));
@@ -90,8 +91,8 @@ const colleagues = { file: "f-cia", filename: "cia.txt", contentType: "text/plai
 const edited = (o: Partial<UndoneCompose> = {}): UndoneCompose => ({
   replaceEmailId: "e1", replaceAt: Date.now() + 3_600_000, mailbox: "support", to: ["ana@user.test"], cc: [], bcc: [], subject: "Oi", text: "Corrigido", attachments: [], ...o,
 });
-const open = (c: UndoneCompose) => {
-  at.params = { ...(c.threadId ? { threadId: c.threadId } : { mailbox: "support" }), restore: keepUndoneCompose(c) };
+const open = (c: UndoneCompose, params?: Record<string, string>) => {
+  at.params = { ...(params ? params : c.threadId ? { threadId: c.threadId } : { mailbox: "support" }), restore: keepUndoneCompose(c) };
   return render(<ComposeScreen />);
 };
 const tapSend = () => act(async () => void (at.send && at.send()));
@@ -249,6 +250,22 @@ describe("Enviar on an edited scheduled message", () => {
     expect(c).toMatchObject({ apart: true, mailbox: "support", to: ["ana@user.test"], text: "Corrigido" });
     expect(c).not.toHaveProperty("threadId");
     expect(c).not.toHaveProperty("replaceEmailId");
+  });
+
+  it("a forward whose conversation was deleted still replaces the scheduled one, which is in a conversation of its own", async () => {
+    open(edited({ attachments: [colleagues] }), { forwardThread: "t1", forwardMessage: "m1" });
+    at.forward.mockRejectedValueOnce(refusal("thread not found", "Error"));
+    await tapSend();
+    await delayEnds();
+    expect(at.forward.mock.lastCall![0]).toMatchObject({ replaceEmailId: "e1" });
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.threadGoneFiles");
+    const c = back()!;
+    expect(c).toMatchObject({ replaceEmailId: "e1", to: ["ana@user.test"], attachments: [colleagues] });
+    cleanup();
+    open(c);
+    await tapSend();
+    await delayEnds();
+    expect(at.compose.mock.lastCall![0]).toMatchObject({ replaceEmailId: "e1", text: "Corrigido" });
   });
 
   it("a reply whose original is gone is saved as the thread's draft when it has none, once that is known", async () => {

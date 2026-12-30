@@ -109,6 +109,7 @@ describe("view models", () => {
     await waitFor(() => expect(result.current.vm).toMatchObject({ gone: true, thread: null }));
     expect(leave).not.toHaveBeenCalled();
     rerender({ active: true });
+    expect(leave).toHaveBeenCalledTimes(1);
     act(() => result.current.out());
     expect(leave).toHaveBeenCalledTimes(1);
   });
