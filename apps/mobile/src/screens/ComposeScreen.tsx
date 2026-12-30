@@ -36,8 +36,9 @@ import { replaceFailure, sendFailure, sendReplacement, threadGone } from "../mod
 import { keepUndoneCompose, sameDraft, takeUndoneCompose } from "../model/undone-compose";
 import { emberClient } from "../ember";
 import { newRequestId } from "../lib/request-id";
+import { keepingFrom } from "../model/sent-from";
 import { useSendLater } from "../model/send";
-import { canSchedule, canUndoReplace, draftStep, isLinkRefusal, releaseDraft, runScheduled } from "../model/schedule";
+import { canSchedule, canUndoReplace, draftStep, releaseDraft, runScheduled, scheduleFailure, type PreparedDraft } from "../model/schedule";
 import { rememberScheduledForward } from "../model/scheduled-forwards";
 import { mentionChoices } from "@freecorps/mail-core";
 import { notify } from "../model/undo";
@@ -64,6 +65,7 @@ type Init = {
   signature?: boolean;
   /** It came back from memory: its Cc is the one it had, not reply all's. */
   kept?: boolean;
+  refused?: boolean;
   kind: DraftKind;
   mode: ReplyMode;
   threadId?: string;
@@ -99,7 +101,8 @@ export function ComposeScreen() {
   // Offline with nothing cached the drafts never come: start without them after a moment.
   const [waited, setWaited] = useState(false);
   useEffect(() => {
-    const id = setTimeout(() => setWaited(true), 1500);
+    // A refused send waits longer: started without them, its own draft would stay behind as a second copy.
+    const id = setTimeout(() => setWaited(true), undone?.refused ? 8000 : 1500);
     return () => clearTimeout(id);
   }, []);
   const { t, locale, clock24 } = useI18n();
@@ -108,18 +111,21 @@ export function ComposeScreen() {
   // it again, until the member has typed: then what they typed stays.
   const edited = useRef(false);
   const frozen = useRef<string | null>(null);
-  // A send that came back refused: whether its draft is still there to go on with.
-  const own = useRef<boolean | null>(null);
+  // A send that came back refused: the draft it goes on with, if that is still there.
+  const own = useRef<string | false | null>(null);
   // A note needs to know the thread's mailbox is not personal (no internal notes there).
   if (threadId && !detail && live.status !== "loading") return <EmptyState icon={Icons.error} title={t("thread.notFound")} />;
   if ((threadId && !detail) || ((!undone || (undone.apart && threadId) || undone.refused) && !drafts && !waited) || (p.mode === "note" && !boxes)) return <Loading />;
   // Decided once: from then on that draft follows what is typed here.
   if (undone?.refused && own.current === null) {
-    const draft = drafts?.find((d) => (threadId ? d.kind === (p.forwardThread ? "forward" : "reply") : d._id === p.draftId));
-    own.current = !!draft && sameDraft(draft, undone, p.forwardMessage);
+    // A new message whose draft had no id yet is known by what it holds.
+    const draft = drafts?.find((d) => (threadId ? d.kind === (p.forwardThread ? "forward" : "reply") : p.draftId ? d._id === p.draftId : d.kind === "compose" && !!undone.was && sameDraft(d, undone)));
+    own.current = draft && sameDraft(draft, undone, p.forwardMessage) ? draft._id : false;
   }
   const apart = !!(undone?.replaceEmailId || undone?.apart || (undone?.refused && !own.current));
-  const list = apart ? [] : drafts ?? [];
+  // Its own draft may hold an older text: what was sent wins.
+  const list = apart ? [] : (drafts ?? []).map((d) => undone?.refused && d._id === own.current
+    ? { ...d, to: undone.to, cc: undone.cc, bcc: undone.bcc ?? [], subject: undone.subject, text: undone.text, attachments: undone.attachments } : d);
 
   let init: Init;
   if (p.forwardThread && p.forwardMessage && detail) {
@@ -168,12 +174,13 @@ export function ComposeScreen() {
       ...(back?.attachments.length ? { attachments: back.attachments } : {}),
     };
   } else {
-    const draft = p.draftId ? (list.find((d) => d._id === p.draftId) ?? null) : null;
+    const draftId = own.current || p.draftId;
+    const draft = draftId ? (list.find((d) => d._id === draftId) ?? null) : null;
     const back = draft ? null : undone;
     init = {
       kind: "compose",
       mode: "reply",
-      mailbox: draft?.mailbox ?? back?.mailbox ?? p.mailbox ?? null,
+      mailbox: (draft?.mailbox ?? back?.mailbox ?? p.mailbox) || null,
       to: draft?.to ?? back?.to ?? (p.to ? [p.to] : []),
       cc: draft?.cc ?? back?.cc ?? [],
       ...(back?.bcc?.length ? { bcc: back.bcc } : {}),
@@ -188,7 +195,7 @@ export function ComposeScreen() {
   return (
     <Composer
       key={frozen.current ?? key}
-      init={{ ...init, bodyHtml: undone && undone.text === init.text ? undone.bodyHtml : init.draft?.bodyHtml, replaceEmailId: undone?.replaceEmailId, replaceAt: undone?.replaceAt, replaceFiles: undone?.replaceFiles, apart, kept: !!undone, signature: undone?.signature }}
+      init={{ ...init, bodyHtml: undone && undone.text === init.text ? undone.bodyHtml : init.draft?.bodyHtml, replaceEmailId: undone?.replaceEmailId, replaceAt: undone?.replaceAt, replaceFiles: undone?.replaceFiles, apart, kept: !!undone, refused: !!undone?.refused, signature: undone?.signature }}
       thread={detail?.thread ?? null}
       messages={detail?.messages ?? []}
       // A new conversation gets a draft of its own; a thread has one per kind, which may hold something else.
@@ -273,6 +280,8 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   const done = useRef(false);
   // "Descartar" while a schedule was on its way: refused, it stays discarded.
   const discarded = useRef(false);
+  // "Manter rascunho" then: it is in Rascunhos.
+  const keptDraft = useRef(false);
   // Sent: the guard below comes off first (a render), then the sheet closes, or gives way to the message it became.
   const [leaving, setLeaving] = useState<boolean | { pathname: "/compose"; params: Record<string, string> }>(false);
   useEffect(() => {
@@ -316,9 +325,9 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     if (!drafted || !touched.current || done.current) return;
     saver.update(draftArgs());
   }, [to, cc, bcc, typed, subject, body, bodyHtml, readyFiles, from, drafted]);
-  // It came back after a refusal, with no draft yet: saved right away, as if just typed.
+  // It came back after a refusal, with no draft yet or an older one: saved right away, as if just typed.
   useEffect(() => {
-    if (!init.apart || init.replaceEmailId || !drafted) return;
+    if (!(init.apart || init.refused) || init.replaceEmailId || !drafted) return;
     touch();
     saver.update(draftArgs());
   }, []);
@@ -341,7 +350,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       leave();
     };
     const keep = () => {
-      done.current = true;
+      done.current = keptDraft.current = true;
       void saver.close();
       leave();
     };
@@ -383,6 +392,27 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     const why = sendFailure(e);
     Alert.alert(t(why.title), t(why.body));
   };
+  // What was sent, kept to come back in a composer (`gone`: the scheduled message it replaced is no longer there;
+  // `refused`, `was`: see `UndoneCompose`). An edited scheduled message has no draft: this is all there is of it.
+  const restored = (o: Written, { gone = false, refused = false, was }: { gone?: boolean; refused?: boolean; was?: SaveDraftArgs | null } = {}) =>
+    keepUndoneCompose({
+      ...(o.bodyHtml ? { bodyHtml: o.bodyHtml } : {}),
+      ...(refused ? { refused, ...(was ? { was } : {}) } : {}),
+      ...(gone || (!replaces && !drafted) ? { apart: true } : {}),
+      ...(replaces && !gone ? { replaceEmailId: replaces, replaceFiles: originals, ...(init.replaceAt !== undefined ? { replaceAt: init.replaceAt } : {}) } : {}),
+      ...(isReply && init.threadId ? { threadId: init.threadId } : {}),
+      signature: withSignature,
+      mailbox: from ?? "",
+      to: o.to,
+      cc: o.cc,
+      bcc: o.bcc,
+      subject: o.subject.trim(),
+      text: o.text,
+      attachments: gone ? ownFiles(o.files) : o.files,
+    });
+  // A reply or forward names only its conversation: where it was written from is kept until it is answered.
+  const fromThread = (requestId: string, run: () => Promise<{ emailId: string }>) =>
+    keepingFrom(requestId, { mailbox: from ?? "", contact: thread?.contact ?? "", subject: thread?.subject ?? "" }, run);
   const latest = useRef<Written>(null!);
   latest.current = { ...rich, to: toNow, cc: ccNow, bcc: bccNow, subject, text: body, files: uploads.attachments };
   // Its conversation was deleted, and the draft with it: the text goes on as a new message to the same people. A
@@ -457,25 +487,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       requestId: newRequestId(),
     };
     const draftId = () => saver.id() ?? undefined;
-    // An edited scheduled message has no draft: "Desfazer" brings it back from memory, still replacing the original
-    // (`gone`: the original is no longer there to replace).
-    const restored = (gone = false, refused = false) =>
-      keepUndoneCompose({
-        ...rich,
-        ...(refused ? { refused } : {}),
-        ...(gone || (!replaces && !drafted) ? { apart: true } : {}),
-        ...(replaces && !gone ? { replaceEmailId: replaces, replaceFiles: originals, ...(init.replaceAt !== undefined ? { replaceAt: init.replaceAt } : {}) } : {}),
-        ...(isReply && init.threadId ? { threadId: init.threadId } : {}),
-        signature: withSignature,
-        mailbox: from ?? "",
-        to,
-        cc,
-        bcc,
-        subject: subject.trim(),
-        text,
-        attachments: gone ? ownFiles(files) : files,
-      });
-    const open = (params: Record<string, string>, gone = false) => router.push({ pathname: "/compose", params: drafted ? params : { ...params, restore: restored(gone) } });
+    const open = (params: Record<string, string>, gone = false) => router.push({ pathname: "/compose", params: drafted ? params : { ...params, restore: restored(sent, { gone }) } });
     const reopen = (params: Record<string, string>) => () => open(params);
     // The new version of a scheduled message: whatever stops it after the sheet closed, the text comes back.
     const deliver = (run: () => Promise<unknown>, params: Record<string, string>) => {
@@ -483,7 +495,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       if (!replaces) return void run().catch((e) => {
         if (orphan(e, sent) || replaceFailure(e) === "dropped") return;
         failed(e);
-        router.push({ pathname: "/compose", params: { ...params, restore: restored(false, true) } });
+        router.push({ pathname: "/compose", params: { ...params, restore: restored(sent, { refused: true }) } });
       });
       void sendReplacement({
         connected: () => emberClient.connectionState().connected,
@@ -506,7 +518,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
         { kind: "reply", threadId, text, ...(cc.length ? { cc } : {}) },
         () => {
           const id = draftId();
-          deliver(() => replyM({ threadId, text, ...(cc.length ? { cc } : {}), ...extra, ...(header ? { quoteHeader: header } : {}), ...(id ? { draftId: id } : {}) }), back);
+          deliver(() => fromThread(extra.requestId, () => replyM({ threadId, text, ...(cc.length ? { cc } : {}), ...extra, ...(header ? { quoteHeader: header } : {}), ...(id ? { draftId: id } : {}) })), back);
           saver.sent(id);
         },
         reopen(back),
@@ -518,7 +530,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
         { kind: "forward", threadId: init.threadId, text },
         () => {
           const id = draftId();
-          deliver(() => forwardM({ ...args, ...(id ? { draftId: id } : {}) }), back);
+          deliver(() => fromThread(extra.requestId, () => forwardM({ ...args, ...(id ? { draftId: id } : {}) })), back);
           saver.sent(id);
         },
         reopen(back),
@@ -536,7 +548,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
           // Its draft's id may not be known yet (first save on its way, or queued offline): what it had comes back from
           // memory then, so the sheet never opens empty.
           const id = saver.id();
-          const restore = restored();
+          const restore = restored(sent);
           router.push({ pathname: "/compose", params: id ? { draftId: id, restore } : { mailbox: from, restore } });
         },
       );
@@ -570,12 +582,13 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       const copies = o.cc.length ? { cc: o.cc } : {};
       if (isReply && init.threadId) {
         const quoted = quotedMessage(messages);
-        return replyM({ threadId: init.threadId, text: o.text, ...copies, ...extra, ...(quoted ? { quoteHeader: quoteHeader(quoted, locale, clock24) } : {}), ...draft });
+        const threadId = init.threadId;
+        return fromThread(extra.requestId, () => replyM({ threadId, text: o.text, ...copies, ...extra, ...(quoted ? { quoteHeader: quoteHeader(quoted, locale, clock24) } : {}), ...draft }));
       }
       if (kind === "forward" && init.threadId && init.messageId) {
         const forwardThread = init.threadId;
         const forwardMessage = init.messageId;
-        const r = await forwardM({ threadId: forwardThread, messageId: forwardMessage, to: o.to.map((x) => x.trim()), ...copies, subject: subject.trim(), text: o.text, ...extra, ...draft });
+        const r = await fromThread(extra.requestId, () => forwardM({ threadId: forwardThread, messageId: forwardMessage, to: o.to.map((x) => x.trim()), ...copies, subject: subject.trim(), text: o.text, ...extra, ...draft }));
         // The server keeps no link back to the original: remember it, so "Editar" reopens this as a forward of it.
         void rememberScheduledForward(r.emailId, { forwardThread, forwardMessage, text: o.text, attachments: o.files, at: Date.now() });
         return r;
@@ -588,10 +601,18 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       done.current = true;
       setLeaving(true);
     };
-    // Closed already (queued offline): a notice is enough, and seen.
-    const refused = (e: unknown) => {
-      const why = isLinkRefusal(e) ? t("compose.scheduleRefused") : t("compose.scheduleFailed");
-      return done.current ? notify(why) : Alert.alert(why);
+    // Closed already (queued offline): the text comes back, unless it was closed by keeping the draft, which has it.
+    const comeBack = (e: unknown, prepared?: PreparedDraft) => {
+      if (replaceFailure(e) === "dropped") return;
+      const why = scheduleFailure(e);
+      if (keptDraft.current) return void notify(t(why.body));
+      Alert.alert(t(why.title), t(why.body));
+      const place: Record<string, string> = isReply && init.threadId
+        ? { threadId: init.threadId, mode: o.cc.length ? "all" : "reply" }
+        : kind === "forward" && init.threadId && init.messageId
+          ? { forwardThread: init.threadId, forwardMessage: init.messageId }
+          : { ...(from ? { mailbox: from } : {}), ...(prepared?.used ? { draftId: prepared.used } : {}) };
+      router.push({ pathname: "/compose", params: { ...place, restore: restored(o, { refused: true, was: prepared?.written ?? null }) } });
     };
     void runScheduled({
       connected,
@@ -613,11 +634,13 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
         notify(sendAt <= Date.now() ? t("compose.sent") : t("compose.scheduledAt", { when }));
       },
       failed: (e, prepared) => {
-        if (discarded.current || orphan(e, o)) return;
-        const gone = !!replaces && !done.current && replaceFailure(e) === "gone";
-        if (!gone) refused(e);
+        // Discarded meanwhile: the draft this one had taken goes too.
+        if (discarded.current) return void prepared?.release();
+        if (orphan(e, o)) return;
+        if (done.current) return comeBack(e, prepared);
+        const gone = !!replaces && replaceFailure(e) === "gone";
+        if (!gone) Alert.alert(t(scheduleFailure(e).body));
         // Still open (online): the text stays, and editing goes on saving that same draft.
-        if (done.current) return;
         prepared?.restore();
         setScheduling(false);
         if (!gone) return;

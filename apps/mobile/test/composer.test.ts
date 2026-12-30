@@ -259,6 +259,44 @@ describe("draft autosave", () => {
     }
   });
 
+  it("offline (the save on its way gets no answer): what was typed since still goes to the known draft, before the send", async () => {
+    for (const end of ["pause", "flush"] as const) {
+      const save = vi.fn((_: SaveDraftArgs) => new Promise<{ id: string }>(() => {}));
+      const s = createDraftSaver({ save, remove: async () => true, delay: 0 });
+      s.adopt("d1");
+      s.update(args("Antes"));
+      void s.flush();
+      s.update(args("Antes um dois"));
+      void s[end]();
+      expect(save.mock.lastCall![0]).toEqual({ ...args("Antes um dois"), id: "d1" });
+      expect(s.detach()).toMatchObject({ id: "d1", written: args("Antes um dois") });
+    }
+    // With no id yet it cannot: the draft holds the older text, and who takes it is told.
+    const save = vi.fn((_: SaveDraftArgs) => new Promise<{ id: string }>(() => {}));
+    const s = createDraftSaver({ save, remove: async () => true, delay: 0 });
+    s.update(args("Antes"));
+    void s.flush();
+    s.update(args("Antes um dois"));
+    s.pause();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(s.detach()).toMatchObject({ id: null, written: args("Antes") });
+  });
+
+  it("a draft that is gone by the time it is saved: the text starts a new one at once", async () => {
+    const save = vi.fn(async (a: SaveDraftArgs) => {
+      if (a.id) throw new Error("draft not found");
+      return { id: "d2" };
+    });
+    const s = createDraftSaver({ save, remove: async () => true, delay: 0 });
+    s.adopt("d1");
+    s.update(args("Oi"));
+    await s.flush();
+    await flush();
+    await flush();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(s.id()).toBe("d2");
+  });
+
   it("a reply draft: reply all's Cc and a kept Bcc are not content of their own; a Cc the member changed is", () => {
     const base = { kind: "reply" as const, threadId: "t1", autoCc: ["bia@y.com"], attachments: [] };
     expect(replyDraftArgs({ ...base, text: "Oi", cc: ["bia@y.com"], bcc: ["chefe@x.com"] })).toEqual({ kind: "reply", threadId: "t1", text: "Oi", cc: ["bia@y.com"], bcc: ["chefe@x.com"], attachments: [] });

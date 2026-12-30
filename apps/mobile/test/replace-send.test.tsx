@@ -20,6 +20,8 @@ const at = vi.hoisted(() => ({
   drafts: [] as unknown[] | undefined,
   saveDraft: vi.fn(async (_: Record<string, unknown>) => ({ id: "d1" })),
   send: undefined as (() => void) | false | undefined,
+  /** Types the body. */
+  type: undefined as ((v: string) => void) | undefined,
   /** Closing with something written. */
   closing: undefined as (() => void) | undefined,
   /** A time of "Enviar mais tarde". */
@@ -31,8 +33,8 @@ const at = vi.hoisted(() => ({
 
 const nothing = () => null;
 const inside = ({ children }: { children?: unknown }) => children;
-vi.mock("react-native", () => ({ ActionSheetIOS: {}, Alert: { alert: at.alert }, StyleSheet: { create: (x: unknown) => x, hairlineWidth: 1 }, TextInput: nothing, View: inside }));
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardAwareScrollView: nothing, KeyboardStickyView: inside }));
+vi.mock("react-native", () => ({ ActionSheetIOS: {}, Alert: { alert: at.alert }, StyleSheet: { create: (x: unknown) => x, hairlineWidth: 1 }, TextInput: (p: { multiline?: boolean; onChangeText: (v: string) => void }) => (p.multiline && (at.type = p.onChangeText), null), View: inside }));
+vi.mock("react-native-keyboard-controller", () => ({ KeyboardAwareScrollView: inside, KeyboardStickyView: inside }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 type Item = { key: string; submenu?: Item[]; onPress(): void };
 vi.mock("../src/components/native", () => ({ IconButton: nothing, MenuButton: (p: { items: Item[] }) => ((at.later = p.items.find((i) => i.key === "later")?.submenu?.[0]?.onPress), null) }));
@@ -130,6 +132,7 @@ const refusal = (message: string, code = "ValidationError") => Object.assign(new
 
 beforeEach(() => {
   at.connected = true;
+  at.saveDraft.mockReset().mockResolvedValue({ id: "d1" });
   at.send = at.run = at.undo = at.later = undefined;
   at.drafts = [];
   at.compose.mockReset().mockResolvedValue({ emailId: "e2" });
@@ -460,6 +463,76 @@ describe("the conversation was deleted before a scheduled reply got there", () =
     expect(at.forward).toHaveBeenCalledTimes(2);
     expect(at.forward.mock.lastCall![0]).toMatchObject({ messageId: "m1", to: ["leo@user.test"], text: "Até amanhã" });
     expect(at.forward.mock.lastCall![0]).not.toHaveProperty("draftId");
+  });
+
+  it("its own draft, changed elsewhere since: it goes on with it, decided once", async () => {
+    at.params = { threadId: "t1" };
+    await refused(written, [written]);
+    at.saveDraft.mockClear();
+    cleanup();
+    at.params = { threadId: "t1", restore: keepUndoneCompose({ ...asNew, apart: false, refused: true, threadId: "t1", bcc: [], subject: "" }) };
+    const view = render(<ComposeScreen />);
+    at.drafts = [{ ...written, text: "De outro aparelho" }];
+    view.rerender(<ComposeScreen />);
+    await tapSend();
+    await delayEnds();
+    expect(at.reply.mock.lastCall![0]).toMatchObject({ draftId: "d1", text: "Até amanhã" });
+  });
+
+  it.each(["the bar", "the composer"])("queued offline from %s, refused for another reason: it comes back whole, over its older draft", async (from) => {
+    at.drafts = [written];
+    at.params = { threadId: "t1" };
+    at.connected = false;
+    let refuse!: (e: unknown) => void;
+    at.reply.mockReturnValueOnce(new Promise((_, no) => (refuse = no)));
+    // The draft's first save has no answer either: what is typed next waits behind it.
+    at.saveDraft.mockReturnValue(new Promise(() => {}));
+    at.drafts = [];
+    await autosaved(() => {
+      if (from === "the bar") bar();
+      else render(<ComposeScreen />);
+      act(() => at.type!("Até"));
+    });
+    expect(at.saveDraft.mock.lastCall![0]).toMatchObject({ text: "Até" });
+    act(() => at.type!("Até amanhã"));
+    await act(async () => at.later!());
+    expect(at.reply.mock.lastCall![0]).toMatchObject({ text: "Até amanhã" });
+    await act(async () => refuse(refusal("too many")));
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.scheduleFailed");
+    at.saveDraft.mockReset().mockResolvedValue({ id: "d1" });
+    at.params = at.push.mock.calls[0]![0].params;
+    at.drafts = [{ ...written, text: "Até", cc: [], attachments: [] }];
+    cleanup();
+    await autosaved(() => render(<ComposeScreen />));
+    expect(at.saveDraft.mock.calls).toMatchObject([[{ id: "d1", text: "Até amanhã" }]]);
+    await tapSend();
+    await delayEnds();
+    expect(at.reply.mock.lastCall![0]).toMatchObject({ text: "Até amanhã", draftId: "d1" });
+  });
+
+  it.each(["the bar", "the composer"])("typed in %s while it was being scheduled: that comes along to the new message", async (from) => {
+    at.drafts = [written];
+    at.params = { threadId: "t1" };
+    const answers = queued();
+    at.connected = true;
+    if (from === "the bar") bar();
+    else render(<ComposeScreen />);
+    await act(async () => at.later!());
+    act(() => at.type!("Até amanhã, Ana"));
+    await answers();
+    const [to] = (from === "the bar" ? at.push : at.replace).mock.calls[0]!;
+    expect(takeUndoneCompose(to.params.restore)).toMatchObject({ ...asNew, text: "Até amanhã, Ana" });
+  });
+
+  it("back after a restart, its conversation deleted: it can be sent and is saved, even with no mailbox known", async () => {
+    const { returnedSend } = await import("../src/model/returned");
+    const r = returnedSend("inbox:reply", { threadId: "t1", text: "Até amanhã" }, refusal("thread not found"))!;
+    at.params = { ...r.params, restore: keepUndoneCompose({ ...r.compose, to: ["ana@user.test"] }) };
+    await autosaved(() => render(<ComposeScreen />));
+    expect(at.saveDraft.mock.calls).toMatchObject([[{ kind: "compose", mailbox: "support", text: "Até amanhã" }]]);
+    await tapSend();
+    await delayEnds();
+    expect(at.compose.mock.lastCall![0]).toMatchObject({ mailbox: "support", to: ["ana@user.test"], text: "Até amanhã" });
   });
 
   it("no answer: it may have gone out, and the notice says so", async () => {

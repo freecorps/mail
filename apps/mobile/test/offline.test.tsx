@@ -8,10 +8,12 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ConnectivityEvent, EmberClient } from "@freecorps/ember-react-native";
 import { EmberProvider } from "@freecorps/ember-react-native";
-import { afterEach, describe, expect, it } from "vitest";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Message } from "../src/api";
 import { createMailClient, type MailClientOptions } from "../src/client";
-import { returnedSend, type ReturnedSend } from "../src/model/returned";
+import { restoredResult, returned } from "../src/model/returned";
+import { keepingFrom } from "../src/model/sent-from";
 import { useThreadList } from "../src/model/threads";
 import { setReplicaUser } from "../src/offline/replica";
 import { useThread } from "../src/model/thread";
@@ -147,18 +149,28 @@ describe("offline inbox (expo-sqlite + FTS5, real mail service)", () => {
     await c0.client.flushStorage();
     c0.client.close();
     const c1 = makeClient(srv, db, false);
-    void c1.client.mutation(api.inbox.reply, { threadId, text: "Até amanhã", cc: ["rui@user.test"], sendAt: Date.now() + 3_600_000 }).catch(() => {});
+    const args = { threadId, text: "Até amanhã", cc: ["rui@user.test"], sendAt: Date.now() + 3_600_000, requestId: "r1" };
+    void keepingFrom("r1", { mailbox: "support", contact: "ana@user.test", subject: "Fatura" }, () => c1.client.mutation(api.inbox.reply, args)).catch(() => {});
     await c1.client.flushStorage();
+    // Closed by the system: nothing of that process runs any more.
+    vi.spyOn(AsyncStorage, "removeItem").mockResolvedValueOnce();
     c1.client.close();
 
     // Meanwhile a colleague deletes the conversation.
     srv.m("@email/lib:deleteThread", { threadId });
-    const back: Array<ReturnedSend | null> = [];
-    const c2 = makeClient(srv, db, false, { onRestoredMutationResult: (m, r) => void (r.ok || back.push(returnedSend(m.fn, m.args, r.error))) });
+    const c2 = makeClient(srv, db, false, {
+      // (The real token is a JWT, whose subject the client records; this one is not.)
+      onRestoredMutationResult: (m, r) => void restoredResult({ ...m, identity: { subject: "agent-1" } }, r),
+    });
     c2.goOnline();
-    await waitFor(() => expect(back).toHaveLength(1));
-    expect(back[0]).toMatchObject({ notice: { body: "compose.threadGone" }, params: {}, compose: { refused: true, text: "Até amanhã", cc: ["rui@user.test"] } });
-    expect(back[0]!.params).toEqual({});
+    await waitFor(() => expect(returned.get()).toHaveLength(1));
+    expect(returned.get()[0]).toMatchObject({
+      owner: "agent-1",
+      notice: { body: "compose.threadGone" },
+      compose: { refused: true, mailbox: "support", to: ["ana@user.test"], cc: ["rui@user.test"], subject: "Re: Fatura", text: "Até amanhã" },
+    });
+    expect(returned.get()[0]!.params).toEqual({ mailbox: "support" });
+    returned.clear();
   });
 
   it("views offline: the cross-mailbox lists come from the replica, assigned to the signed-in member", async () => {

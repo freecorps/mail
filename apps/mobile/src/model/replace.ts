@@ -31,7 +31,7 @@ export async function sendReplacement(o: { connected(): boolean; send(): Promise
 
 export interface FailureNotice {
   title: "compose.notSent" | "compose.unsure";
-  body: "compose.sendFailed" | "compose.unsureBody" | "compose.replaceGone" | "compose.replaceGoneFiles" | "compose.threadGone" | "compose.threadGoneFiles";
+  body: "compose.sendFailed" | "compose.scheduleFailed" | "compose.scheduleRefused" | "compose.threadGoneTo" | "compose.unsureBody" | "compose.replaceGone" | "compose.replaceGoneFiles" | "compose.threadGone" | "compose.threadGoneFiles";
 }
 
 /** What to say of a send that failed for no known reason. Its answer may be what was lost: then it may have gone out. */

@@ -60,6 +60,8 @@ export function createDraftSaver(o: DraftSaverOptions) {
   let discarding = false;
   /** A save that was on its way when the message went out without its id: its draft is deleted when it answers. */
   let orphaned: number | null = null;
+  /** What was last given to a save, for `detach`. */
+  let written: SaveDraftArgs | null = null;
   const removeQuietly = (gone: string) => o.remove(gone).then(
     () => {},
     () => {},
@@ -78,6 +80,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
       inflight = gone ? removeQuietly(gone) : Promise.resolve();
     } else {
       const withId = id;
+      written = args;
       const req = o.save({ ...args, ...(withId ? { id: withId } : {}) });
       inflightId = req.then(
         (r) => r.id,
@@ -88,9 +91,11 @@ export function createDraftSaver(o: DraftSaverOptions) {
           if (discarding || gen === orphaned) void removeQuietly(r.id);
           else if (gen === generation) id = r.id;
         },
-        () => {
-          // A draft deleted elsewhere (sent or discarded on another device): the next save starts a new one.
-          if (withId && id === withId) id = null;
+        (e: unknown) => {
+          if (!withId || id !== withId) return;
+          // A draft deleted elsewhere (sent or discarded on another device): this text starts a new one.
+          id = null;
+          if (gen === generation && !discarding && /draft not found/i.test(e instanceof Error ? e.message : "")) pending ??= args;
         },
       );
     }
@@ -100,6 +105,17 @@ export function createDraftSaver(o: DraftSaverOptions) {
       // What was typed while that save was on its way goes next (also after pause or close).
       if (pending) void write();
     });
+  };
+  /**
+   * Sending: the latest text is in the draft before the send goes. With a save on its way (offline it stays so) and the
+   * id known, it goes right behind that one; without an id it has to wait for it.
+   */
+  const writeNow = (): Promise<void> => {
+    if (!inflight || !pending || !id || !draftHasContent(pending)) return write();
+    const args = pending;
+    pending = null;
+    written = args;
+    return Promise.all([inflight, o.save({ ...args, id }).then(() => {}, () => {})]).then(() => {});
   };
   const stopTimer = () => {
     if (timer !== null) clear(timer);
@@ -120,7 +136,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
     /** Saves what is pending now. */
     flush(): Promise<void> {
       stopTimer();
-      return write();
+      return writeNow();
     },
     /**
      * Sending: the latest text is written, then no more saves (the composer is about to clear) until `update` is called
@@ -129,7 +145,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
     pause() {
       stopTimer();
       // Anything still pending is the latest text: write it (now, or after the save on its way).
-      if (pending) void write();
+      if (pending) void writeNow();
     },
     /** The draft's id, once the server answered (a reply's draft is also found by thread and kind). */
     id: () => id,
@@ -153,7 +169,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
      * the save on its way will give it, and the saver starts a new draft for whatever is typed next. `release()` deletes
      * the taken draft once the send went through without carrying its id; on a refusal it is simply kept.
      */
-    detach(): { id: string | null; release(): void } {
+    detach(): { id: string | null; written: SaveDraftArgs | null; release(): void } {
       const mine = id;
       const saving = mine ? null : inflightId;
       pending = null;
@@ -164,6 +180,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
       let done = false;
       return {
         id: mine,
+        written,
         release() {
           if (done) return;
           done = true;
