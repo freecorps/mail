@@ -72,29 +72,36 @@ describe("email HTML", () => {
     expect(HEIGHT_PROBE).toContain("zoom");
   });
 
-  it("the probe reports the document's height, floats included, and does not follow its own resizes", () => {
+  // Measured in a real WebKit (macOS), 390 and 820 wide: floats, positioned blocks, vh, `<details>`, wide tables.
+  it("the probe reports the body's height, which never follows the WebView's, and turns vh into pixels", () => {
     const posted: string[] = [];
-    let resized = () => {};
-    const win = {
-      innerWidth: 390,
-      innerHeight: 80,
-      addEventListener() {},
-      ReactNativeWebView: { postMessage: (m: string) => posted.push(m) },
-      ResizeObserver: class { constructor(f: () => void) { resized = f; } observe() {} },
+    let changed = () => {};
+    const el = (style: string) => ({ style: { cssText: style }, getAttribute: () => style });
+    const tall = el("min-height:100vh;width:50%");
+    const calc = el("height:calc(50dvh - 20px)");
+    const plain = el("background:url(/a-10vh.png);height:20px");
+    const sheet = { textContent: ".hero-10vh{min-height:10vh}.a:hover .b-5vh{top:-5svh;width:50vw}@media (min-height:50vh){p{height:1.5cqh}}" };
+    const body = { style: { zoom: "" }, scrollHeight: 446, offsetHeight: 400, clientHeight: 400, offsetWidth: 390, getBoundingClientRect: () => ({ top: 0, width: 390 }) };
+    const doc = {
+      body,
+      documentElement: { clientWidth: 390, scrollWidth: 390, scrollHeight: 9000 },
+      images: [],
+      querySelectorAll: (q: string) => (q === "style" ? [sheet] : [tall, calc, plain]),
     };
-    const doc = { body: { style: {}, getBoundingClientRect: () => ({ height: 52 }) }, documentElement: { clientWidth: 390, scrollWidth: 390, scrollHeight: 446 }, images: [] };
-    new Function("window", "document", "ResizeObserver", HEIGHT_PROBE)(win, doc, win.ResizeObserver);
-    expect(posted).toEqual(["446"]);
-    // The WebView took the height just reported: nothing new to say, also for mail sized in vh.
-    win.innerHeight = 446;
-    doc.documentElement.scrollHeight = 490;
-    resized();
-    expect(posted).toEqual(["446"]);
-    // The content itself changed, or the phone turned.
-    resized();
-    win.innerWidth = 844;
-    resized();
-    expect(posted).toEqual(["446", "490", "490"]);
+    const win = { innerWidth: 390, innerHeight: 9000, scrollY: 0, addEventListener() {}, ResizeObserver: true, ReactNativeWebView: { postMessage: (m: string) => posted.push(m) } };
+    class Observer { constructor(f: () => void) { changed = f; } observe() {} }
+    new Function("window", "document", "ResizeObserver", "getComputedStyle", HEIGHT_PROBE)(win, doc, Observer, () => ({ marginBottom: "4px" }));
+    expect(posted).toEqual(["450"]);
+    expect(tall.style.cssText).toBe("min-height:640px;width:50%");
+    expect(calc.style.cssText).toBe("height:calc(320px - 20px)");
+    expect(sheet.textContent).toBe(".hero-10vh{min-height:64px}.a:hover .b-5vh{top:-32px;width:50vw}@media (min-height:50vh){p{height:9.6px}}");
+    // The content grew (a `<details>`), then the phone turned and it takes less: both are said.
+    body.scrollHeight = 1200;
+    changed();
+    body.scrollHeight = 300;
+    body.offsetHeight = body.clientHeight = 300;
+    changed();
+    expect(posted).toEqual(["450", "1204", "304"]);
   });
 
   it("only the initial document loads in the WebView; taps on http(s)/mailto/tel go to the OS", () => {
