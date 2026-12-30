@@ -13,6 +13,7 @@ export default defineTriggers({
     tables: {
       members: true,
       personal: true,
+      quietMailboxes: true,
       apiKeys: { redact: ["hash"] },
       // Its configuration only: the DNS records and notes `domains:sync` rewrites are not a decision anyone made.
       domains: { fields: ["name", "status", "sending", "receiving", "routingStatus", "zoneId"] },

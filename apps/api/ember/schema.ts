@@ -61,6 +61,13 @@ export default defineSchema({
     personal: defineTable({ mailbox: v.string(), userId: v.string() }).index("by_mailbox", ["mailbox"]).index("by_user", ["userId"]),
 
     /**
+     * Quiet mailboxes (ember/quiet.ts): test mailboxes whose mail pushes to no one and adds nothing to a badge. By the
+     * mailbox's own id, so one removed and made again with the same name is not quiet; `mailbox` is its name, for the
+     * audit log.
+     */
+    quietMailboxes: defineTable({ mailboxId: v.string(), mailbox: v.string() }).index("by_mailbox_id", ["mailboxId"]),
+
+    /**
      * A member's signature (ember/composer.ts): for one mailbox, or with no `mailbox` the default for all of theirs.
      * None until they save one: a send without a row here goes without a signature.
      */

@@ -52,11 +52,20 @@ export MAIL_PROD_OUT=~/mail-ops   # fora do repositório: snapshots de inventár
 bun run ops inventory antes       # snapshot de tudo que a conta tem (Workers, filas, R2, D1, assinaturas, Email Sending/Routing, regras, DNS público)
 bun run ops diff antes depois     # compara dois snapshots ("additions only" = nada existente mudou)
 bun run ops status                # domínios e mailboxes, pela API do serviço
-bun run ops e2e                   # prova ponta a ponta entre support@ e privacy@ (nenhum destinatário externo)
+bun run ops e2e                   # prova ponta a ponta entre duas caixas de teste silenciosas (nenhum destinatário externo, nenhuma notificação)
 bun run ops onboard               # mailboxes + onboarding do domínio (idempotente)
 bun run ops deploy                # publica apps/api como ember-mail-prod (ver "Deploy")
 ```
 
+- **O `e2e` não notifica ninguém.** Ele cria e usa as caixas `teste-a@` e `teste-b@atendimento.freecorps.com.br`, marcadas
+  como silenciosas, e para antes de enviar se a API não disser que elas são. No fim apaga as conversas que criou (se algo
+  falhar, elas ficam para investigar). O email delas chega pelo catch-all da zona; as regras de `support@` e `privacy@`
+  não entram no trajeto, então o script confere na Cloudflare que elas ainda apontam para o Worker.
+- **Caixa silenciosa** (`POST /inbox/mailboxes { name, address, quiet: true }`, chave `full_access`; `quiet: false`
+  desfaz): as mensagens entram e aparecem como sempre, mas não geram push para ninguém nem somam nos contadores de não
+  lidas. Use em toda caixa criada só para teste. Nada na mensagem (remetente, assunto, cabeçalho) tem esse efeito. A
+  marca é da caixa, não do nome: apagada e criada de novo, ela volta a notificar. Quem marcou fica no log de auditoria.
+  Os webhooks continuam recebendo essas mensagens.
 - A saída é redigida: id da conta, subdomínio workers.dev, token admin e caminhos.
 - O token admin é lido do Keychain para uma variável e nunca é impresso.
 - Para usar o token admin à mão, leia-o numa variável sem ecoar:

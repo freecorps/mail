@@ -27,6 +27,8 @@ export default createEmberWorker({
       }),
       // Test-only: an email row of the component (status, attachments), whatever project sent it.
       email: queryGeneric({ args: { id: v.string() }, handler: (ctx: any, { id }: { id: string }) => ctx.runQuery(anyComponents.email.lib.get, { id }) }),
+      // Test-only: the component's removeMailbox (its threads stay).
+      removeMailbox: mutationGeneric({ args: { name: v.string() }, handler: (ctx: any, a: { name: string }) => ctx.runMutation(anyComponents.email.lib.removeMailbox, a) }),
       // Test-only: a member's drafts as if untouched since `at`, then the daily prune (ember/crons.ts).
       ageDrafts: mutationGeneric({
         args: { userId: v.string(), at: v.number() },

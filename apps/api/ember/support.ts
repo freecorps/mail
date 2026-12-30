@@ -4,8 +4,9 @@ import { components, internalMutation, type QueryCtx } from "./_generated/server
 import { PushNotifications } from "@freecorps/ember-push";
 import { eventTypeOf } from "../src/webhooks.ts";
 import { owners, type Member } from "./access.ts";
-import { mailboxCountsOf } from "./inbox.ts";
+import { badgeCountsOf } from "./inbox.ts";
 import { inboundPushes, prefsOf, type InboundEvent } from "./notifications.ts";
+import { quietNames } from "./quiet.ts";
 import { emailEventData, emit } from "./webhooks.ts";
 
 const push = new PushNotifications(components.push);
@@ -13,15 +14,16 @@ const email = components.email.lib;
 
 /**
  * The pushes of an inbound message, one per member (ember/notifications.ts): who can see the mailbox and did not turn
- * it off, each with their own badge and preview setting.
+ * it off, each with their own badge and preview setting. None for a quiet mailbox (ember/quiet.ts).
  */
 export function pushesFor(ctx: Pick<QueryCtx, "db" | "runQuery"> & { now?: number }, e: InboundEvent) {
+  if (quietNames(ctx).has(e.mailbox)) return [];
   const personal = owners(ctx.db);
   const members: Member[] = ctx.db.query("members").collect();
   const boxes = ctx.runQuery(email.mailboxes, {}).map((b) => b.name);
   // The same counts as `inbox:mailboxes` (snoozed threads left out), so the badge a push sets is the one the app
   // shows once it opens.
-  const unread = mailboxCountsOf(ctx, boxes);
+  const unread = badgeCountsOf(ctx, boxes);
   return inboundPushes({ e, members, personal, prefs: (u) => prefsOf(ctx.db, u), boxes, unread, at: ctx.now ?? Date.now() });
 }
 

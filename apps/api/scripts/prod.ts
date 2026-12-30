@@ -1,6 +1,6 @@
 // Operates FreeCorps' production of the mail service (docs/operations.md): env `prod` (Worker `ember-mail-prod`),
 // domain atendimento.freecorps.com.br for sending (Email Service) and receiving (Email Routing subdomain), mailboxes
-// support@ and privacy@, and an end-to-end proof between the two mailboxes (no external recipient).
+// support@ and privacy@, and an end-to-end proof between two quiet test mailboxes (no external recipient, no pushes).
 //
 //   cd apps/api && MAIL_PROD_OUT=<dir outside the repo> bun run ops <phase>
 //
@@ -21,6 +21,9 @@ const ZONE = "freecorps.com.br";
 const DOMAIN = `atendimento.${ZONE}`;
 const SUPPORT = `support@${DOMAIN}`;
 const PRIVACY = `privacy@${DOMAIN}`;
+/** The e2e's own mailboxes: quiet (ember/quiet.ts), so a run notifies no one. The zone's catch-all brings their mail. */
+const TEST_A = { name: "teste-a", address: `teste-a@${DOMAIN}` };
+const TEST_B = { name: "teste-b", address: `teste-b@${DOMAIN}` };
 const ENV = "prod";
 const WORKER = `ember-mail-${ENV}`;
 const ROOT = join(import.meta.dir, "..");
@@ -261,20 +264,31 @@ async function sendReady(from: string, to: string, subject: string, text: string
   throw new Error("the sending domain never accepted mail");
 }
 
+/** Makes the test mailboxes and checks that the service reports them quiet: without that, the run would notify the team. */
+async function testMailboxes() {
+  for (const b of [TEST_A, TEST_B]) {
+    const r = await api("POST", "/inbox/mailboxes", { ...b, display_name: `Teste E2E (${b.name})`, quiet: true, retention: { closed_days: 30, spam_days: 30 } });
+    if (r.status !== 201) throw new Error(`POST /inbox/mailboxes ${b.name}: ${r.status} ${JSON.stringify(r.body)}`);
+  }
+  const boxes = ((await api("GET", "/inbox/mailboxes")).body?.data ?? []) as any[];
+  for (const b of [TEST_A, TEST_B]) if (boxes.find((x) => x.name === b.name)?.quiet !== true) throw new Error(`mailbox ${b.name} is not quiet: nothing was sent (is the deployed API older than quiet mailboxes?)`);
+}
+
 async function e2e() {
   const run = Date.now().toString(36);
   const report: any = { run };
-  say(`--- 1. ${SUPPORT} → ${PRIVACY} (POST /emails)`);
-  const s1 = await sendReady(`FreeCorps Suporte <${SUPPORT}>`, PRIVACY, `Teste E2E ${run}: suporte para privacidade`, `Mensagem de teste ${run} do suporte para a privacidade.`, `e2e-${run}-1`);
-  const t1 = await waitThread("privacy", (t) => t.subject.includes(run), 120_000);
+  await testMailboxes();
+  say(`--- 1. ${TEST_A.address} → ${TEST_B.address} (POST /emails)`);
+  const s1 = await sendReady(`Teste A <${TEST_A.address}>`, TEST_B.address, `Teste E2E ${run}: A para B`, `Mensagem de teste ${run} de A para B.`, `e2e-${run}-1`);
+  const t1 = await waitThread(TEST_B.name, (t) => t.subject.includes(run), 120_000);
   report.inbound1Ms = t1 ? t1.lastMessageAt - s1.t : null;
-  say("  privacy thread:", t1 ? { number: t1.number, contact: t1.contact, messages: t1.messageCount, unread: t1.unreadCount, ms: report.inbound1Ms } : "NOT RECEIVED");
+  say("  B's thread:", t1 ? { number: t1.number, contact: t1.contact, messages: t1.messageCount, unread: t1.unreadCount, ms: report.inbound1Ms } : "NOT RECEIVED");
 
-  say(`--- 2. ${PRIVACY} → ${SUPPORT} (POST /emails)`);
-  const s2 = await send(`FreeCorps Privacidade <${PRIVACY}>`, SUPPORT, `Teste E2E ${run}: privacidade para suporte`, `Mensagem de teste ${run} da privacidade para o suporte.`, `e2e-${run}-2`);
-  const t2 = await waitThread("support", (t) => t.subject.includes(`${run}: privacidade`), 120_000);
+  say(`--- 2. ${TEST_B.address} → ${TEST_A.address} (POST /emails)`);
+  const s2 = await send(`Teste B <${TEST_B.address}>`, TEST_A.address, `Teste E2E ${run}: B para A`, `Mensagem de teste ${run} de B para A.`, `e2e-${run}-2`);
+  const t2 = await waitThread(TEST_A.name, (t) => t.subject.includes(`${run}: B`), 120_000);
   report.inbound2Ms = t2 ? t2.lastMessageAt - s2.t : null;
-  say("  support thread:", t2 ? { number: t2.number, contact: t2.contact, messages: t2.messageCount, ms: report.inbound2Ms } : "NOT RECEIVED");
+  say("  A's thread:", t2 ? { number: t2.number, contact: t2.contact, messages: t2.messageCount, ms: report.inbound2Ms } : "NOT RECEIVED");
 
   say("--- 3. delivery events of both sends");
   for (const [n, s] of [["1", s1], ["2", s2]] as const) {
@@ -284,31 +298,40 @@ async function e2e() {
   }
 
   if (t1) {
-    say("--- 4. reply from the privacy inbox (POST /inbox/threads/:id/reply) → support");
+    say("--- 4. reply from B's inbox (POST /inbox/threads/:id/reply) → A");
     const tr = Date.now();
-    const r = await api("POST", `/inbox/threads/${t1._id}/reply`, { text: `Resposta da privacidade ${run}.`, author: "e2e" });
+    const r = await api("POST", `/inbox/threads/${t1._id}/reply`, { text: `Resposta de B ${run}.`, author: "e2e" });
     say("  reply:", r.status);
-    const t3 = await waitThread("support", (t) => t.subject.includes(`${run}: suporte`) && t.lastMessageAt >= tr, 180_000);
+    const t3 = await waitThread(TEST_A.name, (t) => t.subject.includes(`${run}: A`) && t.lastMessageAt >= tr, 180_000);
     report.replyMs = t3 ? t3.lastMessageAt - tr : null;
-    say("  support got the reply:", t3 ? { number: t3.number, subject: t3.subject, contact: t3.contact, messages: t3.messageCount, ms: report.replyMs } : "NOT RECEIVED");
+    say("  A got the reply:", t3 ? { number: t3.number, subject: t3.subject, contact: t3.contact, messages: t3.messageCount, ms: report.replyMs } : "NOT RECEIVED");
     if (t3) {
-      say("--- 5. answer from the support inbox → privacy (must join privacy's original thread)");
+      say("--- 5. answer from A's inbox → B (must join B's original thread)");
       const ta = Date.now();
-      const r2 = await api("POST", `/inbox/threads/${t3._id}/reply`, { text: `Resposta do suporte ${run}.`, author: "e2e" });
+      const r2 = await api("POST", `/inbox/threads/${t3._id}/reply`, { text: `Resposta de A ${run}.`, author: "e2e" });
       say("  reply:", r2.status);
-      const t4 = await waitThread("privacy", (t) => t._id === t1._id && t.lastMessageAt >= ta && t.messageCount >= 3, 180_000);
-      const pThreads = (await threadsOf("privacy")).filter((t) => t.subject.includes(run));
-      report.threaded = !!t4 && pThreads.length === 1;
-      say("  privacy thread after the answer:", t4 ? { messages: t4.messageCount, ms: t4.lastMessageAt - ta } : "not in the original thread", "| privacy threads for this run:", pThreads.length);
+      const t4 = await waitThread(TEST_B.name, (t) => t._id === t1._id && t.lastMessageAt >= ta && t.messageCount >= 3, 180_000);
+      const bThreads = (await threadsOf(TEST_B.name)).filter((t) => t.subject.includes(run));
+      report.threaded = !!t4 && bThreads.length === 1;
+      say("  B's thread after the answer:", t4 ? { messages: t4.messageCount, ms: t4.lastMessageAt - ta } : "not in the original thread", "| B's threads for this run:", bThreads.length);
       const full = (await api("GET", `/inbox/threads/${t1._id}`)).body;
       say("  messages:", (full?.messages ?? []).map((m: any) => ({ dir: m.direction, from: m.fromEmail, subject: m.subject, auth: m.auth ?? null })));
     }
   }
   const search = (await api("GET", `/inbox/search?q=${run}`)).body?.data ?? [];
   report.searchHits = search.length;
-  say("--- search:", search.length, "hits; mailboxes:", (await api("GET", "/inbox/mailboxes")).body?.data);
+  say("--- search:", search.length, "hits");
+  // The support@ and privacy@ literal rules are no longer exercised by the run: check that they still point here.
+  const rules = (await all(`/zones/${await zoneId()}/email/routing/rules`, 50)) as any[];
+  report.rules = [SUPPORT, PRIVACY].every((a) => rules.some((r) => r.enabled && r.matchers?.some((m: any) => m.value === a) && r.actions?.some((x: any) => x.type === "worker" && x.value?.includes(WORKER))));
+  say(`  routing rules of support@ and privacy@ → ${WORKER}:`, report.rules);
   writeFileSync(join(OUT!, `e2e-${run}.json`), JSON.stringify(report, null, 2));
   say("report:", report);
+  const ok = !!t1 && !!t2 && report.threaded === true && report.replyMs !== null && report.rules;
+  if (!ok) throw new Error("e2e: FAILED (the run's conversations were kept)");
+  // The run's own conversations, and nothing else, leave the test mailboxes.
+  for (const box of [TEST_A.name, TEST_B.name]) for (const t of (await threadsOf(box)).filter((x) => x.subject.includes(run))) await api("DELETE", `/inbox/threads/${t._id}`);
+  say("e2e: ok (its conversations were deleted)");
 }
 
 async function status() {
