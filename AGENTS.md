@@ -7,10 +7,10 @@ API, inbox for `support@`/`privacy@`, mobile app. MIT. Docs for people: `README.
 
 | Path | What | Status |
 |---|---|---|
-| `apps/api` | The service: an Ember app (Worker `ember-mail-<env>`). HTTP API (`ember/http.ts`), domains (`ember/domains.ts`, via `@freecorps/ember-email/cloudflare`), inbox functions for clients (`ember/inbox.ts`), the admin screen's functions (`ember/console.ts`, admins only), Better Auth (`ember/auth.config.ts`), push on inbound (`ember/support.ts`), the audit log of access/keys/domains/webhooks (`ember/triggers.ts`, `@freecorps/ember-audit`). Ops scripts in `scripts/` | in production |
+| `apps/api` | The service: an Ember app (Worker `ember-mail-<env>`). HTTP API (`ember/http.ts`), domains (`ember/domains.ts`, via `@freecorps/ember-email/cloudflare`), inbox functions for clients (`ember/inbox.ts`), the admin screen's functions (`ember/console.ts`, admins only), Better Auth (`ember/auth.config.ts`), push on inbound (`ember/support.ts`), ephemeral inboxes for agents and tests (`ember/ephemeral.ts`; as MCP tools: `src/mcp.ts`, `src/mcp-tools.ts`), quiet test mailboxes (`ember/quiet.ts`), the audit log of access/keys/domains/webhooks (`ember/triggers.ts`, `@freecorps/ember-audit`). Ops scripts in `scripts/` | in production |
 | `apps/mobile` | Expo inbox app (iOS first, Android ready) | builds/tests; not shipped |
 | `apps/web` | Web inbox: Vite+ (`vp`), React, shadcn/ui, Better Auth client, `@freecorps/ember-react`. Same-origin proxy (dev: Vite; prod: `worker/index.ts` on Workers static assets). See `apps/web/README.md` | builds/tests; not deployed |
-| `packages/sdk` | `@freecorps/mail-sdk`: typed HTTP client, Resend-style `{ data, error }` | private, unpublished |
+| `packages/sdk` | `@freecorps/mail-sdk`: typed HTTP client, Resend-style `{ data, error }` | on npm (tag `sdk-v<version>`) |
 | `packages/email-html` | `@freecorps/mail-email-html`: safe rendering of inbound HTML mail (sanitizer with a URL allowlist, CSP, `cid:`), shared by the web iframe and the mobile WebView; hostile samples in `test/samples.ts` | private, source-only |
 | `.agents/skills`, `.claude/skills` | installed agent skills (see below) | |
 
@@ -45,6 +45,15 @@ API, inbox for `support@`/`privacy@`, mobile app. MIT. Docs for people: `README.
 
 ## Skills to use
 
+- **Backend (`apps/api`) and any client code that calls it:** the Ember skills, kept in the Ember repo itself. Read
+  `ember` before you write a function, table, index, cron, route or `useQuery`; it also explains Ember's errors.
+  - `ember-auth`: login, sessions, members and who may see what (`ember/auth.config.ts`).
+  - `ember-components`: before you write by hand a queue, rate limit, webhook, push, audit log or email piece.
+  - `ember-testing`: `emberTest`, for a function on its own. This repo's api tests (`apps/api/test`) run the whole Worker in
+    workerd instead (`test/worker.ts`); follow them for anything that touches HTTP, email or auth.
+  - Where a skill and this file differ, this file wins: production goes out only by `docs/operations.md`, never by a bare
+    `ember deploy`.
+  - `ember-setup` and `ember-migrate-convex` are left out on purpose: this app is already on Ember.
 - **Mobile:** the Expo skills (`expo-native-ui`, `expo-ui`, `expo-router`, `expo-design-system`, `expo-animation`,
   `expo-data-fetching`, `eas-*` for builds/updates/stores). Also emilkowalski's `mobile-native`, `apple-design`,
   `animate-expo`.
@@ -53,13 +62,14 @@ API, inbox for `support@`/`privacy@`, mobile app. MIT. Docs for people: `README.
   - emilkowalski's skills: `emil-design-eng`, `animate`, `choreograph`, `review-animations`,
     `animation-performance`, `pick-ui-library`, `break-ui`.
 - Sources, versions and MIT licenses are in `skills-lock.json` and `.agents/licenses/`. Update them with
-  `bunx skills update -p -y`. Don't edit the skill files by hand.
+  `bunx skills update -p -y`; after an Ember bump, `bunx skills update -p -y --source freecorps/ember`. Don't edit the skill
+  files by hand.
 
 ## Ember dependency
 
-- `@freecorps/ember-*` come from npm (`^0.11.0`, dist via `exports`; `ember-expo-push` is pinned to exactly `0.11.0`: its version is part of the app's native fingerprint, so any bump, even a patch, forces a new native build), declared in each app that uses them.
-- The Ember CLI is `@freecorps/ember-cli` (bin `ember`, devDependency of `apps/api`): `bun run dev` / `bun run deploy`
-  there call it.
+- `@freecorps/ember-*` come from npm (`^0.13.5`, dist via `exports`; `ember-expo-push` is pinned to exactly `0.12.3`: its version is part of the app's native fingerprint, so any bump, even a patch, forces a new native build), declared in each app that uses them.
+- The Ember CLI is `@freecorps/ember-cli` (bin `ember`, devDependency of `apps/api`): `bun run dev`
+  there calls it, and so does `bun run ops deploy` (production, `docs/operations.md`).
 - Changes to Ember go to the Ember repo first (freecorps/ember), then a release, then a bump here.
 
 ## Rules
