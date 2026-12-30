@@ -6,7 +6,7 @@
 // is loaded from a string with an opaque origin.
 //
 // The height probe the app injects runs as a native user script (WKUserScript / evaluateJavascript), which page CSP
-// does not apply to; it only posts `document.documentElement.scrollHeight` back.
+// does not apply to; it only posts the content's height back.
 import { emailBody, emailHeadMeta, type EmailDocumentOptions } from "@freecorps/mail-email-html";
 import { paper } from "../theme/paper";
 
@@ -28,8 +28,6 @@ export function buildEmailDocument(html: string, o: EmailDocumentOptions = {}): 
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
 <meta name="color-scheme" content="light">
 <style>
-html,body{height:auto!important;min-height:0!important;max-height:none!important}
-body{display:flow-root!important;position:relative!important}
 html,body{margin:0;padding:0;background:${paper.background};color:${paper.text};-webkit-text-size-adjust:100%;word-wrap:break-word;overflow-wrap:anywhere}
 body{font:-apple-system-body;font-family:-apple-system,system-ui,Roboto,"Helvetica Neue",sans-serif;font-size:${size}px;line-height:1.45;padding:0 16px 12px}
 img{max-width:100%!important;height:auto!important}
@@ -46,22 +44,38 @@ a{color:${paper.link}}
  * `max-width` cannot shrink: the cell around it grows with it) is zoomed out to the viewport instead of being cut.
  *
  * The WebView follows the height reported, so nothing measured may depend on the WebView's own height, or it would grow
- * without end or stop short: units of the viewport's height become pixels (of a screen 640 high), `height: 100%` has
- * nothing to refer to (the document's CSS), and the height is the body's, which holds floats and grows with what sticks
- * out of it. (`documentElement.scrollHeight` is never less than the viewport: it could not shrink.)
+ * without end or stop short:
+ * - Units of the viewport's height become pixels (of a screen 640 high). Selectors and URLs are left alone, and each
+ *   pattern takes time in proportion to the text (hostile mail).
+ * - `html` and `body` get their size from the content, set inline: newsletters reset them with `height:100%!important`.
+ * - The height is the body's, which holds floats and grows with what sticks out of it. (The document's is never less
+ *   than the viewport: it could not shrink.)
+ * - Mail that still answers to the height (a media query) goes back and forth between two heights: it gets the taller.
  */
 export const HEIGHT_PROBE = `(function(){
   var b = document.body; if (!b) return;
   function px(css){
-    return css.replace(/:[^:;{}]*(?=[;}]|$)/g, function(value){
-      return value.replace(/(-?\\d*\\.?\\d+)(?:[sld]?v|cq)(h|b|min|max)\\b/gi, function(_, n, unit){
-        var u = unit.toLowerCase(), w = window.innerWidth;
-        return n * (u === 'min' ? Math.min(w, 640) : u === 'max' ? Math.max(w, 640) : 640) / 100 + 'px';
+    var parts = css.split(/(url\\([^)]*\\)?|[{};])/i), next = '', w = window.innerWidth;
+    for (var i = parts.length - 1; i >= 0; i--) {
+      if (i % 2) { if (parts[i].length === 1) next = parts[i]; continue; }
+      if (next === '{') continue;
+      parts[i] = parts[i].replace(/([\\d.]+)([a-z]*)/gi, function(all, n, unit){
+        var u = /^(?:[sld]?v|cq)(h|b|min|max)$/i.exec(unit); if (!u || isNaN(parseFloat(n))) return all;
+        var kind = u[1].toLowerCase();
+        return parseFloat(n) * (kind === 'min' ? Math.min(w, 640) : kind === 'max' ? Math.max(w, 640) : 640) / 100 + 'px';
       });
-    });
+    }
+    return parts.join('');
   }
   Array.prototype.forEach.call(document.querySelectorAll('style'), function(s){ var css = px(s.textContent); if (css !== s.textContent) s.textContent = css; });
   Array.prototype.forEach.call(document.querySelectorAll('[style]'), function(e){ var css = e.getAttribute('style'), to = px(css); if (to !== css) e.style.cssText = to; });
+  [document.documentElement, b].forEach(function(e){
+    e.style.setProperty('height', 'auto', 'important');
+    e.style.setProperty('min-height', '0', 'important');
+    e.style.setProperty('max-height', 'none', 'important');
+  });
+  b.style.setProperty('display', 'flow-root', 'important');
+  b.style.setProperty('position', 'relative', 'important');
   function fit(){
     var d = document.documentElement;
     b.style.zoom = '';
@@ -73,9 +87,17 @@ export const HEIGHT_PROBE = `(function(){
     var margin = parseFloat(getComputedStyle(b).marginBottom) || 0;
     return Math.ceil(r.top + window.scrollY + (b.scrollHeight + b.offsetHeight - b.clientHeight + margin) * scale);
   }
-  function post(){ try { fit(); window.ReactNativeWebView.postMessage(String(height())); } catch (e) {} }
+  var width = 0, before = 0, last = 0, flips = 0, at = 0;
+  function steady(h){
+    var now = Date.now();
+    if (window.innerWidth !== width || now - at > 1000) { width = window.innerWidth; flips = 0; }
+    if (h !== last) { flips = h === before ? flips + 1 : 0; before = last; last = h; at = now; }
+    return flips > 4 ? Math.max(before, last) : h;
+  }
+  function post(){ try { fit(); window.ReactNativeWebView.postMessage(String(steady(height()))); } catch (e) {} }
   post();
   window.addEventListener('load', post);
+  window.addEventListener('resize', post);
   Array.prototype.forEach.call(document.images, function(i){ i.addEventListener('load', post); i.addEventListener('error', post); });
   if (window.ResizeObserver) new ResizeObserver(post).observe(b);
 })(); true;`;
