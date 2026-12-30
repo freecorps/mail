@@ -99,6 +99,25 @@ describe("mail app", () => {
     expect((await new EmberMail("em_nope_x", { baseUrl: BASE, fetch: f }).emails.get("x")).error).toMatchObject({ statusCode: 401 });
   });
 
+  it("invalid keys are limited per address: past the limit a 429 with retry-after, on a route and on /mcp; valid keys and other addresses go on", async () => {
+    const from = (ip: string, path: string, token: string) => SELF.fetch(`${BASE}${path}`, { method: path === "/mcp" ? "POST" : "GET", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "cf-connecting-ip": ip }, ...(path === "/mcp" ? { body: "{}" } : {}) });
+    for (const [path, ip, other] of [["/api-keys", "192.0.2.1", "192.0.2.2"], ["/mcp", "192.0.2.3", "192.0.2.4"]] as const) {
+      // 30 a minute (ember/limits.ts), one more every 2 s: 60 at once are past it on a slow machine too.
+      const statuses = (await Promise.all(Array.from({ length: 60 }, () => from(ip, path, "em_nope_x")))).map((r) => r.status);
+      expect(statuses.filter((s) => s === 401).length).toBeGreaterThanOrEqual(30);
+      expect(new Set(statuses)).toEqual(new Set([401, 429]));
+      let r = await from(ip, path, "em_nope_x");
+      for (let i = 0; r.status === 401 && i < 30; i++) r = await from(ip, path, "em_nope_x"); // a token that came back since
+      expect(r.status).toBe(429);
+      const wait = Number(r.headers.get("retry-after"));
+      expect(Number.isInteger(wait) && wait >= 1 && wait <= 2).toBe(true);
+      expect(await r.json()).toMatchObject({ statusCode: 429, name: "rate_limit_exceeded" });
+      // The same address with a valid key is served ("{}" is no MCP message, so /mcp answers it 400).
+      expect((await from(ip, path, "admin-secret")).status).toBe(path === "/mcp" ? 400 : 200);
+      expect((await from(other, path, "em_nope_x")).status).toBe(401);
+    }
+  });
+
   it("emails.send → Email Service (simulated binding) → sent; Idempotency-Key replays; unknown domains refused", async () => {
     const r = await sender.emails.send({ from: "Acme <hello@acme.test>", to: "ana@user.test", subject: "Hi", html: "<p>Hello</p>", tags: [{ name: "kind", value: "welcome" }] }, { idempotencyKey: "welcome-ana" });
     expect(r.error).toBeNull();
