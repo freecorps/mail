@@ -2,8 +2,9 @@
 // reaches the shard), looked up by hash on every request.
 import { v } from "@freecorps/ember-server";
 import { internalMutation, internalQuery } from "./_generated/server";
+import { closeInboxesOf } from "./ephemeral.ts";
 
-export const PERMISSIONS = ["full_access", "sending_access", "inbox"] as const;
+export const PERMISSIONS = ["full_access", "sending_access", "inbox", "ephemeral"] as const;
 
 export const insert = internalMutation({
   args: { name: v.string(), prefix: v.string(), hash: v.string(), permission: v.string(), project: v.string(), domain: v.optional(v.string()) },
@@ -39,6 +40,7 @@ export const revoke = internalMutation({
     const k = nid ? ctx.db.get(nid) : null;
     if (!k || k.revokedAt) return false;
     ctx.db.patch(k._id, { revokedAt: ctx.now });
+    closeInboxesOf(ctx, k._id);
     return true;
   },
 });
