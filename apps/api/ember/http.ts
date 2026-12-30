@@ -67,8 +67,11 @@ const principal = async (ctx: ActionCtx, request: Request): Promise<Principal> =
 };
 /** The answer to a failed request. Guessing at keys is slowed down: past the limit of its address, a 401 turns into a 429. */
 async function refusal(ctx: ActionCtx, request: Request, e: unknown): Promise<Response> {
-  if (e instanceof ApiError && e.statusCode === 401) {
-    const r = await limiter.limit(ctx, "invalidKey", { key: request.headers.get("cf-connecting-ip") ?? "unknown" });
+  // Cloudflare names the address of every request from outside. Without one (local, another Worker), nobody is counted:
+  // a shared count would let one caller lock the others out.
+  const address = request.headers.get("cf-connecting-ip");
+  if (address && e instanceof ApiError && e.statusCode === 401) {
+    const r = await limiter.limit(ctx, "invalidKey", { key: address });
     if (!r.ok) return json({ statusCode: 429, name: "rate_limit_exceeded", message: "Too many invalid keys" }, 429, { "retry-after": String(Math.ceil(r.retryAfter / 1000)) });
   }
   return errorResponse(e);
