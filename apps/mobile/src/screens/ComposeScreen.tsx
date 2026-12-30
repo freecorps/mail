@@ -32,7 +32,7 @@ import { createDraftSaver, draftHasContent, replyDraftArgs } from "../model/draf
 import { isPersonal } from "../model/threads";
 import { forwardedFiles, forwardSubject, forwardText, replyAllCc } from "../model/forward";
 import type { AttachmentArg } from "../lib/uploads";
-import { replaceFailure, sendReplacement } from "../model/replace";
+import { replaceFailure, sendReplacement, threadGone } from "../model/replace";
 import { keepUndoneCompose, takeUndoneCompose } from "../model/undone-compose";
 import { emberClient } from "../ember";
 import { newRequestId } from "../lib/request-id";
@@ -259,10 +259,11 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   // A recipients row with an address that is not valid (shown under that row).
   const [invalid, setInvalid] = useState<{ field: "to" | "cc" | "bcc"; message: string } | null>(null);
   const done = useRef(false);
-  // Sent: the guard below comes off first (a render), then the sheet closes.
-  const [leaving, setLeaving] = useState(false);
+  // Sent: the guard below comes off first (a render), then the sheet closes, or gives way to the message it became.
+  const [leaving, setLeaving] = useState<boolean | { pathname: "/compose"; params: Record<string, string> }>(false);
   useEffect(() => {
-    if (leaving) router.back();
+    if (leaving === true) router.back();
+    else if (leaving) router.replace(leaving);
   }, [leaving]);
   // The draft's files come in once, when the form mounts over it: a later copy of the same draft (a save that was on
   // its way, from here or another device) must not bring back a file removed since.
@@ -364,6 +365,30 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   const goneNotice = (files: AttachmentArg[]) => t(ownFiles(files).length < files.length ? "compose.replaceGoneFiles" : "compose.replaceGone");
   // What stops a send with the composer open, or brings it back: an alert, since the app's notices show under the sheet.
   const notSent = (why: string) => Alert.alert(t("compose.notSent"), why);
+  // Its conversation was deleted, and the draft with it: the text goes on as a new message to the same people. A
+  // scheduled forward lives in a conversation of its own and is still pending: the new message goes on replacing it, and
+  // takes over the files of the deleted message, which the pending one carries too.
+  const orphan = (e: unknown, o: { to: string[]; cc: string[]; bcc: string[]; text: string; files: AttachmentArg[] }) => {
+    if (kind === "compose" || !threadGone(e)) return false;
+    const pending = kind === "forward" && replaces;
+    const taken = pending ? forwarded.map((a) => ({ file: a.file, filename: a.filename, contentType: a.contentType })) : [];
+    const kept = pending ? [...taken, ...o.files] : ownFiles(o.files);
+    notSent(t(kept.length < o.files.length || (!pending && forwarded.length) ? "compose.threadGoneFiles" : "compose.threadGone"));
+    const restore = keepUndoneCompose({
+      ...rich,
+      ...(pending ? { replaceEmailId: replaces, replaceFiles: [...originals, ...taken.map((a) => a.file)], ...(init.replaceAt !== undefined ? { replaceAt: init.replaceAt } : {}) } : { apart: true }),
+      signature: withSignature, mailbox: from ?? "",
+      to: isReply ? (thread ? [thread.contact] : []) : o.to, cc: o.cc, bcc: o.bcc, subject: subject.trim(), text: o.text, attachments: kept,
+    });
+    const next = { pathname: "/compose" as const, params: { ...(from ? { mailbox: from } : {}), restore } };
+    if (done.current) router.push(next);
+    else {
+      // Still open (scheduling online): the new message takes this one's place.
+      done.current = true;
+      setLeaving(next);
+    }
+    return true;
+  };
   const send = (sendAt?: number) => {
     // `done`: a second tap while the sheet closes is the same send.
     if (!ready || scheduling || done.current) return;
@@ -391,9 +416,10 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     const bcc = bccNow;
     const text = bodyHtml ? body : body.trim();
     const files = uploads.attachments;
+    const sent = { to, cc, bcc, text, files };
     // With no draft behind it, it would wait in the queue with the composer closed: refused later, the text is lost.
     if (!drafted && !connected) return notSent(t(replaces ? "compose.replaceOffline" : "common.offline"));
-    if (later || (replaces && !canUndoReplace({ originalAt: init.replaceAt, now: Date.now(), delayMs: undoDelay * 1000 }))) return schedule(sendAt ?? 0, { to, cc, bcc, text, files });
+    if (later || (replaces && !canUndoReplace({ originalAt: init.replaceAt, now: Date.now(), delayMs: undoDelay * 1000 }))) return schedule(sendAt ?? 0, sent);
     // The pending save goes first (an undone send gets the text back from the draft); then no more saves.
     void saver.flush();
     saver.pause();
@@ -428,28 +454,11 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       });
     const open = (params: Record<string, string>, gone = false) => router.push({ pathname: "/compose", params: drafted ? params : { ...params, restore: restored(gone) } });
     const reopen = (params: Record<string, string>) => () => open(params);
-    // Its conversation was deleted, and the draft with it: the text goes on as a new message to the same people. A
-    // scheduled forward lives in a conversation of its own and is still pending: the new message goes on replacing it.
-    // It is no longer a forward (there is nothing left to forward from), so the files of the deleted message are lost.
-    const orphan = (e: unknown) => {
-      if (kind === "compose" || !/thread not found/i.test(e instanceof Error ? e.message : String(e ?? ""))) return false;
-      const pending = kind === "forward" && replaces;
-      const kept = pending ? files : ownFiles(files);
-      notSent(t(kept.length < files.length || forwarded.length ? "compose.threadGoneFiles" : "compose.threadGone"));
-      const restore = keepUndoneCompose({
-        ...rich,
-        ...(pending ? { replaceEmailId: replaces, replaceFiles: originals, ...(init.replaceAt !== undefined ? { replaceAt: init.replaceAt } : {}) } : { apart: true }),
-        signature: withSignature, mailbox: from ?? "",
-        to: isReply ? (thread ? [thread.contact] : []) : to, cc, bcc, subject: subject.trim(), text, attachments: kept,
-      });
-      router.push({ pathname: "/compose", params: { ...(from ? { mailbox: from } : {}), restore } });
-      return true;
-    };
     // The new version of a scheduled message: whatever stops it after the sheet closed, the text comes back.
     const deliver = (run: () => Promise<unknown>, params: Record<string, string>) => {
       // An ordinary message keeps its draft; one kept apart from the thread's draft has nothing but this.
       if (!replaces) return void run().catch((e) => {
-        if (orphan(e) || drafted || replaceFailure(e) === "dropped") return;
+        if (orphan(e, sent) || drafted || replaceFailure(e) === "dropped") return;
         notSent(t("compose.sendFailed"));
         open(params);
       });
@@ -458,7 +467,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
         send: run,
         offline: () => (notSent(t("compose.replaceOffline")), open(params)),
         gone: () => (notSent(goneNotice(files)), open(params, true)),
-        failed: (e) => orphan(e) || (notSent(t("compose.sendFailed")), open(params)),
+        failed: (e) => orphan(e, sent) || (notSent(t("compose.sendFailed")), open(params)),
       });
     };
     if (note && init.threadId) {
@@ -581,6 +590,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
         notify(sendAt <= Date.now() ? t("compose.sent") : t("compose.scheduledAt", { when }));
       },
       failed: (e, prepared) => {
+        if (orphan(e, o)) return;
         const gone = !!replaces && !done.current && replaceFailure(e) === "gone";
         if (!gone) refused(e);
         // Still open (online): the text stays, and editing goes on saving that same draft.

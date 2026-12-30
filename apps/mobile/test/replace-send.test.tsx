@@ -9,6 +9,7 @@ const at = vi.hoisted(() => ({
   params: {} as Record<string, string>,
   connected: true,
   push: vi.fn(),
+  replace: vi.fn(),
   notify: vi.fn(),
   alert: vi.fn(),
   compose: vi.fn(),
@@ -19,19 +20,26 @@ const at = vi.hoisted(() => ({
   drafts: [] as unknown[] | undefined,
   saveDraft: vi.fn(async (_: Record<string, unknown>) => ({ id: "d1" })),
   send: undefined as (() => void) | false | undefined,
+  /** A time of "Enviar mais tarde". */
+  later: undefined as (() => void) | undefined,
   /** The delay ran out / "Desfazer". */
   run: undefined as (() => void) | undefined,
   undo: undefined as (() => void) | undefined,
 }));
 
 const nothing = () => null;
-vi.mock("react-native", () => ({ ActionSheetIOS: {}, Alert: { alert: at.alert }, StyleSheet: { create: (x: unknown) => x, hairlineWidth: 1 }, TextInput: nothing, View: nothing }));
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardAwareScrollView: nothing }));
+const inside = ({ children }: { children?: unknown }) => children;
+vi.mock("react-native", () => ({ ActionSheetIOS: {}, Alert: { alert: at.alert }, StyleSheet: { create: (x: unknown) => x, hairlineWidth: 1 }, TextInput: nothing, View: inside }));
+vi.mock("react-native-keyboard-controller", () => ({ KeyboardAwareScrollView: nothing, KeyboardStickyView: inside }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+type Item = { key: string; submenu?: Item[]; onPress(): void };
+vi.mock("../src/components/native", () => ({ IconButton: nothing, MenuButton: (p: { items: Item[] }) => ((at.later = p.items.find((i) => i.key === "later")?.submenu?.[0]?.onPress), null) }));
 vi.mock("@expo/ui", () => ({ Switch: nothing }));
 vi.mock("expo-router", () => {
-  const Toolbar = Object.assign(nothing, { Button: nothing, Menu: nothing, MenuAction: nothing, Spacer: nothing, View: nothing, Label: nothing, Icon: nothing });
+  const MenuAction = (p: { children: string; onPress: () => void }) => (p.children !== "when.pick" && (at.later = p.onPress), null);
+  const Toolbar = Object.assign((p: object) => inside(p), { Button: nothing, Menu: inside, MenuAction, Spacer: nothing, View: nothing, Label: nothing, Icon: nothing });
   return {
-    router: { push: at.push, back: vi.fn() },
+    router: { push: at.push, replace: at.replace, back: vi.fn() },
     Stack: Object.assign(nothing, { Screen: nothing, Title: nothing, Toolbar }),
     useIsFocused: () => true,
     useLocalSearchParams: () => at.params,
@@ -52,7 +60,7 @@ vi.mock("@freecorps/ember-react-native", () => ({
 vi.mock("../src/ember", () => ({ emberClient: { connectionState: () => ({ connected: at.connected }) } }));
 vi.mock("../src/components/EmailHtmlView", () => ({ EmailHtmlView: nothing }));
 vi.mock("../src/components/native/brand-host", () => ({ BrandHost: nothing }));
-vi.mock("../src/components/icons", () => ({ Icons: {}, useMaterialSource: nothing, useToolbarIcon: nothing }));
+vi.mock("../src/components/icons", () => ({ Icons: {}, useMaterialSource: () => 1, useToolbarIcon: () => 1 }));
 vi.mock("../src/components/token-field", () => ({ TokenField: nothing }));
 vi.mock("../src/components/AttachmentMenu", () => ({ AttachmentMenu: nothing }));
 vi.mock("../src/components/Uploads", () => ({ UploadStrip: nothing }));
@@ -66,13 +74,13 @@ vi.mock("../src/lib/uploads", async () => {
     useUploads: () => {
       const [files, setFiles] = useState<unknown[]>([]);
       const [restore] = useState(() => (f: unknown[]) => setFiles(f));
-      return { items: files.map((f) => ({ ...(f as object), id: (f as { file: string }).file })), attachments: files, restore, remove: at.removed, busy: false, failed: false };
+      return { items: files.map((f) => ({ ...(f as object), id: (f as { file: string }).file })), attachments: files, restore, clear: () => {}, remove: at.removed, busy: false, failed: false };
     },
   };
 });
 vi.mock("../src/lib/request-id", () => ({ newRequestId: () => "r" }));
 vi.mock("../src/lib/haptics", () => ({ haptics: { success() {}, light() {}, selection() {} } }));
-vi.mock("../src/lib/when", () => ({ formatLater: () => "", laterChoices: () => [] }));
+vi.mock("../src/lib/when", () => ({ formatLater: () => "", laterChoices: () => [{ key: "tomorrow", label: "Amanhã", detail: "8:00", at: Date.now() + 3_600_000 }] }));
 vi.mock("../src/lib/format", () => ({ formatFull: () => "", clockOf: () => "" }));
 vi.mock("../src/model/send", () => ({ useSendLater: () => (_: unknown, run: () => void, undo: () => void) => void ((at.run = run), (at.undo = undo)) }));
 vi.mock("../src/model/scheduled-forwards", () => ({ rememberScheduledForward: vi.fn() }));
@@ -81,10 +89,11 @@ vi.mock("../src/prefs", () => ({ deviceTimeZone: () => "UTC", useUndoSendDelay: 
 vi.mock("../src/presence", () => ({ usePresence: () => {} }));
 vi.mock("../src/theme", () => {
   const any: object = new Proxy({}, { get: (_, k) => (typeof k === "string" ? 1 : undefined) });
-  return { corner: () => ({}), disabledTint: "", hairline: 1, inputAccent: () => ({}), radius: any, screenEdge: 1, spacing: any, type: any, useColors: () => any };
+  return { corner: () => ({}), disabledTint: () => undefined, hairline: 1, inputAccent: () => ({}), radius: any, screenEdge: 1, spacing: any, type: any, useColors: () => any };
 });
 
 const { ComposeScreen } = await import("../src/screens/ComposeScreen");
+const { QuickReply } = await import("../src/components/quick-reply");
 const { keepUndoneCompose, takeUndoneCompose } = await import("../src/model/undone-compose");
 
 const colleagues = { file: "f-cia", filename: "cia.txt", contentType: "text/plain" };
@@ -119,11 +128,11 @@ const refusal = (message: string, code = "ValidationError") => Object.assign(new
 
 beforeEach(() => {
   at.connected = true;
-  at.send = at.run = at.undo = undefined;
+  at.send = at.run = at.undo = at.later = undefined;
   at.drafts = [];
   at.compose.mockReset().mockResolvedValue({ emailId: "e2" });
   at.reply.mockReset().mockResolvedValue({ emailId: "e2" });
-  for (const f of [at.removed, at.push, at.notify, at.alert, at.saveDraft]) f.mockClear();
+  for (const f of [at.removed, at.push, at.replace, at.notify, at.alert, at.saveDraft]) f.mockClear();
 });
 afterEach(cleanup);
 
@@ -268,9 +277,11 @@ describe("Enviar on an edited scheduled message", () => {
     await tapSend();
     await delayEnds();
     expect(at.forward.mock.lastCall![0]).toMatchObject({ replaceEmailId: "e1" });
-    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.threadGoneFiles");
+    // The deleted message's files go along: the scheduled one, still pending, carries them too.
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.threadGone");
+    const files = [{ file: "f-ana", filename: "ana.pdf", contentType: "application/pdf" }, colleagues];
     const c = back()!;
-    expect(c).toMatchObject({ replaceEmailId: "e1", to: ["ana@user.test"], attachments: [colleagues] });
+    expect(c).toMatchObject({ replaceEmailId: "e1", to: ["ana@user.test"], attachments: files, replaceFiles: [colleagues.file, "f-ana"] });
     cleanup();
     open(c);
     // Stopped once more: nothing it carries is lost on the way.
@@ -278,12 +289,12 @@ describe("Enviar on an edited scheduled message", () => {
     await tapSend();
     await delayEnds();
     const again = back()!;
-    expect(again).toMatchObject({ replaceEmailId: "e1", to: ["ana@user.test"], attachments: [colleagues] });
+    expect(again).toMatchObject({ replaceEmailId: "e1", to: ["ana@user.test"], attachments: files, replaceFiles: [colleagues.file, "f-ana"] });
     cleanup();
     open(again);
     await tapSend();
     await delayEnds();
-    expect(at.compose.mock.lastCall![0]).toMatchObject({ replaceEmailId: "e1", text: "Corrigido", attachments: [colleagues] });
+    expect(at.compose.mock.lastCall![0]).toMatchObject({ replaceEmailId: "e1", text: "Corrigido", attachments: files });
   });
 
   it("a reply whose original is gone is saved as the thread's draft when it has none, once that is known", async () => {
@@ -310,6 +321,86 @@ describe("Enviar on an edited scheduled message", () => {
     await delayEnds();
     expect(at.push).not.toHaveBeenCalled();
     expect(at.alert).not.toHaveBeenCalled();
+  });
+});
+
+describe("the conversation was deleted before a scheduled reply got there", () => {
+  const mine = { file: "f-bia", filename: "bia.txt", contentType: "text/plain" };
+  const written = { _id: "d1", kind: "reply", text: "Até amanhã", to: [], cc: ["rui@user.test"], bcc: [], attachments: [mine], updatedAt: 1 };
+  const asNew = { apart: true, mailbox: "support", to: ["ana@user.test"], cc: ["rui@user.test"], text: "Até amanhã", attachments: [mine] };
+  const bar = () => {
+    const onClose = vi.fn();
+    render(<QuickReply thread={thread.thread as never} messages={thread.messages as never} others={[]} notes={false} focus={false} onClose={onClose} onExpand={() => {}} onUndone={() => {}} />);
+    return onClose;
+  };
+  /** Queued offline: the server answers once the connection is back. */
+  const queued = () => {
+    at.connected = false;
+    let refuse!: (e: unknown) => void;
+    at.reply.mockReturnValueOnce(new Promise((_, no) => (refuse = no)));
+    return () => act(async () => refuse(refusal("thread not found", "Error")));
+  };
+
+  it("queued offline from the composer: the text comes back as a new message", async () => {
+    at.drafts = [written];
+    at.params = { threadId: "t1" };
+    const reconnects = queued();
+    render(<ComposeScreen />);
+    await act(async () => at.later!());
+    expect(at.reply.mock.lastCall![0]).toMatchObject({ threadId: "t1", sendAt: expect.any(Number) });
+    expect(at.push).not.toHaveBeenCalled();
+    await reconnects();
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.threadGone");
+    const c = back()!;
+    expect(c).toMatchObject(asNew);
+    expect(c).not.toHaveProperty("threadId");
+  });
+
+  it("with the composer still open: the new message takes its place", async () => {
+    at.drafts = [written];
+    at.params = { threadId: "t1" };
+    at.reply.mockRejectedValueOnce(refusal("thread not found", "Error"));
+    render(<ComposeScreen />);
+    await act(async () => at.later!());
+    expect(at.push).not.toHaveBeenCalled();
+    expect(at.replace).toHaveBeenCalledTimes(1);
+    expect(takeUndoneCompose(at.replace.mock.calls[0]![0].params.restore)).toMatchObject(asNew);
+  });
+
+  it("queued offline from the quick reply bar", async () => {
+    at.drafts = [written];
+    const reconnects = queued();
+    const onClose = bar();
+    await act(async () => at.later!());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await reconnects();
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.threadGone");
+    expect(back()).toMatchObject(asNew);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("sent or scheduled from the quick reply bar, online", async () => {
+    at.drafts = [written];
+    at.reply.mockRejectedValue(refusal("thread not found", "Error"));
+    const onClose = bar();
+    await act(async () => at.later!());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(back()).toMatchObject(asNew);
+    cleanup();
+    bar();
+    await tapSend();
+    await delayEnds();
+    expect(back()).toMatchObject(asNew);
+  });
+
+  it("another refusal of the bar opens nothing", async () => {
+    at.drafts = [written];
+    at.reply.mockRejectedValue(refusal("too many"));
+    const onClose = bar();
+    await act(async () => at.later!());
+    expect(at.notify).toHaveBeenCalledWith("compose.scheduleFailed");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(at.push).not.toHaveBeenCalled();
   });
 });
 

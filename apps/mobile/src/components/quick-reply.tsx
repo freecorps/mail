@@ -9,7 +9,7 @@ import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
 import { useLive } from "../live";
 import { router, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, TextInput, View, type LayoutChangeEvent, type TextInputInstance } from "react-native";
+import { Alert, StyleSheet, TextInput, View, type LayoutChangeEvent, type TextInputInstance } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, type Draft, type Message, type Thread } from "../api";
@@ -18,8 +18,9 @@ import { useShortcuts } from "../keys";
 import { useUploadOne, useUploads } from "../lib/uploads";
 import { editableFormat, formattedBody, fillSavedReply } from "@freecorps/mail-email-html/compose";
 import { keepUndoneCompose } from "../model/undone-compose";
-import { replyVars, draftReplyMode, quoteHeader, quotedMessage, replyState, type ReplyMode } from "../model/compose";
+import { replyVars, draftReplyMode, quoteHeader, quotedMessage, replyState, replySubject, type ReplyMode } from "../model/compose";
 import { createDraftSaver, replyDraftArgs } from "../model/draft-saver";
+import { threadGone } from "../model/replace";
 import { newRequestId } from "../lib/request-id";
 import { useSendLater } from "../model/send";
 import { corner, hairline, inputAccent, radius, spacing, type, useColors } from "../theme";
@@ -199,6 +200,14 @@ export function QuickReply({
         ...(draftId ? { draftId } : {}),
         ...(at !== undefined ? { sendAt: at } : {}),
       });
+    // The conversation was deleted, and the draft with it: the text goes on as a new message to the same people.
+    const orphan = (e: unknown) => {
+      if (!threadGone(e)) return false;
+      Alert.alert(t("compose.notSent"), t("compose.threadGone"));
+      const restore = keepUndoneCompose({ ...rich(body), apart: true, mailbox: thread.mailbox, to: [thread.contact], cc: sentCc, bcc: sentBcc, subject: replySubject(thread.subject), text: body, attachments: files });
+      router.push({ pathname: "/compose", params: { mailbox: thread.mailbox, restore } });
+      return true;
+    };
     if (later) {
       // Scheduled only once the server confirms (offline: queued, "will be scheduled"); a refusal keeps the text.
       setScheduling(true);
@@ -231,6 +240,7 @@ export function QuickReply({
           notify(t("compose.scheduledAt", { when }));
         },
         failed: (e, prepared) => {
+          if (orphan(e)) return closed ? undefined : leave();
           notify(isLinkRefusal(e) ? t("compose.scheduleRefused") : t("compose.scheduleFailed"));
           // Still open (online): the text stays, and editing goes on saving that same draft.
           if (closed) return;
@@ -261,7 +271,7 @@ export function QuickReply({
         { kind: "reply", threadId, text: body, ...(sentCc.length ? { cc: sentCc } : {}) },
         () => {
           const draftId = saver.id();
-          void reply(draftId).catch(() => {});
+          void reply(draftId).catch(orphan);
           saver.sent(draftId);
         },
         // "Desfazer": the bar opens again over the kept draft (this bar has closed by then).

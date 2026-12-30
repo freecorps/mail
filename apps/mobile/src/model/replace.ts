@@ -28,3 +28,6 @@ export async function sendReplacement(o: { connected(): boolean; send(): Promise
     else if (why === "failed") o.failed(e);
   }
 }
+
+/** The conversation a send answers, or forwards from, was deleted (its draft too): the text has to go on as a new message. */
+export const threadGone = (e: unknown): boolean => /thread not found/i.test(e instanceof Error ? e.message : String(e ?? ""));
