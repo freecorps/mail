@@ -140,6 +140,13 @@ export function useImageSenders(): ReadonlySet<string> {
   return useSyncExternalStore(subscribeImages, getImages, getImages);
 }
 
+export function blockImagesFrom(email: string) {
+  imagesGeneration++;
+  imageSenders = new Set([...imageSenders].filter((key) => key !== senderKey(email)));
+  emitImages();
+  AsyncStorage.setItem(IMAGES_KEY, JSON.stringify([...imageSenders])).catch(() => {});
+}
+
 /** Remembers a sender: their remote images load by themselves from now on (on this device). */
 export function allowImagesFrom(email: string) {
   const key = senderKey(email);

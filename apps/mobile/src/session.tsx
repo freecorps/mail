@@ -9,6 +9,7 @@ import type { Locale } from "./i18n";
 import { Directory, Paths } from "expo-file-system";
 import { outbox } from "./model/outbox";
 import { undoStore } from "./model/undo";
+import { clearUndoneCompose } from "./model/undone-compose";
 import { clearScheduledForwards } from "./model/scheduled-forwards";
 import { clearDropped } from "./offline/optimistic";
 import { clearImageSenders, type LanguagePref } from "./prefs";
@@ -68,6 +69,7 @@ function Member({ auth, lang, children }: { auth: UseEmberAuthTokenResult; lang:
   const signOut = useCallback(async () => {
     outbox.cancelAll();
     undoStore.reset();
+    clearUndoneCompose();
     clearDropped();
     await Promise.allSettled([clearScheduledForwards(), clearImageSenders(), Promise.resolve().then(() => {
       const dir = new Directory(Paths.cache, "attachments");

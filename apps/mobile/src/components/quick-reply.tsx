@@ -15,7 +15,9 @@ import { api, type Draft, type Message, type Thread } from "../api";
 import { useI18n } from "../i18n";
 import { useShortcuts } from "../keys";
 import { useUploadOne, useUploads } from "../lib/uploads";
-import { draftReplyMode, quoteHeader, quotedMessage, replyState, type ReplyMode } from "../model/compose";
+import { fillSavedReply } from "@freecorps/mail-email-html/compose";
+import { keepUndoneCompose } from "../model/undone-compose";
+import { replyVars, draftReplyMode, quoteHeader, quotedMessage, replyState, type ReplyMode } from "../model/compose";
 import { createDraftSaver, replyDraftArgs } from "../model/draft-saver";
 import { newRequestId } from "../lib/request-id";
 import { useSendLater } from "../model/send";
@@ -112,32 +114,13 @@ export function QuickReply({
     return () => clearTimeout(id);
   }, [focus]);
 
-  // Left empty, the bar closes, but not when the field lost focus to one of the bar's own controls (the file picker,
-  // the mode menu, expand): the close waits a moment, focus coming back cancels it, and picking a file holds it.
-  const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const holding = useRef(false);
-  const latest = useRef({ text, files: uploads.items.length });
-  latest.current = { text, files: uploads.items.length };
-  const cancelClose = () => {
-    if (closing.current) clearTimeout(closing.current);
-    closing.current = null;
-  };
-  useEffect(() => cancelClose, []);
-  const onBlur = () => {
-    cancelClose();
-    closing.current = setTimeout(() => {
-      if (!holding.current && !input.current?.isFocused() && !latest.current.text.trim() && !latest.current.files) onClose();
-    }, 600);
-  };
   const attach = () => {
-    holding.current = true;
     void uploads
       .add()
       // A picked file is an edit: once uploaded it saves with the draft (the full composer finds it there).
       .then(() => void (dirty.current = true))
       .catch(() => {})
       .finally(() => {
-        holding.current = false;
         input.current?.focus();
       });
   };
@@ -287,13 +270,29 @@ export function QuickReply({
   // ⌘↩ sends from the field (iPad with a keyboard).
   useShortcuts({ send: canSend && !scheduling && (() => send()) }, useIsFocused());
 
-  const expand = async () => {
-    holding.current = true;
-    await Promise.race([saver.flush(), new Promise((r) => setTimeout(r, 1500))]);
-    router.push({ pathname: "/compose", params: { threadId, mode } });
+  const expand = () => {
+    void saver.flush();
+    const restore = keepUndoneCompose({ mailbox: thread.mailbox, threadId, text, cc, bcc: restored.current.bcc, to: [], subject: thread.subject, attachments: uploads.attachments });
+    router.push({ pathname: "/compose", params: { threadId, mode, restore } });
     onExpand();
   };
 
+  const slash = /(?:^|\s)\/([^\s/]*)$/.exec(text);
+  const saved = useQuery(api.inbox.savedReplies, slash ? { mailbox: thread.mailbox } : "skip");
+  const boxes = useQuery(api.inbox.mailboxes, slash ? {} : "skip");
+  const me = useQuery(api.inbox.me, slash ? {} : "skip");
+  const fold = (v: string) => v.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const suggestions = slash ? saved?.filter((r) => fold(r.title).includes(fold(slash[1] ?? ""))).slice(0, 6) : null;
+  const insert = (template: string) => {
+    const vars = replyVars({
+      contact: { email: thread.contact, name: thread.contactName ?? "" },
+      mailbox: boxes?.find((b) => b.name === thread.mailbox) ?? null,
+      agent: me?.name ?? null,
+      number: thread.number,
+    });
+    onChange(text.slice(0, text.lastIndexOf("/")) + fillSavedReply(template, vars));
+    input.current?.focus();
+  };
   const modes: Array<{ m: ReplyMode; label: string }> = [
     { m: "reply", label: t("compose.reply") },
     ...(others.length ? [{ m: "all" as const, label: t("compose.replyAll") }] : []),
@@ -310,14 +309,13 @@ export function QuickReply({
           label: t("when.pick"),
           icon: Icons.calendar,
           onPress: () => {
-            holding.current = true;
             setWhenRequest({ purpose: "send", custom: true, onPick: (at) => send(at) });
             router.push("/when");
-            setTimeout(() => (holding.current = false), 1000);
           },
         },
       ];
   const menuItems: MenuItem[] = [
+    { key: "close", label: t("common.close"), icon: Icons.close, onPress: onClose },
     ...(modes.length > 1 ? modes.map((x) => ({ key: x.m, label: x.label, icon: MODE_ICON[x.m], checked: x.m === mode, onPress: () => setMode(x.m) })) : []),
     ...(mode !== "note" ? [{ key: "later", label: t("compose.sendLater"), icon: Icons.sendLater, disabled: !canSend || scheduling, submenu: laterItems, onPress: () => {} }] : []),
   ];
@@ -332,6 +330,7 @@ export function QuickReply({
         onLayout={onLayout}
         style={[styles.bar, { backgroundColor: c.surface, borderTopColor: c.separator, paddingBottom: Math.max(insets.bottom, spacing.sm) }]}
       >
+        {suggestions?.length ? <MenuButton label={t("compose.savedReplies")} icon={Icons.note} items={suggestions.map((r) => ({ key: r._id, label: r.title, onPress: () => insert(r.text) }))} /> : null}
         {mode !== "note" ? <UploadStrip items={uploads.items} onRemove={removeFile} /> : null}
         <View style={styles.row}>
           {menuItems.length ? (
@@ -353,8 +352,6 @@ export function QuickReply({
               placeholder={placeholder}
               placeholderTextColor={c.tertiaryText}
               accessibilityLabel={placeholder}
-              onFocus={cancelClose}
-              onBlur={onBlur}
               {...inputAccent(c)}
               style={[styles.input, { color: c.labelText }]}
             />

@@ -50,6 +50,8 @@ export async function registerMailCategory(locale: Locale): Promise<void> {
       options: background,
     },
     { identifier: "archive", buttonTitle: t("push.action.archive"), options: background },
+    { identifier: "snooze", buttonTitle: t("push.action.snooze"), options: background },
+    { identifier: "spam", buttonTitle: t("threads.filter.spam"), options: { ...background, isDestructive: true } },
     { identifier: "read", buttonTitle: t("push.action.read"), options: background },
   ]).catch((e: unknown) => console.warn("[push] category", e));
 }
@@ -128,7 +130,7 @@ function deliver(kind: PushAction, calls: ActionCall[], live: () => boolean): Pr
       const c = (await ember()).emberClient;
       return {
         enqueue: (x) =>
-          x.fn === "reply" ? c.mutation(api.inbox.reply, x.args) : x.fn === "setStatus" ? c.mutation(api.inbox.setStatus, x.args) : c.mutation(api.inbox.markRead, x.args),
+          x.fn === "reply" ? c.mutation(api.inbox.reply, x.args) : x.fn === "setStatus" ? c.mutation(api.inbox.setStatus, x.args) : x.fn === "snooze" ? c.mutation(api.inbox.snooze, x.args) : c.mutation(api.inbox.markRead, x.args),
         flush: () => c.flushStorage(),
       };
     },

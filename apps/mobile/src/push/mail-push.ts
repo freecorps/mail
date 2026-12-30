@@ -10,8 +10,8 @@ export const FALLBACK_CHANNEL = "mail";
 export const MAILBOX_CHANNEL_GROUP = "mailboxes";
 const CHANNEL_PREFIX = "mailbox.";
 
-export type PushAction = "reply" | "archive" | "read";
-export const PUSH_ACTIONS: readonly PushAction[] = ["reply", "archive", "read"];
+export type PushAction = "reply" | "archive" | "read" | "snooze" | "spam";
+export const PUSH_ACTIONS: readonly PushAction[] = ["reply", "archive", "read", "snooze", "spam"];
 /** expo-notifications' identifier of a plain tap (`Notifications.DEFAULT_ACTION_IDENTIFIER`). */
 export const DEFAULT_ACTION = "expo.modules.notifications.actions.DEFAULT";
 
@@ -51,7 +51,8 @@ export function actionOf(actionIdentifier: string): PushAction | "open" | null {
 /** The mutations an action runs, in order (`inbox:*`, as the app calls them; queued offline like every other). */
 export type ActionCall =
   | { fn: "reply"; args: { threadId: string; text: string; quoteHeader?: string; requestId?: string } }
-  | { fn: "setStatus"; args: { threadId: string; status: "closed" } }
+  | { fn: "setStatus"; args: { threadId: string; status: "closed" | "spam" } }
+  | { fn: "snooze"; args: { threadId: string; until: number } }
   | { fn: "markRead"; args: { threadId: string } };
 
 /**
@@ -61,6 +62,8 @@ export type ActionCall =
  */
 export function actionCalls(kind: PushAction, data: MailPushData, o: { text?: string | null; locale: Locale; clock24: boolean; requestId?: string }): ActionCall[] {
   const threadId = data.threadId;
+  if (kind === "snooze") return [{ fn: "snooze", args: { threadId, until: Date.now() + 3600000 } }];
+  if (kind === "spam") return [{ fn: "setStatus", args: { threadId, status: "spam" } }];
   if (kind === "archive") return [{ fn: "setStatus", args: { threadId, status: "closed" } }];
   if (kind === "read") return [{ fn: "markRead", args: { threadId } }];
   const text = (o.text ?? "").trim();

@@ -12,7 +12,7 @@ import { EMBER_URL, PUSH_TRANSPORT } from "../config";
 import { useI18n } from "../i18n";
 import type { SwipeKind } from "../model/list-actions";
 import { UNDO_SEND_DELAYS, type UndoSendDelay } from "../model/outbox";
-import { setListPrefs, setUndoSendDelay, useListPrefs, useUndoSendDelay, type LanguagePref } from "../prefs";
+import { blockImagesFrom, useImageSenders, setListPrefs, setUndoSendDelay, useListPrefs, useUndoSendDelay, type LanguagePref } from "../prefs";
 import { useSession } from "../session";
 import { useColors } from "../theme";
 
@@ -37,6 +37,7 @@ export function SettingsScreen() {
     { v: "en", label: "English" },
   ];
 
+  const senders = useImageSenders();
   const list = useListPrefs();
   const undoDelay = useUndoSendDelay();
   const undoPicker = {
@@ -93,6 +94,16 @@ export function SettingsScreen() {
           </ListItem>
         </FieldGroup.Section>
 
+        {senders.size ? (
+          <FieldGroup.Section title={t("settings.images")}>
+            {[...senders].sort().map((email) => (
+              <ListItem key={email} trailing={<Switch value onValueChange={() => blockImagesFrom(email)} />}>
+                <Text>{email}</Text>
+              </ListItem>
+            ))}
+          </FieldGroup.Section>
+        ) : null}
+
         {/* Sending: the signature screen, and how long "Desfazer" stays offered after Enviar. */}
         <FieldGroup.Section title={t("settings.sending")}>
           <ListItem
@@ -101,6 +112,9 @@ export function SettingsScreen() {
             onPress={() => router.push("/signature")}
           >
             <Text>{t("settings.signature")}</Text>
+          </ListItem>
+          <ListItem leading={<NativeIcon icon={Icons.note} color={colors.tint} />} trailing={disclosure(colors.tertiaryText)} onPress={() => router.push("/saved-replies")}>
+            <Text>{t("compose.savedReplies")}</Text>
           </ListItem>
           {undoRow}
           {undoFooter}

@@ -260,6 +260,7 @@ export type ComposerArgs = {
   requestId?: string;
   /** Send at this time (ms, at most 366 days ahead) instead of now. Refused when files would go as links (> 10 MB). */
   sendAt?: number;
+  replaceEmailId?: string;
   /** Blind copies (at most 50): in the envelope only. */
   bcc?: string[];
 };
@@ -389,6 +390,8 @@ export const api = {
     drafts: q<"query", { threadId?: string }, Draft[]>("inbox:drafts"),
     saveDraft: q<"mutation", SaveDraftArgs, { id: string; updatedAt: number }>("inbox:saveDraft"),
     deleteDraft: q<"mutation", { id: string }, boolean>("inbox:deleteDraft"),
+    saveSavedReply: q<"mutation", { id?: string; mailbox: string; title: string; text: string }, { id: string; updatedAt: number }>("inbox:saveSavedReply"),
+    deleteSavedReply: q<"mutation", { id: string }, boolean>("inbox:deleteSavedReply"),
     savedReplies: q<"query", { mailbox: string }, SavedReply[]>("inbox:savedReplies"),
     registerDevice: q<
       "mutation",
