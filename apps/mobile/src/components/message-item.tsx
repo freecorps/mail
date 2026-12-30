@@ -227,7 +227,7 @@ function Original({ message, online }: { message: Message; online: boolean }) {
       setBusy(false);
     }
   };
-  return <NativeButton disabled={!online || busy} label={t("thread.original")} onPress={() => void download()} />;
+  return <View style={styles.original}><NativeButton disabled={!online || busy} label={t("thread.original")} onPress={() => void download()} /></View>;
 }
 
 const styles = StyleSheet.create({
@@ -239,6 +239,7 @@ const styles = StyleSheet.create({
   // Reading text: the callout step with a looser leading than UI text.
   text: { lineHeight: 23, paddingHorizontal: screenEdge, paddingBottom: spacing.sm },
   files: { paddingHorizontal: screenEdge, paddingBottom: spacing.lg },
+  original: { alignItems: "flex-start", paddingHorizontal: screenEdge, paddingBottom: spacing.lg },
   glyph: { alignItems: "center", justifyContent: "center" },
   // The time on its own line (it never gives way to the buttons), then the actions, wrapping at large text sizes.
   scheduled: { gap: spacing.sm, marginHorizontal: screenEdge, marginBottom: spacing.lg, padding: spacing.md, ...corner(radius.sm) },
