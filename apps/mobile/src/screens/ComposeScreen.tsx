@@ -412,7 +412,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     });
   // A reply or forward names only its conversation: where it was written from is kept until it is answered.
   const fromThread = (requestId: string, run: () => Promise<{ emailId: string }>) =>
-    keepingFrom(requestId, { mailbox: from ?? "", contact: thread?.contact ?? "", subject: thread?.subject ?? "" }, run);
+    keepingFrom(requestId, { mailbox: from ?? "", contact: thread?.contact ?? "", subject: thread?.subject ?? "", files: forwarded.length > 0 }, run);
   const latest = useRef<Written>(null!);
   latest.current = { ...rich, to: toNow, cc: ccNow, bcc: bccNow, subject, text: body, files: uploads.attachments };
   // Its conversation was deleted, and the draft with it: the text goes on as a new message to the same people. A

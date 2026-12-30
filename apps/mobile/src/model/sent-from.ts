@@ -9,6 +9,8 @@ export interface SentFrom {
   mailbox: string;
   contact: string;
   subject: string;
+  /** A forward of a message with files: they go along by themselves, and are lost with its conversation. */
+  files?: boolean;
 }
 
 /** Runs the send at once (its place in the queue is the caller's), with `from` kept until it is answered. */

@@ -36,7 +36,7 @@ export function returnedSend(fn: string, args: Record<string, unknown>, error: u
   const notice: FailureNotice = why === "gone"
     ? { title: "compose.notSent", body: files.length ? "compose.replaceGoneFiles" : "compose.replaceGone" }
     : orphan
-      ? { title: "compose.notSent", body: (lost && files.length) || fn === "inbox:forward" ? "compose.threadGoneFiles" : !from && fn === "inbox:reply" ? "compose.threadGoneTo" : "compose.threadGone" }
+      ? { title: "compose.notSent", body: (lost && files.length) || (fn === "inbox:forward" && from?.files !== false) ? "compose.threadGoneFiles" : !from && fn === "inbox:reply" ? "compose.threadGoneTo" : "compose.threadGone" }
       : a.sendAt ? scheduleFailure(error) : sendFailure(error);
   return {
     notice,

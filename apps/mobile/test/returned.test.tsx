@@ -37,6 +37,9 @@ describe("returnedSend", () => {
     const r = returnedSend("inbox:forward", { threadId: "t", messageId: "m", to: ["b@x.test"], text: "a" }, no("thread not found"))!;
     expect(r).toMatchObject({ notice: { body: "compose.threadGoneFiles" }, params: {}, compose: { to: ["b@x.test"] } });
     expect(r.compose).not.toHaveProperty("threadId");
+    const from = { mailbox: "support", contact: "ana@x.test", subject: "Oi", files: false };
+    expect(returnedSend("inbox:forward", { threadId: "t", messageId: "m", to: ["b@x.test"], text: "a", attachments: [file] }, no("thread not found"), from)).toMatchObject({
+      notice: { body: "compose.threadGone" }, compose: { mailbox: "support", to: ["b@x.test"], attachments: [file] } });
   });
 
   it("a reply to a deleted conversation: to its contact, or saying that nobody knows who it was for", () => {
