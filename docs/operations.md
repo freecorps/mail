@@ -76,7 +76,8 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   no app nem na administração. `GET /ephemeral-inboxes` com o token admin lista as ativas (nunca o conteúdo) e
   `DELETE /ephemeral-inboxes/:id` apaga uma. Para dar acesso a um agente, crie uma chave "Caixas temporárias (agentes)" em
   Administração › Chaves de API. Email para um endereço `tmp-…` vencido é recusado. Exceção: um remetente com regra de
-  "permitir" ou de spam não passa pelo filtro que recusa, então o atrasado dele cai no catch-all (`geral@`).
+  "permitir" ou de spam não passa pelo filtro que recusa, então o atrasado dele cai no catch-all (`geral@`) e os limites da
+  caixa não valem para ele: a caixa fecha sozinha depois de 30 mensagens assim.
 - A saída é redigida: id da conta, subdomínio workers.dev, token admin e caminhos.
 - O token admin é lido do Keychain para uma variável e nunca é impresso.
 - Para usar o token admin à mão, leia-o numa variável sem ecoar:

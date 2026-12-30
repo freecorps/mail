@@ -70,7 +70,8 @@ export default defineSchema({
     /**
      * Ephemeral inboxes (ember/ephemeral.ts): receive-only mailboxes an agent made for a test, deleted with everything
      * in them at `expiresAt`. The row outlives nothing: it goes in the transaction that deletes the last conversation,
-     * and while it exists nobody else sees the mailbox (ember/access.ts).
+     * and while it exists nobody else sees the mailbox (ember/access.ts). Every access check reads these rows, so they
+     * stay small.
      */
     ephemeralInboxes: defineTable({
       mailbox: v.string(),
@@ -82,12 +83,17 @@ export default defineSchema({
       label: v.optional(v.string()),
       createdAt: v.number(),
       expiresAt: v.number(),
-      /** What arrived, oldest first (at most MAX_MESSAGES): what a wait checks, without reading the messages. */
-      messages: v.array(v.object({ id: v.string(), threadId: v.string(), at: v.number(), from: v.string(), subject: v.string(), spam: v.boolean() })),
+      /** Messages let in and their size, counted before each is stored (`admit`), so the limits hold when many come at once. */
+      admitted: v.number(),
+      bytes: v.number(),
+      /** Messages it has. */
+      received: v.number(),
     })
       .index("by_mailbox", ["mailbox"])
       .index("by_creator", ["createdBy"])
       .index("by_expiry", ["expiresAt"]),
+    /** What an ephemeral inbox received, in order (at most MAX_MESSAGES): what a wait checks, without reading the messages. */
+    ephemeralMessages: defineTable({ inbox: v.id("ephemeralInboxes"), message: v.string(), threadId: v.string(), at: v.number(), from: v.string(), subject: v.string(), spam: v.boolean() }).index("by_inbox", ["inbox"]),
 
     /**
      * A member's signature (ember/composer.ts): for one mailbox, or with no `mailbox` the default for all of theirs.

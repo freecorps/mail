@@ -35,7 +35,7 @@ export default createEmberWorker({
         args: { ttlMs: v.number() },
         handler: (ctx: any, { ttlMs }: { ttlMs: number }) => {
           const mailbox = `tmp-${Array.from({ length: 16 }, () => "abcdefgh"[Math.floor(ctx.random() * 8)]).join("")}`;
-          const r = ctx.runMutation("ephemeral:create", { name: mailbox, hash: mailbox, createdBy: "test", ttlMs, domains: [] });
+          const r = ctx.runMutation("ephemeral:create", { name: mailbox, hash: mailbox, createdBy: "admin", ttlMs, domains: [] });
           return { id: r.inbox.id, address: r.inbox.address, mailbox };
         },
       }),
@@ -43,15 +43,18 @@ export default createEmberWorker({
       fillInbox: mutationGeneric({
         args: { id: v.string(), upTo: v.number() },
         handler: (ctx: any, { id, upTo }: { id: string; upTo: number }) => {
-          ctx.db.patch(id, { messages: Array.from({ length: upTo }, (_, i) => ({ id: `m${i}`, threadId: "t", at: ctx.now, from: "x", subject: "x", spam: false })) });
+          for (let i = 0; i < upTo; i++) ctx.db.insert("ephemeralMessages", { inbox: id, message: `m${i}`, threadId: "t", at: ctx.now, from: "x", subject: "x", spam: false });
+          ctx.db.patch(id, { admitted: upTo, received: upTo });
           return null;
         },
       }),
+      expireNow: mutationGeneric({ args: { id: v.string() }, handler: (ctx: any, a: { id: string }) => ctx.runMutation("ephemeral:expire", a) }),
       sweepInboxes: mutationGeneric({ args: {}, handler: (ctx: any) => ctx.runMutation("ephemeral:sweep", {}) }),
       left: queryGeneric({
         args: { id: v.string(), mailbox: v.string(), address: v.optional(v.string()) },
         handler: (ctx: any, a: { id: string; mailbox: string }) => ({
           row: !!ctx.db.get(a.id),
+          notes: ctx.db.query("ephemeralMessages").withIndex("by_inbox", (q: any) => q.eq("inbox", a.id)).collect().length,
           mailbox: ctx.runQuery(anyComponents.email.lib.mailboxes, {}).some((b: any) => b.name === a.mailbox),
           threads: ctx.runQuery(anyComponents.email.lib.threads, { mailbox: a.mailbox, paginationOpts: { numItems: 100, cursor: null } }).page.length,
         }),
