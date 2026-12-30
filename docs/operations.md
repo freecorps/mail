@@ -259,6 +259,19 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
     deploy seguinte, quando o 0.13 tiver rodado sem problema.
   - `ember deploy` sem `--env` agora é recusado, porque o `ember.json` tem mais de um ambiente. O script `deploy` de
     `apps/api` saiu: a produção é publicada pelo `ops deploy`.
+- **Quinto deploy de 2026-12-30** (a pilha #69–#96, 27 PRs: privacidade das caixas pessoais, ações em lote, busca com
+  operadores, favoritas, menções, auditoria, formatação e bloqueio do app; o que mudou está em `docs/implementacao.md`).
+  - Ordem: API, publicada do topo da pilha (`e551746`); merge da pilha (a `main` ficou com o mesmo conteúdo); web. O app
+    novo depende da API nova, e o `mobile.yml` publica sozinho depois do merge: a API sempre vai antes.
+  - Preflight: 5 passos (as tabelas `deliveryMarkers`, `bookmarks` e `trainingQueue`, vazias, e o índice
+    `drafts.by_thread` recriado). `ops deploy`: 25 s, shard pronto. Inventário: só adição.
+  - `e2e`: a primeira execução, segundos depois do deploy, parou em `Function admin:writeMailbox not found` (404), antes
+    de enviar qualquer mensagem. A função é nova; a explicação provável é um pedido atendido pela instância anterior
+    durante a troca. A segunda, menos de um minuto depois, passou inteira. Se acontecer de novo, espere um minuto e
+    rode outra vez; se continuar, é outro problema.
+  - Prova das caixas efêmeras por HTTP e por MCP: ok. Web: `ember-mail-web` republicado, HTML no ar igual ao do build.
+  - **Para voltar:** o caminho é o do quarto deploy, a partir do commit 5dbaac3. A volta com as tabelas e o índice desta
+    pilha não foi ensaiada: rode antes o preflight desse commit.
 - **Ember 0.11.0** (do 0.10.0). Se partir do 0.9.0, valem também os passos do 0.10.0 acima.
   - O Worker pode responder a `/api/auth/token` e `/api/auth/get-session` com uma autorização temporária
     vinculada à sessão (grant). A web a recebe num cookie HttpOnly e o app a mantém em memória.
