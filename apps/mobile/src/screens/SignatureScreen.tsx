@@ -106,6 +106,10 @@ function Editor({ signature, saver }: { signature: Signature; saver: SignatureSa
   const { t } = useI18n();
   // The field keeps what is typed; a save from elsewhere replaces it only when the field remounts.
   const initial = useMemo(() => signature.text, [signature._id]);
+  if (signature.html) return <>
+    <Text>{signature.text}</Text>
+    <Text>{t("signature.rich")}</Text>
+  </>;
   return (
     <TextInput
       multiline
