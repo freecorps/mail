@@ -137,6 +137,7 @@ function patchSearch(store: Store, threadId: string, patch: (t: Thread) => Threa
 }
 
 /** Threads an optimistic patch dropped from a list (newest last), so a later patch can bring them back. */
+export function clearDropped() { dropped.clear(); }
 const dropped = new Map<string, Thread>();
 function remember(t: Thread) {
   dropped.delete(t._id);

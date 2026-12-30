@@ -8,7 +8,8 @@
 
 /** Limits of the composer's data (the email component's own for body and signature). */
 export const COMPOSER_LIMITS = {
-  /** `text` and `bodyHtml` of a draft, a saved reply or a send (Ember's `bodyHtml` cap). */
+  text: 50_000,
+  /** `bodyHtml` of a draft, a saved reply or a send (Ember's `bodyHtml` cap). */
   body: 200_000,
   /** A signature's text part. */
   signatureText: 5_000,

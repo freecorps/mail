@@ -411,12 +411,14 @@ export function Composer({
         writeBack: (id) => saveDraft({ ...snapshot, ...(id ? { id } : {}) }),
         release: () => hold.release(),
       });
+    const requestId = crypto.randomUUID();
     const quoteHeader = p.quoteHeader;
     const run = () =>
       void draft
         .then((draftId): Promise<unknown> =>
           m === "reply"
             ? reply({
+                requestId,
                 threadId: p.threadId,
                 text,
                 bodyHtml: html,

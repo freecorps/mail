@@ -1,5 +1,4 @@
-// The session gate when another account signs in (from another tab): until its own token arrives, nothing of the person
-// before is on screen.
+// The session gate when another account signs in (from another tab): nothing of the person before stays on screen.
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { App } from "@/App";
@@ -42,20 +41,25 @@ vi.mock("@/features/Inbox", () => ({ Inbox: ({ me }: { me: { userId: string } })
 
 afterEach(cleanup);
 
-it("a direct switch of account hides the person before until the new token arrives", async () => {
+it("a direct switch of account hides the person before and loads the page again, for the new one alone", async () => {
   const srv = mailServer();
   srv.seed();
   srv.m("admin:upsertMember", { userId: "agent-2", name: "Caio", mailboxes: ["support"] });
   h.srv = srv as never;
+  const reload = vi.fn();
+  for (const way of ["replace", "reload"] as const) vi.spyOn(window.location, way).mockImplementation(reload);
   const page = render(<App />);
   await waitFor(() => expect(page.container.textContent).toContain("inbox of agent-1"));
+  expect(reload).not.toHaveBeenCalled();
 
-  let arrive!: (token: string) => void;
-  h.token = () => new Promise((r) => (arrive = r));
+  h.token = async () => "user:agent-2";
   h.user = "agent-2";
   await act(async () => h.render());
   expect(page.container.textContent).not.toContain("inbox of");
+  expect(reload).toHaveBeenCalledOnce();
 
-  await act(async () => arrive("user:agent-2"));
-  await waitFor(() => expect(page.container.textContent).toContain("inbox of agent-2"));
+  // What the page does when it loads again.
+  page.unmount();
+  const next = render(<App />);
+  await waitFor(() => expect(next.container.textContent).toContain("inbox of agent-2"));
 });

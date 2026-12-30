@@ -24,8 +24,6 @@ export const toTarget = (r: { threadId: string; status: ThreadStatus | null; unr
   unread: r.unread,
 });
 
-const quiet = (p: Promise<unknown>) => void p.catch(() => {});
-
 /** A thread's status from its loaded conversation (the open one, or one opened before), if the client has it. */
 export const cachedStatus = (client: EmberClient, threadId: string): ThreadStatus | null =>
   client.localQueryResult(api.inbox.thread, { threadId }).value?.thread.status ?? null;
@@ -50,6 +48,7 @@ export const UNDO_MS = 6000;
 export function useThreadActions() {
   const { t, locale } = useI18n();
   const client = useEmberClient();
+  const report = useCallback((p: Promise<unknown>) => void p.catch(() => toast.error(t("common.error"), { id: "thread-error" })), [t]);
   const setStatus = useMutation(api.inbox.setStatus);
   const markRead = useMutation(api.inbox.markRead);
   const markUnread = useMutation(api.inbox.markUnread);
@@ -71,7 +70,7 @@ export function useThreadActions() {
       const status: ThreadStatus = reopen ? "open" : "closed";
       // Read first (the cache before the optimistic patch, the server read before the write), never waited on here.
       const before = targets.map((x) => statusBefore(client, x));
-      for (const x of targets) quiet(setStatus({ threadId: x.threadId, status }));
+      for (const x of targets) report(setStatus({ threadId: x.threadId, status }));
       const restore = (was: ReadonlyArray<ThreadStatus | null>) =>
         targets.flatMap((x, i) => (was[i] && was[i] !== status ? [{ threadId: x.threadId, status: was[i]! }] : []));
       const n = targets.length;
@@ -87,7 +86,7 @@ export function useThreadActions() {
           label: t("common.undo"),
           onClick: () => {
             void Promise.all(before).then((was) => {
-              for (const x of restore(was)) quiet(setStatus(x));
+              for (const x of restore(was)) report(setStatus(x));
             });
           },
         },
@@ -98,7 +97,7 @@ export function useThreadActions() {
         });
       }
     },
-    [client, setStatus, t, locale],
+    [report, client, setStatus, t, locale],
   );
 
   /**
@@ -119,9 +118,9 @@ export function useThreadActions() {
             label: t("common.undo"),
             // Back to Spam, and the blocking rules it removed are set again.
             onClick: () => {
-              for (const x of targets) quiet(setStatus({ threadId: x.threadId, status: "spam" }));
+              for (const x of targets) report(setStatus({ threadId: x.threadId, status: "spam" }));
               void Promise.all(done).then((rs) => {
-                for (const r of rs) for (const rule of r?.rules ?? []) quiet(setRule(rule));
+                for (const r of rs) for (const rule of r?.rules ?? []) report(setRule(rule));
               });
             },
           },
@@ -129,7 +128,7 @@ export function useThreadActions() {
         return;
       }
       const before = targets.map((x) => statusBefore(client, x));
-      for (const x of targets) quiet(reportSpam({ threadId: x.threadId }));
+      for (const x of targets) report(reportSpam({ threadId: x.threadId }));
       const message = n === 1 ? t("spam.marked") : t(plural(locale, "spam.markedMany", n), { count: n });
       const settled = Promise.all(before.map((b) => Promise.resolve(b)));
       const restore = (was: ReadonlyArray<ThreadStatus | null>) =>
@@ -138,14 +137,14 @@ export function useThreadActions() {
         duration: UNDO_MS,
         action: {
           label: t("common.undo"),
-          onClick: () => void settled.then((was) => restore(was).forEach((x) => quiet(setStatus(x)))),
+          onClick: () => void settled.then((was) => restore(was).forEach((x) => report(setStatus(x)))),
         },
       });
       void settled.then((was) => {
         if (!restore(was).length) toast(message, { id, duration: UNDO_MS, action: undefined });
       });
     },
-    [client, notSpam, reportSpam, setRule, setStatus, t, locale],
+    [report, client, notSpam, reportSpam, setRule, setStatus, t, locale],
   );
 
   /** Marks them read when any is unread, else unread (the bulk bar's one toggle). */
@@ -153,27 +152,27 @@ export function useThreadActions() {
     (targets: readonly ActionTarget[]) => {
       const read = targets.some((x) => x.unread);
       for (const x of targets) {
-        if (read && x.unread) quiet(markRead({ threadId: x.threadId }));
-        else if (!read) quiet(markUnread({ threadId: x.threadId }));
+        if (read && x.unread) report(markRead({ threadId: x.threadId }));
+        else if (!read) report(markUnread({ threadId: x.threadId }));
       }
     },
-    [markRead, markUnread],
+    [report, markRead, markUnread],
   );
 
   const assign = useCallback(
     (targets: readonly ActionTarget[], userId: string | null) => {
-      for (const x of targets) quiet(assignTo({ threadId: x.threadId, userId }));
+      for (const x of targets) report(assignTo({ threadId: x.threadId, userId }));
     },
-    [assignTo],
+    [report, assignTo],
   );
 
   /** Any status; archiving goes through `archive` (it offers Desfazer). */
   const setStatusOf = useCallback(
     (targets: readonly ActionTarget[], status: ThreadStatus) => {
       if (status === "closed") return archive(targets);
-      for (const x of targets) quiet(setStatus({ threadId: x.threadId, status }));
+      for (const x of targets) report(setStatus({ threadId: x.threadId, status }));
     },
-    [archive, setStatus],
+    [report, archive, setStatus],
   );
 
   return { archive, toggleRead, assign, spam, setStatus: setStatusOf };

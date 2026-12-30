@@ -6,7 +6,12 @@ import { PUSH_TRANSPORT } from "./config";
 import { authClient, clearReplica } from "./ember";
 import { setReplicaUser } from "./offline/replica";
 import type { Locale } from "./i18n";
-import type { LanguagePref } from "./prefs";
+import { Directory, Paths } from "expo-file-system";
+import { outbox } from "./model/outbox";
+import { undoStore } from "./model/undo";
+import { clearScheduledForwards } from "./model/scheduled-forwards";
+import { clearDropped } from "./offline/optimistic";
+import { clearImageSenders, type LanguagePref } from "./prefs";
 import { resetNotificationSurface, resetPushState } from "./push/actions";
 import { pushTransport, type PushRegistration } from "./push/transport";
 import { clearQuickActions } from "./quick-actions";
@@ -61,6 +66,13 @@ function Member({ auth, lang, children }: { auth: UseEmberAuthTokenResult; lang:
   const unregister = useMutation(api.inbox.unregisterDevice);
 
   const signOut = useCallback(async () => {
+    outbox.cancelAll();
+    undoStore.reset();
+    clearDropped();
+    await Promise.allSettled([clearScheduledForwards(), clearImageSenders(), Promise.resolve().then(() => {
+      const dir = new Directory(Paths.cache, "attachments");
+      if (dir.exists) dir.delete();
+    })]);
     // Push's state of this member first: a response still running stops, a waiting tap never opens for the next one.
     await resetPushState();
     // Bounded: offline, the write waits in the queue, and sign-out must not wait with it (`clearReplica` drops it).

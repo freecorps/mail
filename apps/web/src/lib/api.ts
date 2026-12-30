@@ -270,7 +270,7 @@ export interface PresenceRow {
 }
 
 /** What a send takes on top of the composer's: when it goes (`sendAt`, ms, ≤ 366 days) and its blind copies. */
-export type SendExtras = { sendAt?: number; bcc?: string[] };
+export type SendExtras = { requestId?: string; sendAt?: number; bcc?: string[] };
 
 export type PageOpts = { numItems: number; cursor: string | null };
 

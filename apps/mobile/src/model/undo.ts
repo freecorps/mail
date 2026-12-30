@@ -81,6 +81,7 @@ export function createUndoStore(opts: { ms?: number; now?: () => number; setTime
       dismiss(e.id);
       e.undo?.();
     },
+    reset() { waiting = null; dismiss(); },
     dismiss,
     /** How long an undo stays offered (the app sets 10 s while a screen reader runs). */
     setDuration(ms: number) {

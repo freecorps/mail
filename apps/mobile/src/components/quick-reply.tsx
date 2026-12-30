@@ -193,7 +193,7 @@ export function QuickReply({
     const body = text.trim();
     if (!canSend || scheduling) return;
     const later = sendAt !== undefined && mode !== "note";
-    if (later && !schedulable.ok) return notify(t("compose.scheduleBlocked"));
+    if (later && !schedulable.ok && sendAt! > Date.now() + 6 * 86400000) return notify(t("compose.scheduleBlocked"));
     const files = mode === "note" ? [] : uploads.attachments;
     const sentCc = cc;
     // A Bcc the draft had (written in the full composer or on the web) goes too: the bar does not show it, never drops it.
@@ -302,8 +302,7 @@ export function QuickReply({
   const placeholder = mode === "note" ? t("thread.notePlaceholder") : t("thread.replyPlaceholder");
   const modeLabel = modes.find((x) => x.m === mode)?.label ?? t("compose.reply");
 
-  const laterItems: MenuItem[] = schedulable.ok
-    ? [
+  const laterItems: MenuItem[] = [
         ...laterChoices("send", { now: Date.now(), timeZone: deviceTimeZone(), locale, clock24 }).map((x) => ({ key: x.key, label: `${x.label} · ${x.detail}`, icon: Icons.sendLater, onPress: () => send(x.at) })),
         {
           key: "pick",
@@ -316,8 +315,7 @@ export function QuickReply({
             setTimeout(() => (holding.current = false), 1000);
           },
         },
-      ]
-    : [{ key: "blocked", label: t("compose.scheduleBlocked"), icon: Icons.attach, disabled: true, onPress: () => {} }];
+      ];
   const menuItems: MenuItem[] = [
     ...(modes.length > 1 ? modes.map((x) => ({ key: x.m, label: x.label, icon: MODE_ICON[x.m], checked: x.m === mode, onPress: () => setMode(x.m) })) : []),
     ...(mode !== "note" ? [{ key: "later", label: t("compose.sendLater"), icon: Icons.sendLater, disabled: !canSend || scheduling, submenu: laterItems, onPress: () => {} }] : []),

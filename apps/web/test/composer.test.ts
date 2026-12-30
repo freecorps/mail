@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Message, Thread } from "@/lib/api";
 import { docToText, htmlIsEmpty, textToHtml } from "@/lib/editorText";
 import { quoteHeader } from "@/lib/format";
-import { schedule, scheduledSends, undoSend } from "@/model/outbox";
+import { cancelAll, flushAll, schedule, scheduledSends, undoSend } from "@/model/outbox";
 import { hasSeparator, splitRecipients } from "@/lib/format";
 import { chipEmail, chipOf, contactsFrom, formatContact, suggest, toChips } from "@/model/recipients";
 
@@ -95,6 +95,21 @@ describe("recipients", () => {
 });
 
 describe("undo send", () => {
+  it("flushes only once and never sends or restores after logout", () => {
+    vi.useFakeTimers();
+    const run = vi.fn(),
+      undo = vi.fn();
+    const item = { threadId: "t", kind: "reply" as const, text: "draft" };
+    schedule(item, 5000, run, undo);
+    flushAll();
+    flushAll();
+    schedule(item, 5000, run, undo);
+    cancelAll();
+    vi.runAllTimers();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(undo).not.toHaveBeenCalled();
+    expect(scheduledSends()).toEqual([]);
+  });
   afterEach(() => vi.useRealTimers());
 
   it("waits, then runs once; undone, it never runs and the content comes back", () => {

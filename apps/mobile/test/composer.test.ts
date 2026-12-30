@@ -515,3 +515,12 @@ describe("drafts offline (optimistic)", () => {
     expect(compose().map((d) => d.text)).toEqual(["abc", "outro"]);
   });
 });
+
+it("cancels queued sends without restoring another account's drafts", () => {
+  const box = createOutbox();
+  const fail = () => { throw new Error("old account callback"); };
+  box.schedule({ kind: "compose", text: "draft" }, 5000, fail, fail);
+  box.cancelAll();
+  box.flushAll();
+  expect(box.get()).toEqual([]);
+});

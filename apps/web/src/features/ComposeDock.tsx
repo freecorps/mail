@@ -190,7 +190,12 @@ function ComposeWindow({
   useEffect(() => {
     if (!armed.current) return;
     const blank =
-      empty && !fields.to.length && !fields.cc.length && (!fields.subject.trim() || fields.subject === fwd?.subject) && !ready.length;
+      empty &&
+      !bcc.length &&
+      !fields.to.length &&
+      !fields.cc.length &&
+      (!fields.subject.trim() || fields.subject === fwd?.subject) &&
+      !ready.length;
     if (blank) return autosave.update(null);
     const common = {
       to: fields.to,
@@ -238,7 +243,8 @@ function ComposeWindow({
     if (!to.length) return setError({ message: t("compose.invalidTo"), field: "to" });
     if (empty || !fields.text.trim()) return setError({ message: t("compose.empty"), field: "text" });
     if (uploads.busy) return setError({ message: t("composer.waitUploads"), field: null });
-    if (at !== undefined && !laterCheck.ok) return setError({ message: t("schedule.blocked"), field: null });
+    if (at !== undefined && !laterCheck.ok && at > Date.now() + 6 * 86400000)
+      return setError({ message: t("schedule.blocked"), field: null });
     // Once per window: a second click or ⌘Enter before the window goes would schedule the same message again. (An
     // undone or failed send comes back in a new window, with its own.)
     if (sending.current) return;
@@ -272,6 +278,7 @@ function ComposeWindow({
       });
     closeWindow(w.key);
     const extras = {
+      requestId: crypto.randomUUID(),
       ...(ccList.length ? { cc: ccList } : {}),
       ...(bccList.length ? { bcc: bccList } : {}),
       ...(at !== undefined ? { sendAt: at } : {}),

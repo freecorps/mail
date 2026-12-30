@@ -38,7 +38,7 @@ import { useHost } from "@/lib/host";
 import { requestContextToggle } from "@/lib/contextPanel";
 import { loadEditor } from "./editor/load";
 import { openWindow, useComposerDialog, useDock } from "@/model/dock";
-import { scheduledSends } from "@/model/outbox";
+import { flushAll, scheduledSends } from "@/model/outbox";
 import type { ComposerHandle } from "./Composer";
 
 import { loadTagCommand } from "./tagCommandLoad";
@@ -124,7 +124,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
     const idle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 1500));
     idle(() => {
       void loadPalette();
-      void loadEditor();
+
       void loadDock();
       void loadThread();
       void loadPickers();
@@ -134,6 +134,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const newMessage = useCallback(
     (from?: string | null) => {
+      if (!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) void loadEditor();
       if (!openWindow({ kind: "compose", mailbox: from ?? null })) toast(t("compose.tooMany"));
     },
     [t],
@@ -146,7 +147,11 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
       e.returnValue = t("send.pendingLeave");
     };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    window.addEventListener("pagehide", flushAll);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      window.removeEventListener("pagehide", flushAll);
+    };
   }, [t]);
   const [helpOpen, setHelpOpen] = useState(false);
   const dockUsed = useOnce(useDock().length > 0);

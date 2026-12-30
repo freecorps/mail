@@ -309,7 +309,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   const send = (sendAt?: number) => {
     if (!ready || scheduling) return;
     const later = sendAt !== undefined;
-    if (later && !schedulable.ok) return notify(t("compose.scheduleBlocked"));
+    if (later && !schedulable.ok && sendAt! > Date.now() + 6 * 86400000) return notify(t("compose.scheduleBlocked"));
     // What is still being typed becomes a token (so a bad address shows as one, in red).
     if (typed.to.trim() || typed.cc.trim() || typed.bcc.trim()) {
       setTo(toNow);
@@ -488,7 +488,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   const laterIcon = useToolbarIcon(Icons.sendLater, ios ? c.tint : c.labelText);
   const laterItemIcon = useToolbarIcon(Icons.sendLater, c.labelText);
   const pickIcon = useToolbarIcon(Icons.calendar, c.labelText);
-  const blockedIcon = useToolbarIcon(Icons.attach, c.labelText);
+
   const choices = laterChoices("send", { now: Date.now(), timeZone: deviceTimeZone(), locale, clock24 });
   const pickLater = () => {
     setWhenRequest({ purpose: "send", custom: true, onPick: (at) => send(at) });
@@ -515,8 +515,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
             {note || !laterIcon ? null : (
               <Stack.Toolbar.Menu icon={laterIcon} accessibilityLabel={t("compose.sendLater")} title={t("compose.sendLater")} tintColor={disabledTint(c, !ready || scheduling) ?? (ios ? undefined : c.tint)} disabled={!ready || scheduling}>
                 {/* Direct children only: the native menu does not read through a fragment. */}
-                {schedulable.ok
-                  ? [
+                {[
                       ...choices.map((x) => (
                         <Stack.Toolbar.MenuAction key={x.key} icon={laterItemIcon} {...(ios ? { subtitle: x.detail } : {})} onPress={() => send(x.at)}>
                           {ios ? x.label : `${x.label} · ${x.detail}`}
@@ -524,11 +523,6 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
                       )),
                       <Stack.Toolbar.MenuAction key="pick" icon={pickIcon} onPress={pickLater}>
                         {t("when.pick")}
-                      </Stack.Toolbar.MenuAction>,
-                    ]
-                  : [
-                      <Stack.Toolbar.MenuAction key="blocked" icon={blockedIcon} disabled onPress={() => {}}>
-                        {t("compose.scheduleBlocked")}
                       </Stack.Toolbar.MenuAction>,
                     ]}
               </Stack.Toolbar.Menu>

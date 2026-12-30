@@ -105,14 +105,23 @@ export function setListPrefs(patch: Partial<ListPrefs>) {
 const IMAGES_KEY = "ember-mail:image-senders";
 let imageSenders: ReadonlySet<string> = new Set();
 let imagesLoaded = false;
+let imagesGeneration = 0;
+export async function clearImageSenders() {
+  imagesGeneration++;
+  imageSenders = new Set();
+  emitImages();
+  await AsyncStorage.removeItem(IMAGES_KEY);
+}
 const imageListeners = new Set<() => void>();
 const emitImages = () => imageListeners.forEach((l) => l());
 
 const subscribeImages = (l: () => void) => {
   if (!imagesLoaded) {
     imagesLoaded = true;
+    const generation = imagesGeneration;
     AsyncStorage.getItem(IMAGES_KEY)
       .then((raw) => {
+        if (generation !== imagesGeneration) return;
         const stored = parseSenders(raw);
         const merged = new Set([...stored, ...imageSenders]);
         // A sender remembered before this read finished was written over the stored list: write the union back.

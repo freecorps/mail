@@ -4,6 +4,11 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ScheduledForward } from "./schedule";
 
 const KEY = "ember-mail:scheduled-forwards";
+let generation = 0;
+export function clearScheduledForwards() {
+  generation++;
+  return AsyncStorage.removeItem(KEY);
+}
 const MAX = 200;
 const TTL = 400 * 86_400_000;
 
@@ -25,17 +30,20 @@ export function pruneForwards(all: Map_, now: number): Map_ {
 }
 
 export async function rememberScheduledForward(emailId: string, f: ScheduledForward): Promise<void> {
+  const epoch = generation;
   const all = pruneForwards({ ...(await read()), [emailId]: f }, Date.now());
-  await AsyncStorage.setItem(KEY, JSON.stringify(all)).catch(() => {});
+  if (epoch === generation) await AsyncStorage.setItem(KEY, JSON.stringify(all)).catch(() => {});
 }
 
 /** What this device scheduled as `emailId`, once (it is forgotten: the edit makes a new send). */
 export async function takeScheduledForward(emailId: string): Promise<ScheduledForward | null> {
+  const epoch = generation;
   const all = await read();
+  if (epoch !== generation) return null;
   const f = all[emailId] ?? null;
   if (f) {
     delete all[emailId];
-    await AsyncStorage.setItem(KEY, JSON.stringify(all)).catch(() => {});
+    if (epoch === generation) await AsyncStorage.setItem(KEY, JSON.stringify(all)).catch(() => {});
   }
   return f;
 }
