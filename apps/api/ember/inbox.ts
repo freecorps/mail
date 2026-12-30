@@ -9,7 +9,8 @@ import { limiter } from "./limits.ts";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { toFileId, toThreadId } from "./ids.ts";
-import { escapeHtml, type EmailComponentApi } from "@freecorps/ember-email";
+import { escapeHtml, senderPattern, type EmailComponentApi } from "@freecorps/ember-email";
+import { Audit } from "@freecorps/ember-audit";
 import { PushNotifications } from "@freecorps/ember-push";
 import { canSee, canSeeWith, ownerOf, owners, type Member } from "./access.ts";
 import { quietNames } from "./quiet.ts";
@@ -31,6 +32,7 @@ import { MAIL_CHANNEL, prefsDoc, prefsOf } from "./notifications.ts";
 import { hostOfAddress, isRegistrable, orgDomain, SHARED_DOMAIN_REFUSAL, SHARED_DOMAINS } from "../src/spam/domain.ts";
 import { inboundOf, noteContacts, train } from "./spam.ts";
 
+const audit = new Audit(components.audit);
 const push = new PushNotifications(components.push);
 const email = components.email.lib;
 
@@ -851,16 +853,21 @@ function clearThreadState(ctx: MutationCtx, threadId: string) {
   for (const d of ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", threadId)).collect()) ctx.db.delete(d._id);
 }
 
-function removeThread(ctx: MutationCtx, threadId: string) {
+/** The admins read the audit log: what an owner does in their personal mailbox stays out of it. */
+const audited = (ctx: QueryCtx, mailbox: string | null | undefined) => !mailbox || ownerOf(ctx.db, mailbox) === null;
+
+function removeThread(ctx: MutationCtx, threadId: string, actor: string) {
   clearThreadState(ctx, threadId);
-  return ctx.runMutation(email.deleteThread, { threadId }) as { deleted: boolean; canceled?: number };
+  const result = ctx.runMutation(email.deleteThread, { threadId: toThreadId(threadId) });
+  if (result.deleted && audited(ctx, result.mailbox)) audit.log(ctx, { action: "thread.delete", actor, target: threadId });
+  return result;
 }
 
 export const keyDelete = internalMutation({
-  args: { threadId: v.string() },
+  args: { threadId: v.string(), actor: v.string() },
   handler: (ctx, a) => {
     sharedThread(ctx, a.threadId);
-    return removeThread(ctx, a.threadId);
+    return removeThread(ctx, a.threadId, a.actor);
   },
 });
 
@@ -874,7 +881,7 @@ export const deleteThread = mutation({
     const { t, m } = threadOf(ctx, a.threadId);
     const owner = ownerOf(ctx.db, t.thread.mailbox);
     if (owner !== null ? owner !== m.userId : !m.admin) throw new Error("only an admin (or a personal mailbox's owner) deletes a conversation");
-    return removeThread(ctx, a.threadId);
+    return removeThread(ctx, a.threadId, m.userId);
   },
 });
 
@@ -1672,12 +1679,54 @@ export const senderRules = query({
   },
 });
 
+// Record opaque ids only. Patterns, domains, freeform notes and message content stay out of the audit log.
+function saveRule(ctx: MutationCtx, args: FunctionArgs<typeof email.setSenderRule> & { author: string }) {
+  const rule = ctx.runMutation(email.setSenderRule, args);
+  if (audited(ctx, args.mailbox)) audit.log(ctx, { actor: args.author, action: "senderRule." + args.action, target: rule._id });
+  return rule;
+}
+
+/** The id of the rule on `input`, read before a removal (which only answers whether there was one). */
+function ruleIdOf(ctx: MutationCtx, mailbox: string | null, input: string): string | undefined {
+  let p: ReturnType<typeof senderPattern>;
+  try {
+    p = senderPattern(input);
+  } catch {
+    return undefined; // `removeSenderRule` refuses it, with its own error.
+  }
+  const match = ctx.runQuery(email.matchSender, { mailbox: mailbox ?? "", email: p.kind === "domain" ? `x@${p.pattern}` : p.pattern });
+  return (match.rules as SenderRuleDoc[]).find((r) => r.mailbox === mailbox && r.pattern === p.pattern)?._id;
+}
+
+function deleteRule(ctx: MutationCtx, args: { mailbox: string | null; pattern: string }, actor: string) {
+  const target = ruleIdOf(ctx, args.mailbox, args.pattern);
+  const deleted = ctx.runMutation(email.removeSenderRule, args);
+  if (deleted && audited(ctx, args.mailbox)) audit.log(ctx, { actor, action: "senderRule.delete", ...(target ? { target } : {}) });
+  return deleted;
+}
+
+const scopeArg = { mailbox: v.union(v.string(), v.null()), pattern: v.string() };
+export const keySetRule = internalMutation({
+  args: { ...scopeArg, action: ruleActionArg, note: v.optional(v.union(v.string(), v.null())), author: v.string() },
+  handler: (ctx, args) => {
+    if (args.mailbox && ownerOf(ctx.db, args.mailbox) !== null) throw new Error("personal mailbox");
+    return saveRule(ctx, args);
+  },
+});
+export const keyRemoveRule = internalMutation({
+  args: { ...scopeArg, actor: v.string() },
+  handler: (ctx, { actor, ...args }) => {
+    if (args.mailbox && ownerOf(ctx.db, args.mailbox) !== null) throw new Error("personal mailbox");
+    return deleteRule(ctx, args, actor);
+  },
+});
+
 /** Adds a rule, or changes the one on the same pattern and mailbox (`mailbox: null`: every mailbox, admins only). */
 export const setSenderRule = mutation({
   args: { mailbox: v.union(v.string(), v.null()), pattern: v.string(), action: ruleActionArg, note: v.optional(v.union(v.string(), v.null())) },
   handler: (ctx, a) => {
     const m = canRule(ctx, a.mailbox);
-    return ctx.runMutation(email.setSenderRule, { ...a, author: m.userId }) as SenderRuleDoc;
+    return saveRule(ctx, { ...a, author: m.userId });
   },
 });
 
@@ -1685,8 +1734,8 @@ export const setSenderRule = mutation({
 export const removeSenderRule = mutation({
   args: { mailbox: v.union(v.string(), v.null()), pattern: v.string() },
   handler: (ctx, a) => {
-    canRule(ctx, a.mailbox);
-    return ctx.runMutation(email.removeSenderRule, a) as boolean;
+    const m = canRule(ctx, a.mailbox);
+    return deleteRule(ctx, a, m.userId);
   },
 });
 
@@ -1722,7 +1771,7 @@ export const reportSpam = mutation({
     ctx.runMutation(email.setStatus, { threadId: toThreadId(a.threadId), status: "spam", author: m.userId });
     train(ctx, inboundOf(t), "spam");
     if (!a.block) return { status: "spam", rule: null };
-    const rule = ctx.runMutation(email.setSenderRule, { mailbox: t.thread.mailbox, pattern: a.block === "domain" ? domain : contact, action: a.action ?? "spam", author: m.userId }) as SenderRuleDoc;
+    const rule = saveRule(ctx, { mailbox: t.thread.mailbox, pattern: a.block === "domain" ? domain : contact, action: a.action ?? "spam", author: m.userId }) as SenderRuleDoc;
     return { status: "spam", rule };
   },
 });
@@ -1744,7 +1793,7 @@ export const notSpam = mutation({
       const r = ctx.runQuery(email.matchSender, { mailbox: t.thread.mailbox, email: t.thread.contact }) as { rules: SenderRuleDoc[] };
       for (const rule of r.rules) {
         if (rule.action === "allow" || (rule.mailbox === null && !m.admin)) continue;
-        if (ctx.runMutation(email.removeSenderRule, { mailbox: rule.mailbox, pattern: rule.pattern }))
+        if (deleteRule(ctx, { mailbox: rule.mailbox, pattern: rule.pattern }, m.userId))
           rules.push({ mailbox: rule.mailbox, pattern: rule.pattern, action: rule.action, ...(rule.note ? { note: rule.note } : {}) });
       }
     }

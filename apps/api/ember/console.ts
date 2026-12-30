@@ -231,18 +231,21 @@ export const saveMailbox = mutation({
     retention: v.optional(v.union(v.object({ closedDays: v.optional(v.number()), spamDays: v.optional(v.number()) }), v.null())),
   },
   handler: (ctx, a) => {
-    adminOf(ctx);
+    const actor = adminOf(ctx).userId;
     const name = a.name.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name)) throw new Error("name: lowercase letters, digits, _ and - (up to 64)");
     if (isEphemeralAddress(a.address.trim()) || isEphemeralAddress(`${name}@`)) throw new Error("tmp-… addresses belong to ephemeral inboxes");
     const retention = a.retention === undefined ? undefined : a.retention && (a.retention.closedDays || a.retention.spamDays) ? a.retention : null;
-    return ctx.runMutation(email.upsertMailbox, {
-      name,
-      address: a.address.trim(),
-      ...(a.displayName !== undefined ? { displayName: a.displayName?.trim() || null } : {}),
-      ...(a.autoReply !== undefined ? { autoReply: a.autoReply && a.autoReply.text.trim() ? a.autoReply : null } : {}),
-      ...(retention !== undefined ? { retention } : {}),
-    }) as string;
+    return ctx.runMutation(internal.admin.writeMailbox, {
+      actor,
+      mailbox: {
+        name,
+        address: a.address.trim(),
+        ...(a.displayName !== undefined ? { displayName: a.displayName?.trim() || null } : {}),
+        ...(a.autoReply !== undefined ? { autoReply: a.autoReply && a.autoReply.text.trim() ? a.autoReply : null } : {}),
+        ...(retention !== undefined ? { retention } : {}),
+      },
+    });
   },
 });
 
@@ -546,8 +549,8 @@ export const auditLog = query({
     adminOf(ctx);
     const result = new Audit(components.audit).list(ctx, { paginationOpts: { numItems: 50, cursor } });
     return {
-      page: result.page.map(({ _id, actor, at, table, op, docId, diff }) => ({
-        _id, actor, at, table, op, docId, fields: Object.keys(diff ?? {}),
+      page: result.page.map(({ _id, actor, at, table, op, docId, diff, action }) => ({
+        _id, actor, at, table: action ?? table, op, docId, fields: Object.keys(diff ?? {}),
       })),
       next: result.isDone ? null : result.continueCursor,
     };

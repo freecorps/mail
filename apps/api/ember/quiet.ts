@@ -20,7 +20,7 @@ export function quietNames(ctx: Pick<QueryCtx, "db" | "runQuery">): Set<string> 
 export const names = internalQuery({ args: {}, handler: (ctx) => [...quietNames(ctx)] });
 
 /** `upsertMailbox`'s arguments: an absent field keeps its value, null clears it. */
-const mailboxArgs = v.object({
+export const mailboxArgs = v.object({
   name: v.string(),
   address: v.string(),
   displayName: v.optional(v.union(v.string(), v.null())),

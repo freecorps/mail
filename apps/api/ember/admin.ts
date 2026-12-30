@@ -1,6 +1,9 @@
 import { v } from "@freecorps/ember-server";
-import { internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
+import { Audit } from "@freecorps/ember-audit";
+import { internal } from "./_generated/api";
+import { components, internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
 import { createPersonal, planPersonal } from "./access.ts";
+import { mailboxArgs } from "./quiet.ts";
 
 /**
  * Grants a user (identity subject) access to mailboxes (HTTP: POST /inbox/members, full_access keys). Patch
@@ -56,5 +59,16 @@ export const listMembers = internalQuery({
       .sort((a, b) => b.at - a.at)
       .map((r) => ({ user_id: r.userId, email: r.email ?? null, name: r.name ?? null, requested_at: new Date(r.at).toISOString() }));
     return { data: members, requests };
+  },
+});
+
+/** The console and HTTP API share a write transaction for the mailbox, its quiet mark, its optional owner and the audit entry. */
+export const writeMailbox = internalMutation({
+  args: { actor: v.string(), mailbox: mailboxArgs, quiet: v.optional(v.boolean()), owner: v.optional(v.union(v.string(), v.null())) },
+  handler: (ctx, { owner, actor, ...box }): string => {
+    const id: string = ctx.runMutation(internal.quiet.saveMailbox, box);
+    if (owner !== undefined) ctx.runMutation(internal.access.setOwner, { mailbox: box.mailbox.name, userId: owner });
+    new Audit(components.audit).log(ctx, { action: "mailbox.save", actor, target: id });
+    return id;
   },
 });
