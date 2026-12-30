@@ -2,7 +2,7 @@
 // only when unread), the time in the secondary color, the subject, the preview, and status as small glyphs (clock =
 // waiting, a mini monogram = the assignee) instead of pills. Gestures, menus and navigation wrap it (ThreadsScreen).
 // Also the skeleton row, shaped like this one, for the first load.
-import { useEffect } from "react";
+import { memo, useEffect } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 import { useI18n } from "../i18n";
@@ -42,7 +42,7 @@ export interface ThreadRowContentProps {
   tags?: readonly Tag[];
 }
 
-export function ThreadRowContent({ row, when, avatars, previewLines, showAssignee, editing, selected, tags }: ThreadRowContentProps) {
+export const ThreadRowContent = memo(function ThreadRowContent({ row, when, avatars, previewLines, showAssignee, editing, selected, tags }: ThreadRowContentProps) {
   const c = useColors();
   const { t } = useI18n();
   const status = row.status === "waiting" ? Icons.waiting : row.status === "closed" ? Icons.statusClosed : row.status === "spam" ? Icons.statusSpam : null;
@@ -91,7 +91,7 @@ export function ThreadRowContent({ row, when, avatars, previewLines, showAssigne
       </View>
     </View>
   );
-}
+});
 
 /** The assignee as a 16 pt monogram beside the time (its name is in the row's accessibility label). */
 function MiniMonogram({ name }: { name: string }) {

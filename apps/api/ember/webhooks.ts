@@ -438,6 +438,9 @@ export const redeliver = internalMutation({
     const n = ctx.db.normalizeId("webhookDeliveries", a.id);
     const d = n ? ctx.db.get(n) : null;
     if (!d) throw new Error("delivery not found");
+    const webhook = ctx.db.get(d.webhookId);
+    if (!webhook) throw new Error("webhook not found");
+    if (!webhook.enabled) throw new Error("webhook is paused");
     if (d.jobId) ctx.scheduler.cancel(d.jobId);
     const jobId = ctx.scheduler.runAfter(0, internal.webhooks.deliver, { id: d._id });
     ctx.db.patch(d._id, { status: "pending", attempts: 0, nextAt: ctx.now, jobId });

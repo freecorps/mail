@@ -45,6 +45,24 @@ describe("sanitizer", () => {
 });
 
 describe("cid: and remote images", () => {
+  it("preserves prose, resolves mixed-case IDs and keeps styles local", () => {
+    expect(resolveCid('see cid:foo <img src="CID:FOO">', { foo: "https://mail.test/a" })).toBe('see cid:foo <img src="https://mail.test/a">');
+    expect(hasRemoteImages('<source srcset="https://test.example/image 1x">')).toBe(true);
+    expect(hasRemoteImages('image-set("https://test.example/image" 2x)')).toBe(true);
+    expect(contentSecurityPolicy({ loadImages: true })).not.toContain("style-src 'unsafe-inline' https:");
+  });
+  it("resolves cid: in a tag with `>` or a stray quote in its attributes", () => {
+    const cid = { logo: "https://mail.test/l" };
+    expect(resolveCid('<img alt="a > b" src="cid:logo">', cid)).toBe('<img alt="a > b" src="https://mail.test/l">');
+    expect(resolveCid(`<img alt=it's src="cid:logo">`, cid)).toBe(`<img alt=it's src="https://mail.test/l">`);
+    expect(resolveCid(`<td background=cid:logo style="background:url('cid:logo')">`, cid)).toBe(`<td background=https://mail.test/l style="background:url('https://mail.test/l')">`);
+  });
+
+  it("offers nothing to load for a remote stylesheet, which never loads", () => {
+    expect(hasRemoteImages('<style>@import url("https://fonts.test/css");</style>')).toBe(false);
+    expect(hasRemoteImages('<style>@import url(https://fonts.test/css); p{background:url(https://t.test/bg.png)}</style>')).toBe(true);
+  });
+
   it("never throws on malformed cid: references", () => {
     const cid = { "a%b": "https://mail.test/a", "logo@x": "https://mail.test/l" };
     expect(resolveCid(`<img src="cid:a%b"><img src="cid:%E0%A4%A"><img src="cid:logo%40x">`, cid)).toBe(

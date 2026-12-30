@@ -1,6 +1,6 @@
 // Recipients as chips (pure; tested): what a typed or pasted entry becomes, and who to suggest while typing, from the
-// people in recent conversations (`inbox:recent`: contacts, senders and everyone copied).
-import type { Address, Message, Thread } from "@/lib/api";
+// people in recent conversations (`inbox:contacts`: contacts, senders and everyone copied).
+import type { Address } from "@/lib/api";
 import { isRecipient, splitRecipients } from "@/lib/format";
 
 export interface Contact {
@@ -56,7 +56,7 @@ export function formatContact(c: Contact): string {
 
 /** Everyone in recent conversations, newest first, once each (the name the latest message gave them). */
 export function contactsFrom(
-  recent: { threads: readonly Thread[]; messages: readonly Message[] } | undefined,
+  recent: Readonly<import("@freecorps/mail-core").ContactData> | undefined,
   own: readonly string[] = [],
 ): Contact[] {
   if (!recent) return [];

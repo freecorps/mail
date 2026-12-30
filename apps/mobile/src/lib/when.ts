@@ -1,3 +1,4 @@
+import { TONIGHT } from "@freecorps/mail-core";
 // Times picked for later (snooze, scheduled send), pure: wall-clock dates in a time zone (the device's), the presets
 // each menu offers, and the short "2 h" a timeline entry shows. No React Native: tested in vitest across time zones.
 import { translate, type Locale, type StringKey } from "../i18n/strings";
@@ -76,12 +77,12 @@ export interface Preset {
 }
 
 /**
- * Snooze ("Adiar"): Hoje à noite (18:00, while it is still more than an hour away), Amanhã (08:00), Próxima semana
+ * Snooze ("Adiar"): Hoje à noite (19:00, while it is still more than an hour away), Amanhã (08:00), Próxima semana
  * (Monday 08:00; not when that is tomorrow). In the device's time zone.
  */
 export function snoozePresets(now: number, timeZone?: string): Preset[] {
   const out: Preset[] = [];
-  const tonight = at(now, timeZone, 0, 18);
+  const tonight = at(now, timeZone, 0, TONIGHT);
   if (tonight - now > HOUR) out.push({ key: "tonight", at: tonight });
   const tomorrow = at(now, timeZone, 1, 8);
   out.push({ key: "tomorrow", at: tomorrow });

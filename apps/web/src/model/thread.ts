@@ -52,13 +52,20 @@ export interface MessageItem {
 }
 
 /** `Content-ID` → URL for the inline attachments whose URL is known. */
+const emptyCid = Object.freeze({});
+const cidCache = new WeakMap<Message, { urls: Record<string, string | null> | undefined; value: Record<string, string> }>();
 export function cidMap(m: Message, urls: Record<string, string | null> | undefined): Record<string, string> {
+  if (!m.attachments.length || !urls) return emptyCid;
+  const cached = cidCache.get(m);
+  if (cached && cached.urls === urls) return cached.value;
   const out: Record<string, string> = {};
   for (const a of m.attachments) {
     const u = urls?.[a.file];
     if (a.contentId && u) out[a.contentId.replace(/^<|>$/g, "")] = u;
   }
-  return out;
+  const value = Object.keys(out).length ? out : emptyCid;
+  cidCache.set(m, { urls, value });
+  return value;
 }
 
 export function messageItems(messages: readonly Message[], urls: Record<string, string | null> | undefined): MessageItem[] {
@@ -75,7 +82,10 @@ export function useThread(threadId: string) {
   );
   const live = useQuerySnapshot(api.inbox.thread, fx ? "skip" : { threadId });
   const s = fx ? { ...live, status: "success" as const, value: fx, error: undefined, source: "server" as const } : live;
-  const urlsSnap = useQuerySnapshot(api.inbox.attachments, { threadId });
+  const urlsSnap = useQuerySnapshot(
+    api.inbox.attachments,
+    !isOptimisticId(threadId) && s.value?.messages.some((m) => m.attachments.length) ? { threadId } : "skip",
+  );
   const { online } = useConnectionState();
   const markRead = useMutation(api.inbox.markRead);
   const markUnread = useMutation(api.inbox.markUnread);
@@ -92,8 +102,17 @@ export function useThread(threadId: string) {
   const marked = useRef(false);
   useEffect(() => {
     if (!thread || marked.current || isOptimisticId(thread._id) || fx) return;
-    marked.current = true;
-    if (thread.unreadCount > 0) markRead({ threadId }).catch(() => {});
+    if (!thread.unreadCount) {
+      marked.current = true;
+      return;
+    }
+    const timer = setTimeout(() => {
+      marked.current = true;
+      void markRead({ threadId }).catch(() => {
+        marked.current = false;
+      });
+    }, 500);
+    return () => clearTimeout(timer);
   }, [thread, threadId, markRead, fx]);
 
   const swallow = (p: Promise<unknown>) => void p.catch(() => {});

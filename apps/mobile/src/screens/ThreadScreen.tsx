@@ -173,7 +173,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
     const out: string[] = [];
     for (const i of vm.items) {
       const m = i.message;
-      if (m.direction !== "inbound" || !m.html || !hasRemoteImages(m.html) || imagesAllowed(allowed, m.from.email)) continue;
+      if (m.direction === "note" || !m.html || !hasRemoteImages(m.html) || imagesAllowed(allowed, m.from.email)) continue;
       const key = senderKey(m.from.email);
       if (!out.includes(key)) out.push(key);
     }
@@ -745,9 +745,10 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
         keyExtractor={(i) => (i.kind === "message" ? i.item.message._id : `ev:${i.event.id}`)}
         ListHeaderComponent={header}
         renderItem={renderItem}
-        extraData={{ opened, all, loadAll, allowed, scheduled, online }}
+        windowSize={5}
+        maxToRenderPerBatch={4}
         // A hairline after each message; a timeline line is its own divider.
-        ItemSeparatorComponent={({ leadingItem }: { leadingItem?: TimelineItem<MessageItem> }) => (leadingItem?.kind === "message" ? <Separator /> : null)}
+        ItemSeparatorComponent={MessageSeparator}
         // The list rides the keyboard with the reply bar (react-native-keyboard-controller's chat scroll view), so the
         // end of the conversation stays above both.
         renderScrollComponent={(props) => <KeyboardChatScrollView {...props} offset={insets.bottom} />}
@@ -807,6 +808,10 @@ function outboxItem(e: OutboxEntry, t: Thread, author: string | null, address: s
     ...(author ? { author } : {}),
   };
   return { message, pending: true, cid: {} };
+}
+
+function MessageSeparator({ leadingItem }: { leadingItem?: TimelineItem<MessageItem> }) {
+  return leadingItem?.kind === "message" ? <Separator /> : null;
 }
 
 const styles = StyleSheet.create({

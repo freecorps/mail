@@ -1,18 +1,21 @@
 // One HTML message in a sandboxed iframe (see lib/emailHtml.ts for the layers). Remote images stay blocked until
 // the user clicks "Load images"; the frame grows to its content (same-origin lets the app measure it — the sandbox
 // still allows no script at all).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ImageOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/context";
 import { buildEmailDocument, EMAIL_SANDBOX, hasRemoteImages } from "@/lib/emailHtml";
 
-export function EmailFrame({
+const heights = new Map<string, number>();
+export const EmailFrame = memo(function EmailFrame({
+  messageId,
   html,
   cid,
   title,
   images,
 }: {
+  messageId?: string;
   html: string;
   cid: Record<string, string>;
   title: string;
@@ -26,7 +29,8 @@ export function EmailFrame({
   const remote = useMemo(() => hasRemoteImages(html), [html]);
   const doc = useMemo(() => buildEmailDocument(html, { loadImages, cid }), [html, loadImages, cid]);
   const ref = useRef<HTMLIFrameElement>(null);
-  const [height, setHeight] = useState(160);
+  const cacheKey = messageId ? messageId + "/" + html.length + "/" + loadImages : "";
+  const [height, setHeight] = useState(() => heights.get(cacheKey) ?? 160);
 
   useEffect(() => {
     const frame = ref.current;
@@ -48,11 +52,18 @@ export function EmailFrame({
     const onLoad = () => {
       const d = frame.contentDocument;
       if (!d?.documentElement) return;
-      const measure = () => setHeight(Math.max(60, Math.ceil(d.documentElement.scrollHeight)));
+      const measure = () => {
+        const measured = Math.min(20000, Math.max(60, Math.ceil(d.body.scrollHeight)));
+        if (cacheKey) {
+          if (heights.size >= 200) heights.delete(heights.keys().next().value!);
+          heights.set(cacheKey, measured);
+        }
+        setHeight(measured);
+      };
       measure();
       observer?.disconnect();
       observer = new ResizeObserver(measure);
-      observer.observe(d.documentElement);
+      observer.observe(d.body);
       d.addEventListener("keydown", forwardKeys);
     };
     frame.addEventListener("load", onLoad);
@@ -60,7 +71,7 @@ export function EmailFrame({
       frame.removeEventListener("load", onLoad);
       observer?.disconnect();
     };
-  }, [doc]);
+  }, [doc, cacheKey]);
 
   return (
     <div className="space-y-2">
@@ -86,4 +97,4 @@ export function EmailFrame({
       />
     </div>
   );
-}
+});

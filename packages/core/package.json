@@ -1,0 +1,12 @@
+{
+  "name": "@freecorps/mail-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./forward": "./src/forward.ts",
+    "./spam-why": "./src/spam-why.ts"
+  }
+}

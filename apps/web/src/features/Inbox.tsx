@@ -41,7 +41,6 @@ import { openWindow, useComposerDialog, useDock } from "@/model/dock";
 import { flushAll, scheduledSends } from "@/model/outbox";
 import type { ComposerHandle } from "./Composer";
 
-import { loadTagCommand } from "./tagCommandLoad";
 import { openPicker, usePicker, type TagTarget } from "@/model/picker";
 import { useAllTags } from "@/model/tags";
 import { snoozeTargetOf, type SnoozeTarget } from "@/model/snooze";
@@ -120,17 +119,6 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
   const counts = useViewCounts();
   const hasSpam = useHasSpam(view ? null : mailbox);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  useEffect(() => {
-    const idle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 1500));
-    idle(() => {
-      void loadPalette();
-
-      void loadDock();
-      void loadThread();
-      void loadPickers();
-      void loadTagCommand();
-    });
-  }, []);
   const [cursor, setCursor] = useState<string | null>(null);
   const newMessage = useCallback(
     (from?: string | null) => {
@@ -658,7 +646,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
     </Suspense>
   ) : null;
 
-  const today = <Today mailboxNames={mailboxNames} onOpen={open} onView={goView} />;
+  const today = overlay && thread ? null : <Today mailboxNames={mailboxNames} onOpen={open} onView={goView} />;
 
   // The list area of a wide window. In full and focus, an open conversation covers it; the list stays mounted
   // underneath (hidden and inert), so going back keeps its scroll and cursor.

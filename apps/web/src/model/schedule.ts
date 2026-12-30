@@ -1,10 +1,12 @@
+import { LINK_SEND_AHEAD_MS } from "@freecorps/mail-core";
 import { openPicker } from "./picker";
 // Scheduled sends (pure; tested). A send with `sendAt` waits on the server; its message shows in the conversation as
 // "Agendada para …" until it goes, and any member who sees the thread may cancel it.
 //
 // Large files can be scheduled up to six days ahead.
 /** Bytes sent as attachments per email (apps/api `ATTACH_LIMIT`); past it, files go as links. */
-export const ATTACH_LIMIT = 10 * 1024 * 1024;
+import { ATTACH_LIMIT } from "@freecorps/mail-core";
+export { ATTACH_LIMIT };
 
 export type SendLaterCheck =
   /** Fits (every size known, the total within the limit). */
@@ -38,5 +40,5 @@ export const isScheduled = (m: { scheduledFor?: number; direction: string }): m 
 
 /** Asks for a date and time to send at (⌘/Ctrl+Shift+Enter), unless the files block it (then `blocked` says why). */
 export function pickSendAt(check: SendLaterCheck, onPick: (at: number) => void, blocked: () => void) {
-  openPicker({ kind: "sendAt", onPick: (at) => (!check.ok && at > Date.now() + 6 * 86400000 ? blocked() : onPick(at)) });
+  openPicker({ kind: "sendAt", onPick: (at) => (!check.ok && at > Date.now() + LINK_SEND_AHEAD_MS ? blocked() : onPick(at)) });
 }

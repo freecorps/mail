@@ -47,6 +47,7 @@ export interface RichEditorProps {
   className?: string;
 }
 
+const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const slashKey = new PluginKey("savedReplies");
 
 type Menu = { props: SuggestionProps<SlashItem>; index: number };
@@ -63,7 +64,13 @@ export default function RichEditor(p: RichEditorProps) {
     menuRef.current = menu;
   });
 
+  const live = useRef<Editor | null>(null);
+  const pending = useRef<Array<(e: Editor) => void>>([]);
   const editor = useEditor({
+    onCreate: ({ editor }) => {
+      live.current = editor;
+      for (const run of pending.current.splice(0)) run(editor);
+    },
     immediatelyRender: true,
     shouldRerenderOnTransaction: false,
     autofocus: p.autoFocus ? "end" : false,
@@ -93,8 +100,8 @@ export default function RichEditor(p: RichEditorProps) {
               char: "/",
               allowSpaces: true,
               items: ({ query }) => {
-                const q = query.trim().toLowerCase();
-                return (latest.current.slash ?? []).filter((x) => x.title.toLowerCase().includes(q)).slice(0, 8);
+                const q = fold(query.trim());
+                return (latest.current.slash ?? []).filter((x) => fold(x.title).includes(q)).slice(0, 8);
               },
               command: ({ editor: ed, range, props: item }) => {
                 ed.chain().focus().deleteRange(range).insertContent(item.html()).run();
@@ -165,11 +172,11 @@ export default function RichEditor(p: RichEditorProps) {
 
   // Calls through the handle run on the live editor: in development StrictMode builds it twice, and a restored draft
   // may arrive while the first one is being replaced.
-  const live = useRef<Editor | null>(editor);
-  useEffect(() => {
-    live.current = editor;
-  });
-  const withEditor = useCallback((f: (e: Editor) => void) => onLive(live, f), []);
+  const withEditor = useCallback((run: (e: Editor) => void) => {
+    const current = live.current;
+    if (current && !current.isDestroyed) run(current);
+    else pending.current.push(run);
+  }, []);
   useImperativeHandle(
     p.handle,
     () => ({
@@ -208,13 +215,6 @@ export default function RichEditor(p: RichEditorProps) {
         )}
     </>
   );
-}
-
-/** Runs `f` on the editor once it is live (mounted, not destroyed), retrying for half a second. */
-function onLive(ref: { current: Editor | null }, f: (e: Editor) => void, tries = 0) {
-  const e = ref.current;
-  if (e && !e.isDestroyed && e.view?.dom?.isConnected) f(e);
-  else if (tries < 30) setTimeout(() => onLive(ref, f, tries + 1), 16);
 }
 
 /** The saved replies under the caret ("/"), above it when the caret is low on the screen (the composer usually is). */
