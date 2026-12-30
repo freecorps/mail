@@ -282,6 +282,29 @@ describe("draft autosave", () => {
     expect(s.detach()).toMatchObject({ id: null, written: args("Antes") });
   });
 
+  it("a draft not on the server yet: saved without its temporary id, and that row leaves the lists with it", async () => {
+    for (const end of ["sent", "detach", "discard", "emptied"] as const) {
+      const save = vi.fn(async (_: SaveDraftArgs) => ({ id: "d1" }));
+      const remove = vi.fn(async () => true);
+      const s = createDraftSaver({ save, remove, delay: 0 });
+      s.adopt("optimistic:m1");
+      expect(s.id()).toBeNull();
+      if (end === "emptied") {
+        s.update(args(""));
+        await s.flush();
+        expect(save).not.toHaveBeenCalled();
+      } else await s[end]();
+      expect(remove.mock.calls).toEqual([["optimistic:m1"]]);
+    }
+    const save = vi.fn(async (_: SaveDraftArgs) => ({ id: "d1" }));
+    const s = createDraftSaver({ save, remove: async () => true, delay: 0 });
+    s.adopt("optimistic:m1");
+    s.update(args("Oi"));
+    await s.flush();
+    expect(save.mock.calls[0]![0]).toEqual(args("Oi"));
+    expect(s.id()).toBe("d1");
+  });
+
   it("a draft that is gone by the time it is saved: the text starts a new one at once", async () => {
     const save = vi.fn(async (a: SaveDraftArgs) => {
       if (a.id) throw new Error("draft not found");
@@ -530,7 +553,8 @@ describe("drafts offline (optimistic)", () => {
     return { s, get: (a: Record<string, unknown>) => m.get(key("inbox:drafts", a))!.v as Draft[] };
   }
   const up = inboxOptimisticUpdates(() => 50);
-  const rec = {} as PendingMutationRecord;
+  let calls = 0;
+  const rec = () => ({ mid: `m${++calls}` }) as PendingMutationRecord;
 
   it("a save shows in the thread's and the member's drafts (upsert by thread and kind); a send with draftId drops it", () => {
     const st = store([
@@ -538,19 +562,19 @@ describe("drafts offline (optimistic)", () => {
       [{}, []],
       [{ threadId: "t2" }, []],
     ]);
-    up["inbox:saveDraft"]!(st.s, { kind: "reply", threadId: "t1", text: "Oi" }, rec);
-    up["inbox:saveDraft"]!(st.s, { kind: "reply", threadId: "t1", text: "Oi, Marina" }, rec);
+    up["inbox:saveDraft"]!(st.s, { kind: "reply", threadId: "t1", text: "Oi" }, rec());
+    up["inbox:saveDraft"]!(st.s, { kind: "reply", threadId: "t1", text: "Oi, Marina" }, rec());
     expect(st.get({ threadId: "t1" })).toMatchObject([{ kind: "reply", text: "Oi, Marina", updatedAt: 50 }]);
     expect(st.get({})).toHaveLength(1);
     expect(st.get({ threadId: "t2" })).toEqual([]);
     const id = st.get({ threadId: "t1" })[0]!._id;
-    up["inbox:note"]!(st.s, { threadId: "t1", text: "nota", draftId: id }, rec);
+    up["inbox:note"]!(st.s, { threadId: "t1", text: "nota", draftId: id }, rec());
     expect(st.get({ threadId: "t1" })).toEqual([]);
     expect(st.get({})).toEqual([]);
-    up["inbox:saveDraft"]!(st.s, { kind: "compose", mailbox: "support", text: "a" }, rec);
-    up["inbox:saveDraft"]!(st.s, { kind: "compose", mailbox: "support", text: "b" }, rec);
+    up["inbox:saveDraft"]!(st.s, { kind: "compose", mailbox: "support", text: "a" }, rec());
+    up["inbox:saveDraft"]!(st.s, { kind: "compose", mailbox: "support", text: "b" }, rec());
     expect(st.get({})).toHaveLength(2);
-    up["inbox:deleteDraft"]!(st.s, { id: st.get({})[0]!._id }, rec);
+    up["inbox:deleteDraft"]!(st.s, { id: st.get({})[0]!._id }, rec());
     expect(st.get({})).toHaveLength(1);
   });
 
@@ -560,32 +584,32 @@ describe("drafts offline (optimistic)", () => {
       [{}, []],
     ]);
     // Reply: the first save shows under a temporary id; the next one carries the server's id.
-    up["inbox:saveDraft"]!(st.s, { kind: "reply", threadId: "t1", text: "Oi" }, rec);
+    up["inbox:saveDraft"]!(st.s, { kind: "reply", threadId: "t1", text: "Oi" }, rec());
     expect(st.get({ threadId: "t1" })[0]!._id.startsWith("optimistic:")).toBe(true);
-    up["inbox:saveDraft"]!(st.s, { id: "d1", kind: "reply", threadId: "t1", text: "Oi, Marina" }, rec);
+    up["inbox:saveDraft"]!(st.s, { id: "d1", kind: "reply", threadId: "t1", text: "Oi, Marina" }, rec());
     expect(st.get({ threadId: "t1" })).toMatchObject([{ _id: "d1", text: "Oi, Marina" }]);
     expect(st.get({})).toHaveLength(1);
     // A note of the same thread is another draft.
-    up["inbox:saveDraft"]!(st.s, { kind: "note", threadId: "t1", text: "interno" }, rec);
+    up["inbox:saveDraft"]!(st.s, { kind: "note", threadId: "t1", text: "interno" }, rec());
     expect(st.get({ threadId: "t1" })).toHaveLength(2);
     // Sent with the real id right after the first answer: the temporary row goes too.
-    up["inbox:note"]!(st.s, { threadId: "t1", text: "interno", draftId: "d2" }, rec);
+    up["inbox:note"]!(st.s, { threadId: "t1", text: "interno", draftId: "d2" }, rec());
     expect(st.get({ threadId: "t1" }).map((d) => d.kind)).toEqual(["reply"]);
 
     // A new message: the save with its id replaces the newest temporary row of that mailbox, not another one.
-    up["inbox:saveDraft"]!(st.s, { kind: "compose", mailbox: "privacy", text: "outro" }, rec);
-    up["inbox:saveDraft"]!(st.s, { kind: "compose", mailbox: "support", text: "a" }, rec);
-    up["inbox:saveDraft"]!(st.s, { id: "c1", kind: "compose", mailbox: "support", text: "ab" }, rec);
+    up["inbox:saveDraft"]!(st.s, { kind: "compose", mailbox: "privacy", text: "outro" }, rec());
+    up["inbox:saveDraft"]!(st.s, { kind: "compose", mailbox: "support", text: "a" }, rec());
+    up["inbox:saveDraft"]!(st.s, { id: "c1", kind: "compose", mailbox: "support", text: "ab" }, rec());
     const compose = () => st.get({}).filter((d) => d.kind === "compose");
     expect(compose().map((d) => [d._id.startsWith("optimistic:") ? "temp" : d._id, d.text])).toEqual([
       ["c1", "ab"],
       ["temp", "outro"],
     ]);
-    up["inbox:saveDraft"]!(st.s, { id: "c1", kind: "compose", mailbox: "support", text: "abc" }, rec);
+    up["inbox:saveDraft"]!(st.s, { id: "c1", kind: "compose", mailbox: "support", text: "abc" }, rec());
     expect(compose()).toHaveLength(2);
     // Sent with an id the cache does not know (its first save still under a temporary id): that row goes.
-    up["inbox:saveDraft"]!(st.s, { kind: "compose", mailbox: "support", text: "novo" }, rec);
-    up["inbox:compose"]!(st.s, { mailbox: "support", to: ["a@b.co"], subject: "", text: "novo", draftId: "c2" }, rec);
+    up["inbox:saveDraft"]!(st.s, { kind: "compose", mailbox: "support", text: "novo" }, rec());
+    up["inbox:compose"]!(st.s, { mailbox: "support", to: ["a@b.co"], subject: "", text: "novo", draftId: "c2" }, rec());
     expect(compose().map((d) => d.text)).toEqual(["abc", "outro"]);
   });
 });

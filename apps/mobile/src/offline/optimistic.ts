@@ -387,11 +387,11 @@ function dropDraft(store: Store, ref: DraftRef) {
 }
 
 /** Puts a saved draft into the cached `inbox:drafts` answers it belongs to (the server's upsert rules), newest first. */
-function saveDraftLocally(store: Store, a: SaveDraftArgs, at: number) {
+function saveDraftLocally(store: Store, a: SaveDraftArgs, at: number, mid: string) {
   const cached = store.getAllQueries<any>("inbox:drafts") as DraftLists;
   const same = draftMatcher(cached, a);
-  // One id for the draft in every list it shows in.
-  const id = a.id ?? cached.flatMap((q) => q.value ?? []).find(same)?._id ?? tempId(at);
+  // One id for the draft in every list it shows in, the same each time this runs again: a delete queued after it names it.
+  const id = a.id ?? cached.flatMap((q) => q.value ?? []).find(same)?._id ?? OPTIMISTIC_PREFIX + mid;
   for (const { args, value } of cached) {
     if (!value || (args.threadId !== undefined && args.threadId !== a.threadId)) continue;
     const prev = value.find(same);
@@ -567,7 +567,7 @@ export function inboxOptimisticUpdates(now: () => number = Date.now): InboxUpdat
   };
   // Drafts: the cached `inbox:drafts` answers follow saves, deletes and sends, so a draft written offline is there when
   // the conversation or the composer opens again (the queued mutations reach the server later, in order).
-  updates["inbox:saveDraft"] = (store, args: SaveDraftArgs) => saveDraftLocally(store, args, now());
+  updates["inbox:saveDraft"] = (store, args: SaveDraftArgs, rec) => saveDraftLocally(store, args, now(), rec.mid);
   // A delete names the draft by id only (the server deletes that document).
   updates["inbox:deleteDraft"] = (store, { id }: { id: string }) => {
     for (const { args, value } of store.getAllQueries<any>("inbox:drafts") as DraftLists) {

@@ -5,13 +5,15 @@
 // cold start offline: thread list and thread from the device, FTS5 search (accents folded) →
 // reply offline: shown at once (optimistic), queued in SQLite → restart offline: still shown →
 // back online: sent once, server state converges, queue empty.
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ConnectivityEvent, EmberClient } from "@freecorps/ember-react-native";
-import { EmberProvider } from "@freecorps/ember-react-native";
+import { EmberProvider, useMutation, useQuery } from "@freecorps/ember-react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useEffect, useMemo } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, type Message } from "../src/api";
+import { api, type Draft, type Message, type SaveDraftArgs } from "../src/api";
 import { createMailClient, type MailClientOptions } from "../src/client";
+import { createDraftSaver, type DraftSaver } from "../src/model/draft-saver";
 import { restoredResult, returned } from "../src/model/returned";
 import { keepingFrom } from "../src/model/sent-from";
 import { useThreadList } from "../src/model/threads";
@@ -46,6 +48,10 @@ function makeClient(srv: ReturnType<typeof mailServer>, db: ReturnType<typeof te
       isOnline = true;
       emit("online");
     },
+    goOffline: () => {
+      isOnline = false;
+      emit("offline");
+    },
   };
 }
 
@@ -69,6 +75,20 @@ const text = (id: string) => screen.getByTestId(id).textContent ?? "";
 function ViewList({ view }: { view: "all" | "assigned" | "unread" | "waiting" }) {
   const vm = useThreadList({ view, filter: "all", query: "" });
   return <div data-testid={`view-${view}`}>{vm.status === "ready" ? `${vm.source}|${vm.rows.map((r) => r.title).join(",")}` : vm.status}</div>;
+}
+
+/** A reply's draft as the composers keep it: saved as it is typed, and taken from the lists. */
+function DraftOf({ threadId, onSaver }: { threadId: string; onSaver(s: DraftSaver): void }) {
+  const save = useMutation(api.inbox.saveDraft);
+  const remove = useMutation(api.inbox.deleteDraft);
+  const saver = useMemo(() => createDraftSaver({ save, remove: (id) => remove({ id }), delay: 0 }), [save, remove]);
+  const drafts = useQuery(api.inbox.drafts, { threadId }) as Draft[] | undefined;
+  const draft = drafts?.[0];
+  useEffect(() => {
+    if (draft) saver.adopt(draft._id);
+  }, [draft, saver]);
+  onSaver(saver);
+  return <div data-testid="draft">{drafts ? drafts.map((d) => `${d._id.startsWith("optimistic:") ? "*" : ""}${d.text}`).join(",") : "loading"}</div>;
 }
 
 describe("offline inbox (expo-sqlite + FTS5, real mail service)", () => {
@@ -174,6 +194,42 @@ describe("offline inbox (expo-sqlite + FTS5, real mail service)", () => {
     });
     expect(returned.get()[0]!.params).toEqual({ mailbox: "support" });
     returned.clear();
+  });
+
+  it.each([
+    ["Manter rascunho", (s: DraftSaver) => void s.close(), true],
+    ["Desfazer", (s: DraftSaver) => (void s.flush(), s.pause()), true],
+    ["the send", (s: DraftSaver) => (void s.flush(), s.pause(), s.sent(s.id())), false],
+    ["a schedule", (s: DraftSaver) => (void s.flush(), s.detach().release()), false],
+    ["Descartar", (s: DraftSaver) => void s.discard(), false],
+  ])("a first draft with no answer yet, then more words: %s", async (_, end, kept) => {
+    const srv = mailServer();
+    srv.seed();
+    const { threadId } = srv.inbound({ from: "ana@user.test", subject: "Fatura", text: "Oi" });
+    const db = tempDir();
+    cleanups.push(db.cleanup);
+    const args = (text: string): SaveDraftArgs => ({ kind: "reply", threadId, text, cc: [], attachments: [] });
+    const c = makeClient(srv, db, true);
+    let saver!: DraftSaver;
+    render(
+      <EmberProvider client={c.client}>
+        <DraftOf threadId={threadId} onSaver={(s) => (saver = s)} />
+      </EmberProvider>,
+    );
+    await waitFor(() => expect(text("draft")).toBe(""));
+    act(() => c.goOffline());
+    await waitFor(() => expect(c.client.connectionState().connected).toBe(false));
+    saver.update(args("Antes um"));
+    await waitFor(() => expect(text("draft")).toBe("*Antes um"));
+    saver.update(args("Antes um dois"));
+    await act(async () => end(saver));
+    if (!kept) await waitFor(() => expect(text("draft")).toBe(""));
+
+    c.goOnline();
+    await waitFor(() => expect(c.client.connectionState().pendingMutations).toBe(0));
+    const onServer = () => (srv.q("inbox:drafts", { threadId }, "agent-1") as Draft[]).map((d) => d.text);
+    await waitFor(() => expect(onServer()).toEqual(kept ? ["Antes um dois"] : []));
+    await waitFor(() => expect(text("draft")).toBe(kept ? "Antes um dois" : ""));
   });
 
   it("views offline: the cross-mailbox lists come from the replica, assigned to the signed-in member", async () => {

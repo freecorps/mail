@@ -4,6 +4,7 @@
 // or a slow first save would create two drafts). Emptying the composer deletes the draft. Drafts live on the server
 // (they follow the member across devices); mutations queue offline like every other one.
 import type { SaveDraftArgs } from "../api";
+import { isOptimisticId } from "../offline/optimistic";
 import { addressOf } from "./compose";
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -62,10 +63,18 @@ export function createDraftSaver(o: DraftSaverOptions) {
   let orphaned: number | null = null;
   /** What was last given to a save, for `detach`. */
   let written: SaveDraftArgs | null = null;
+  /** The row of a save with no answer yet, in the lists of this device only: the server knows no such id. */
+  let temp: string | null = null;
   const removeQuietly = (gone: string) => o.remove(gone).then(
     () => {},
     () => {},
   );
+
+  /** Its draft went away: that row leaves the lists now (the draft itself goes when the save answers). */
+  const hideTemp = () => {
+    if (temp) void removeQuietly(temp);
+    temp = null;
+  };
 
   const write = (): Promise<void> => {
     // `closed` stops new edits, not the ones already pending: they are the latest text.
@@ -77,6 +86,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
       // Emptied: the draft goes away (nothing to do if it never existed).
       const gone = id;
       id = null;
+      if (!gone) hideTemp();
       inflight = gone ? removeQuietly(gone) : Promise.resolve();
     } else {
       const withId = id;
@@ -149,9 +159,11 @@ export function createDraftSaver(o: DraftSaverOptions) {
     },
     /** The draft's id, once the server answered (a reply's draft is also found by thread and kind). */
     id: () => id,
-    /** Starts from a draft loaded from the server. */
+    /** Starts from a draft of the lists. One not on the server yet gets its id from the save on its way. */
     adopt(existing: string) {
-      if (!id) id = existing;
+      if (id) return;
+      if (isOptimisticId(existing)) temp = existing;
+      else id = existing;
     },
     /**
      * The send went out (with `usedId`, it deleted the draft): the next message starts a new one. Sent without an id
@@ -161,6 +173,8 @@ export function createDraftSaver(o: DraftSaverOptions) {
       pending = null;
       stopTimer();
       if (!usedId && inflight) orphaned = generation;
+      if (usedId) temp = null;
+      else hideTemp();
       id = null;
       generation++;
     },
@@ -172,6 +186,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
     detach(): { id: string | null; written: SaveDraftArgs | null; release(): void } {
       const mine = id;
       const saving = mine ? null : inflightId;
+      if (!mine) hideTemp();
       pending = null;
       stopTimer();
       id = null;
@@ -198,6 +213,7 @@ export function createDraftSaver(o: DraftSaverOptions) {
       generation++;
       const gone = id;
       id = null;
+      if (!gone) hideTemp();
       return Promise.all([inflight ?? Promise.resolve(), gone ? removeQuietly(gone) : Promise.resolve()]).then(() => {});
     },
     /** The composer closed: a pending save still goes out (the draft is kept). */
