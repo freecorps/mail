@@ -425,6 +425,8 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   const forwardIcon = useToolbarIcon(Icons.forward, tint);
   const readIcon = useToolbarIcon(Icons.markRead, tint);
   const unreadIcon = useToolbarIcon(Icons.markUnread, tint);
+  const history = () => router.push({ pathname: "/contact", params: {threadId} });
+  const historyIcon = useToolbarIcon(Icons.account, tint);
   const linkIcon = useToolbarIcon(Icons.link, tint);
   const starIcon = useToolbarIcon(Icons.starred, tint);
   const pinIcon = useToolbarIcon(Icons.pinned, tint);
@@ -476,6 +478,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
           : []),
         { key: "activity", label: t("thread.activity"), icon: Icons.activity, onPress: openActivity },
         ...marks,
+        { key: "history", label: t("thread.history"), icon: Icons.account, onPress: history },
         { key: "link", label: t("thread.copyLink"), icon: Icons.link, onPress: copyLink },
         ...(canDelete ? [{ key: "delete", label: t("thread.delete"), icon: Icons.trash, destructive: true, onPress: confirmDelete }] : []),
       ]
@@ -577,6 +580,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
                 {mark.label}
               </Stack.Toolbar.MenuAction>
             ))}
+            <Stack.Toolbar.MenuAction icon={historyIcon} onPress={history}>{t("thread.history")}</Stack.Toolbar.MenuAction>
             <Stack.Toolbar.MenuAction icon={linkIcon} onPress={copyLink}>
               {t("thread.copyLink")}
             </Stack.Toolbar.MenuAction>

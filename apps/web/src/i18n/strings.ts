@@ -89,6 +89,7 @@ const ptBR = {
   "layout.back": "Voltar à lista",
 
   "threads.search": "Buscar mensagens",
+  "threads.operators": "Use from:, to:, status:, tag:, assignee:me, is:unread, has:attachment, direction:, after: ou before:.",
   "threads.searchHint": "Buscar (/)",
   "threads.empty": "Nenhuma conversa aqui",
   "threads.emptyHint": "Quando chegar um e-mail nesta caixa, ele aparece aqui.",
@@ -496,6 +497,7 @@ const en: Record<CoreKey, string> = {
   "layout.back": "Back to the list",
 
   "threads.search": "Search messages",
+  "threads.operators": "Use from:, to:, status:, tag:, assignee:me, is:unread, has:attachment, direction:, after: or before:.",
   "threads.searchHint": "Search (/)",
   "threads.empty": "No conversations here",
   "threads.emptyHint": "When an email reaches this mailbox, it shows up here.",

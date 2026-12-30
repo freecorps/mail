@@ -1,4 +1,5 @@
 // View models of the mailbox and thread-list screens (hooks over live queries; the row builders are pure).
+import { searchFilters, type SearchCursor } from "@freecorps/mail-core";
 import { useEffect, useMemo, useState } from "react";
 import { useQuerySnapshot } from "@freecorps/ember-react";
 import { api, type Mailbox, type SearchHit, type SentThread, type Thread, type ThreadStatus, type View } from "@/lib/api";
@@ -174,20 +175,35 @@ export function useThreadList(o: {
       : "skip",
   );
   const list = view ? across : sentView ? sent : inbox;
-  const search = useQuerySnapshot(api.inbox.search, searching && !none ? { query: q, ...(view ? {} : { mailbox: o.mailbox }) } : "skip");
-  const s = searching ? search : list;
+  const advanced = searching && !!searchFilters(q);
+  const scope = view ? undefined : o.mailbox;
+  const pageKey = JSON.stringify([scope, q]);
+  const [history, setHistory] = useState<{ key: string; pages: SearchCursor[] }>({ key: "", pages: [] });
+  if (history.key !== pageKey) setHistory({ key: pageKey, pages: [] });
+  const pages = history.key === pageKey ? history.pages : [];
+  const after = pages.at(-1);
+  const scan = useQuerySnapshot(
+    api.inbox.searchPage,
+    advanced ? { query: q, ...(scope ? { mailbox: scope } : {}), ...(after ? { after } : {}) } : "skip",
+  );
+  const more = scan.value?.after;
+  const search = useQuerySnapshot(
+    api.inbox.search,
+    searching && !advanced && !none ? { query: q, ...(view ? {} : { mailbox: o.mailbox }) } : "skip",
+  );
+  const s = advanced ? scan : searching ? search : list;
   const fresh = useMemo(
     () =>
       s.value === undefined
         ? null
         : searching
-          ? searchRows(search.value ?? [])
+          ? searchRows((advanced ? scan.value?.page : search.value) ?? [])
           : view
             ? (across.value?.page ?? []).map(threadRow)
             : sentView
               ? (sent.value?.page ?? []).map(sentRow)
               : (inbox.value?.page ?? []).map(threadRow),
-    [searching, view, sentView, s.value, search.value, across.value, sent.value, inbox.value],
+    [searching, view, sentView, s.value, advanced, scan.value, search.value, across.value, sent.value, inbox.value],
   );
   // While a bigger page (or a new search) loads, keep showing the previous rows of the same list.
   const [last, setLast] = useState<{ key: string; rows: ThreadRow[] }>({ key: "", rows: [] });
@@ -208,6 +224,8 @@ export function useThreadList(o: {
     error: s.error ?? null,
     source: sourceOf(s),
     optimistic: s.optimistic,
+    searchNext: advanced && more ? () => setHistory({ key: pageKey, pages: [...pages, more] }) : undefined,
+    searchPrev: advanced && pages.length ? () => setHistory({ key: pageKey, pages: pages.slice(0, -1) }) : undefined,
     canLoadMore: !devRows && !searching && !!list.value && !list.value.isDone && (!view || n < VIEW_MAX),
     loadMore: () => setLimit({ key, n: n + PAGE }),
   };
