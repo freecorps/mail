@@ -139,8 +139,26 @@ export function editableFormat(text: string, html?: string | null): boolean {
  */
 export const fileLinksHead = (until: string) => `Arquivos para baixar (links válidos até ${until}):`;
 const LINKS_HEAD = "Arquivos para baixar \\(links válidos até \\d{4}-\\d{2}-\\d{2}\\):";
-const LINKS_TEXT = new RegExp(`\\n\\n—\\n${LINKS_HEAD}\\n(?:.* \\([\\d.]+ [KM]B\\): \\S+(?:\\n|$))+$`);
-const LINKS_HTML = new RegExp(`<p>—<br\\s*/?>${LINKS_HEAD}<br\\s*/?>(?:(?!</p>)[\\s\\S])*</p>\\s*$`);
+const LINKS_TEXT = new RegExp(`^\\n\\n—\\n${LINKS_HEAD}\\n(?:.* \\([\\d.]+ [KM]B\\): \\S+(?:\\n|$))+$`);
+const LINKS_HTML = new RegExp(`^<p>—<br\\s*/?>${LINKS_HEAD}<br\\s*/?>`);
+
+/** The text without the blocks at its end (two, when an older composer sent one back). Looks at each end once. */
+function withoutTextLinks(text: string): string {
+  for (;;) {
+    const at = text.lastIndexOf("\n\n—\n");
+    if (at < 0 || !LINKS_TEXT.test(text.slice(at))) return text;
+    text = text.slice(0, at);
+  }
+}
+
+function withoutHtmlLinks(html: string): string {
+  for (;;) {
+    const at = html.lastIndexOf("<p>");
+    const last = at < 0 ? "" : html.slice(at).trimEnd();
+    if (!LINKS_HTML.test(last) || last.indexOf("</p>") !== last.length - 4) return html;
+    html = html.slice(0, at);
+  }
+}
 
 /**
  * A sent body as the member wrote it, to edit it: without the links of its files, which the new send writes again with
@@ -149,5 +167,5 @@ const LINKS_HTML = new RegExp(`<p>—<br\\s*/?>${LINKS_HEAD}<br\\s*/?>(?:(?!</p>
 export function withoutFileLinks(m: { text: string; html?: string | undefined; attachments: ReadonlyArray<{ link?: boolean }> }): { text: string; html?: string } {
   const html = m.html === undefined ? {} : { html: m.html };
   if (!m.attachments.some((a) => a.link)) return { text: m.text, ...html };
-  return { text: m.text.replace(LINKS_TEXT, ""), ...(m.html === undefined ? {} : { html: m.html.replace(LINKS_HTML, "") }) };
+  return { text: withoutTextLinks(m.text), ...(m.html === undefined ? {} : { html: withoutHtmlLinks(m.html) }) };
 }

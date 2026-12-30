@@ -1622,9 +1622,27 @@ describe("mail app", () => {
     expect(now[0].text.match(/Arquivos para baixar/g)).toHaveLength(1);
     expect(now[0].html.match(/Arquivos para baixar/g)).toHaveLength(1);
     // Gone (replaced): its files open nothing any more.
-    expect((await mu("inbox:reply", { ...args, replaceEmailId: first.emailId }, "caio")).error).toBeTruthy();
+    expect((await mu("inbox:reply", { ...args, replaceEmailId: first.emailId }, "caio")).error.message).toMatch(/no longer pending/);
     expect((await mu("inbox:cancelScheduled", { emailId: edited.value.emailId }, "caio")).value).toMatchObject({ ok: true });
     await mu("inbox:deleteSignature", { mailbox: null }, "caio");
+  });
+
+  it.each(["compose", "forward"])("editing a scheduled %s: a colleague's files stay; once it is canceled, that is the reason given", async (kind) => {
+    await composerSetup();
+    const mu = (fn: string, args: unknown, who: string) => call("mutation", fn, args, `user:${who}`);
+    const t = await inboundTo("cs", `Editar ${kind}`, `edit-${kind}@user.test`);
+    const [source] = (await call("query", "inbox:thread", { threadId: t._id }, "user:cia")).value.messages;
+    const attachments = [{ file: await upload("cia", new TextEncoder().encode("da Cia"), "text/plain"), filename: "cia.txt", contentType: "text/plain" }];
+    const args = {
+      ...(kind === "compose" ? { mailbox: "cs" } : { threadId: t._id, messageId: source._id }),
+      to: ["dest@user.test"], subject: "Agendado", text: "Oi", sendAt: Date.now() + 3_600_000, attachments,
+    };
+    const first = (await mu(`inbox:${kind}`, args, "cia")).value;
+    expect((await mu(`inbox:${kind}`, args, "caio")).error.message).toMatch(/not an upload of yours/);
+    const edited = await mu(`inbox:${kind}`, { ...args, text: "Oi de novo", replaceEmailId: first.emailId }, "caio");
+    expect(edited.error ?? null).toBeNull();
+    expect((await mu("inbox:cancelScheduled", { emailId: edited.value.emailId }, "cia")).value).toMatchObject({ ok: true });
+    expect((await mu(`inbox:${kind}`, { ...args, replaceEmailId: edited.value.emailId }, "caio")).error.message).toMatch(/no longer pending/);
   });
 
   it("composer sends: files past the limit are linked in the HTML body too; text-only sends are unchanged", async () => {

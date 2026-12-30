@@ -48,6 +48,18 @@ describe("withoutFileLinks", () => {
     expect(withoutFileLinks({ text, attachments })).toEqual({ text: "Segue." });
   });
 
+  it("takes off both blocks of a message that was edited with the first one in it", () => {
+    const block = { text: text.slice("Segue.".length), html: html.slice("<p>Segue.</p>".length) };
+    expect(withoutFileLinks({ text: text + block.text, html: html + block.html, attachments })).toEqual({ text: "Segue.", html: "<p>Segue.</p>" });
+  });
+
+  it("stays fast on a body made of unclosed blocks", () => {
+    const hostile = `<p>—<br>${head}<br>`.repeat(4000);
+    const t0 = performance.now();
+    expect(withoutFileLinks({ text: "", html: hostile, attachments }).html).toBe(hostile);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
   it("leaves everything else: a message with no linked file, words after the block, the words quoted higher up", () => {
     expect(withoutFileLinks({ text, html, attachments: [{}] })).toEqual({ text, html });
     const after = { text: `${text}\n\nAbraço`, html: `${html}<p>Abraço</p>` };

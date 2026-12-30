@@ -31,7 +31,9 @@ import { createDraftSaver, draftHasContent, replyDraftArgs } from "../model/draf
 import { isPersonal } from "../model/threads";
 import { forwardedFiles, forwardSubject, forwardText, replyAllCc } from "../model/forward";
 import type { AttachmentArg } from "../lib/uploads";
+import { replaceFailure, sendReplacement } from "../model/replace";
 import { keepUndoneCompose, takeUndoneCompose } from "../model/undone-compose";
+import { emberClient } from "../ember";
 import { newRequestId } from "../lib/request-id";
 import { useSendLater } from "../model/send";
 import { canSchedule, canUndoReplace, draftStep, isLinkRefusal, releaseDraft, runScheduled } from "../model/schedule";
@@ -55,6 +57,8 @@ type Init = {
   bodyHtml?: string | undefined;
   replaceEmailId?: string;
   replaceAt?: number;
+  /** Kept apart from the thread's drafts: it replaces a scheduled message, or did until that one was gone. */
+  apart?: boolean;
   signature?: boolean;
   kind: DraftKind;
   mode: ReplyMode;
@@ -95,7 +99,8 @@ export function ComposeScreen() {
   const frozen = useRef<string | null>(null);
   // A note needs to know the thread's mailbox is not personal (no internal notes there).
   if ((threadId && !detail) || (!undone && !drafts && !waited) || (p.mode === "note" && !boxes)) return <Loading />;
-  const list = undone?.replaceEmailId ? [] : drafts ?? [];
+  const apart = !!(undone?.replaceEmailId || undone?.apart);
+  const list = apart ? [] : drafts ?? [];
 
   let init: Init;
   if (p.forwardThread && p.forwardMessage && detail) {
@@ -164,9 +169,11 @@ export function ComposeScreen() {
   return (
     <Composer
       key={frozen.current ?? key}
-      init={{ ...init, bodyHtml: undone && undone.text === init.text ? undone.bodyHtml : init.draft?.bodyHtml, replaceEmailId: undone?.replaceEmailId, replaceAt: undone?.replaceAt, signature: undone?.signature }}
+      init={{ ...init, bodyHtml: undone && undone.text === init.text ? undone.bodyHtml : init.draft?.bodyHtml, replaceEmailId: undone?.replaceEmailId, replaceAt: undone?.replaceAt, apart, signature: undone?.signature }}
       thread={detail?.thread ?? null}
       messages={detail?.messages ?? []}
+      // A new conversation gets a draft of its own; a thread has one per kind, which may hold something else.
+      canDraft={init.kind === "compose" || !!drafts?.every((d) => d.kind !== init.kind)}
       composeDrafts={p.threadId || p.forwardThread || p.draftId ? [] : list.filter((d) => d.kind === "compose")}
       onEdit={() => {
         edited.current = true;
@@ -175,7 +182,7 @@ export function ComposeScreen() {
   );
 }
 
-function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Init; thread: Thread | null; messages: readonly Message[]; composeDrafts: Draft[]; onEdit(): void }) {
+function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: { init: Init; thread: Thread | null; messages: readonly Message[]; canDraft: boolean; composeDrafts: Draft[]; onEdit(): void }) {
   const c = useColors();
   const { t, locale, clock24 } = useI18n();
   const ios = process.env.EXPO_OS === "ios";
@@ -194,6 +201,10 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   // A scheduled send waiting for the server's answer (the composer stays open until it confirms).
   const [scheduling, setScheduling] = useState(false);
   const uploads = useUploads(useUploadOne());
+  // The scheduled message this one replaces, until the server says it is gone: then this is a message of its own.
+  const [replaces, setReplaces] = useState(init.replaceEmailId);
+  // Whether it is saved as a draft: not while it replaces another, nor over a draft the thread already has.
+  const [drafted, setDrafted] = useState(() => !init.apart || (!init.replaceEmailId && canDraft));
 
   const { kind, mode } = init;
   const note = kind === "note";
@@ -206,7 +217,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   const own = useMemo(() => mailboxes.map((b) => b.address), [mailboxes]);
   const others = useMemo(() => (thread ? replyAllCc(messages as Message[], box?.address ?? "", thread.contact) : []), [messages, thread, box?.address]);
   const [to, setTo] = useState<string[]>(init.to);
-  const [cc, setCc] = useState<string[]>(init.draft || init.replaceEmailId ? init.cc : mode === "all" ? others : init.cc);
+  const [cc, setCc] = useState<string[]>(init.draft || init.apart ? init.cc : mode === "all" ? others : init.cc);
   const [bcc, setBcc] = useState<string[]>(init.draft?.bcc ?? init.bcc ?? []);
   // What is still being typed in each recipients row: it counts as a token when sending and in the draft.
   const [typed, setTyped] = useState({ to: "", cc: "", bcc: "" });
@@ -224,7 +235,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   };
   // Reply all opened before the mailboxes loaded: the others are known only now (the Cc stays the member's once touched).
   useEffect(() => {
-    if (!init.replaceEmailId && !init.draft && mode === "all" && !ccTouched.current && others.length) setCc((prev) => (prev.length ? prev : others));
+    if (!init.apart && !init.draft && mode === "all" && !ccTouched.current && others.length) setCc((prev) => (prev.length ? prev : others));
   }, [init.draft, mode, others]);
   const [subject, setSubject] = useState(init.subject);
   const [body, setBody] = useState(init.text);
@@ -280,9 +291,15 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   const readyFiles = uploads.attachments.map((a) => a.file).join(",");
   useEffect(() => {
     // Only after the member changed something (not what was loaded), and never after the send.
-    if (init.replaceEmailId || !touched.current || done.current) return;
+    if (!drafted || !touched.current || done.current) return;
     saver.update(draftArgs());
-  }, [to, cc, bcc, typed, subject, body, bodyHtml, readyFiles, from]);
+  }, [to, cc, bcc, typed, subject, body, bodyHtml, readyFiles, from, drafted]);
+  // It came back after a refusal, with no draft yet: saved right away, as if just typed.
+  useEffect(() => {
+    if (!init.apart || init.replaceEmailId || !drafted) return;
+    touch();
+    saver.update(draftArgs());
+  }, []);
   // A forward starts with the quoted original and its subject: it counts as written once anything the member controls
   // changed (text, any recipient row, subject, files).
   const forwardEdited = body !== init.text || toNow.length > 0 || ccNow.length > 0 || bccNow.length > 0 || subject !== init.subject || uploads.items.length > 0;
@@ -306,8 +323,8 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
       void saver.close();
       leave();
     };
-    if (init.replaceEmailId) {
-      Alert.alert(t("compose.discardTitle"), t("compose.replacing"), [
+    if (!drafted) {
+      Alert.alert(t("compose.discardTitle"), replaces ? t("compose.replacing") : undefined, [
         { text: t("compose.keepEditing"), style: "cancel" },
         { text: t("compose.discard"), style: "destructive", onPress: discard },
       ]);
@@ -334,8 +351,12 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
   // Large files go as links, limiting scheduling to six days. Include the forwarded files in the total.
   const forwarded = kind === "forward" && init.messageId ? forwardedFiles(messages.find((m) => m._id === init.messageId)?.attachments ?? []) : [];
   const schedulable = canSchedule([...uploads.items.map((i) => ({ size: i.size })), ...forwarded.map((a) => ({ size: a.size ?? 0 }))]);
+  // The files the original carried open nothing once it is gone (they may be a colleague's): only the ones added here.
+  const ownFiles = (files: AttachmentArg[]) => files.filter((f) => !init.attachments?.some((a) => a.file === f.file));
+  const goneNotice = (files: AttachmentArg[]) => t(ownFiles(files).length < files.length ? "compose.replaceGoneFiles" : "compose.replaceGone");
   const send = (sendAt?: number) => {
-    if (!ready || scheduling) return;
+    // `done`: a second tap while the sheet closes is the same send.
+    if (!ready || scheduling || done.current) return;
     const later = sendAt !== undefined;
     if (later && !schedulable.ok && sendAt! > Date.now() + LINK_SEND_AHEAD_MS) return notify(t("compose.scheduleBlocked"));
     // What is still being typed becomes a token (so a bad address shows as one, in red).
@@ -360,8 +381,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
     const bcc = bccNow;
     const text = bodyHtml ? body : body.trim();
     const files = uploads.attachments;
-    if (init.replaceEmailId && !connected) return notify(t("common.offline"));
-    const replaces = init.replaceEmailId;
+    if (replaces && !connected) return notify(t("common.offline"));
     if (later || (replaces && !canUndoReplace({ originalAt: init.replaceAt, now: Date.now(), delayMs: undoDelay * 1000 }))) return schedule(sendAt ?? 0, { to, cc, bcc, text, files });
     // The pending save goes first (an undone send gets the text back from the draft); then no more saves.
     void saver.flush();
@@ -378,11 +398,13 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
       requestId: newRequestId(),
     };
     const draftId = () => saver.id() ?? undefined;
-    // An edited scheduled message has no draft: "Desfazer" brings it back from memory, still replacing the original.
-    const restored = () =>
+    // An edited scheduled message has no draft: "Desfazer" brings it back from memory, still replacing the original
+    // (`gone`: the original is no longer there to replace).
+    const restored = (gone = false) =>
       keepUndoneCompose({
         ...rich,
-        ...(replaces ? { replaceEmailId: replaces, ...(init.replaceAt !== undefined ? { replaceAt: init.replaceAt } : {}) } : {}),
+        ...(gone || (!replaces && !drafted) ? { apart: true } : {}),
+        ...(replaces && !gone ? { replaceEmailId: replaces, ...(init.replaceAt !== undefined ? { replaceAt: init.replaceAt } : {}) } : {}),
         ...(isReply && init.threadId ? { threadId: init.threadId } : {}),
         signature: withSignature,
         mailbox: from ?? "",
@@ -391,14 +413,20 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
         bcc,
         subject: subject.trim(),
         text,
-        attachments: files,
+        attachments: gone ? ownFiles(files) : files,
       });
-    const reopen = (params: Record<string, string>) => () => router.push({ pathname: "/compose", params: replaces ? { ...params, restore: restored() } : params });
-    // Refused after the sheet closed (a colleague canceled the original, say): the text comes back, never lost.
-    const failed = (params: Record<string, string>) => () => {
-      if (!replaces) return;
-      notify(t("compose.replaceFailed"));
-      reopen(params)();
+    const open = (params: Record<string, string>, gone = false) => router.push({ pathname: "/compose", params: drafted ? params : { ...params, restore: restored(gone) } });
+    const reopen = (params: Record<string, string>) => () => open(params);
+    // The new version of a scheduled message: whatever stops it after the sheet closed, the text comes back.
+    const deliver = (run: () => Promise<unknown>, params: Record<string, string>) => {
+      if (!replaces) return void run().catch(() => {});
+      void sendReplacement({
+        connected: () => emberClient.connectionState().connected,
+        send: run,
+        offline: () => (notify(t("compose.replaceOffline")), open(params)),
+        gone: () => (notify(goneNotice(files)), open(params, true)),
+        failed: () => (notify(t("compose.sendFailed")), open(params)),
+      });
     };
     if (note && init.threadId) {
       const id = draftId();
@@ -413,7 +441,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
         { kind: "reply", threadId, text, ...(cc.length ? { cc } : {}) },
         () => {
           const id = draftId();
-          void replyM({ threadId, text, ...(cc.length ? { cc } : {}), ...extra, ...(header ? { quoteHeader: header } : {}), ...(id ? { draftId: id } : {}) }).catch(failed(back));
+          deliver(() => replyM({ threadId, text, ...(cc.length ? { cc } : {}), ...extra, ...(header ? { quoteHeader: header } : {}), ...(id ? { draftId: id } : {}) }), back);
           saver.sent(id);
         },
         reopen(back),
@@ -425,7 +453,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
         { kind: "forward", threadId: init.threadId, text },
         () => {
           const id = draftId();
-          void forwardM({ ...args, ...(id ? { draftId: id } : {}) }).catch(failed(back));
+          deliver(() => forwardM({ ...args, ...(id ? { draftId: id } : {}) }), back);
           saver.sent(id);
         },
         reopen(back),
@@ -436,7 +464,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
         { kind: "compose", text },
         () => {
           const id = draftId();
-          void composeM({ ...args, ...(id ? { draftId: id } : {}) }).catch(failed({ mailbox: from }));
+          deliver(() => composeM({ ...args, ...(id ? { draftId: id } : {}) }), { mailbox: from });
           saver.sent(id);
         },
         () => {
@@ -468,7 +496,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
       ...(o.bcc.length ? { bcc: o.bcc } : {}),
       ...(withSignature ? {} : { signature: false }),
       ...(sendAt ? { sendAt } : {}),
-      ...(init.replaceEmailId ? { replaceEmailId: init.replaceEmailId } : {}),
+      ...(replaces ? { replaceEmailId: replaces } : {}),
       requestId: newRequestId(),
     };
     // The mutation itself, with the draft id the draft step found (it consumes that draft on the server).
@@ -521,6 +549,14 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
         if (done.current) return;
         prepared?.restore();
         setScheduling(false);
+        if (!replaces || replaceFailure(e) !== "gone") return;
+        // The original is gone: the same text, now a message of its own.
+        notify(goneNotice(o.files));
+        const own = ownFiles(o.files);
+        for (const u of uploads.items) if (u.file && !own.some((f) => f.file === u.file) && o.files.some((f) => f.file === u.file)) uploads.remove(u.id);
+        touch();
+        setReplaces(undefined);
+        setDrafted(canDraft);
       },
     });
   };
@@ -592,7 +628,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
         </>
       ) : null}
       <KeyboardAwareScrollView style={{ backgroundColor: c.background }} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" bottomOffset={spacing.lg} contentContainerStyle={styles.content}>
-        {init.replaceEmailId ? <ThemedText variant="footnote" tone="secondary" style={styles.quoted}>{t("compose.replacing")}</ThemedText> : null}
+        {replaces ? <ThemedText variant="footnote" tone="secondary" style={styles.quoted}>{t("compose.replacing")}</ThemedText> : null}
         {composeDrafts.length && !hasContent ? (
           <View style={styles.chips}>
             <MenuButton
@@ -647,7 +683,7 @@ function Composer({ init, thread, messages, composeDrafts, onEdit }: { init: Ini
               error={invalid?.field === "bcc" ? invalid.message : null}
               contacts={contacts}
             />
-            {kind === "compose" && !init.replaceEmailId && mailboxes.length > 1 ? (
+            {kind === "compose" && !replaces && mailboxes.length > 1 ? (
               <View style={styles.fromRow}>
                 <ThemedText variant="body" tone="secondary">{`${t("compose.from")}:`}</ThemedText>
                 <MenuButton

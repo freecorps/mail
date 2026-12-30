@@ -1625,7 +1625,7 @@ function cancelPending(ctx: MutationCtx, emailId: string, mailbox?: string, repl
   const t = e?.threadId ? ctx.runQuery(email.thread, { threadId: e.threadId }) : null;
   // Only a thread's mail, of a mailbox the member sees (an API key's email, or another mailbox's, is not theirs).
   if (!t || (replyTo !== undefined && replyTo !== e?.threadId) || (mailbox !== undefined && t.thread.mailbox !== mailbox) || !canSee(ctx.db, m, t.thread.mailbox)) {
-    if (mailbox !== undefined) throw new EmberError("ValidationError", "scheduled send is no longer pending");
+    if (mailbox !== undefined) throw notPending();
     throw new Error("email not found");
   }
   const r = ctx.runMutation(email.cancelScheduled, { emailId, author: m.userId }) as { ok: boolean; status: string; messageId?: string; threadDeleted?: boolean };
@@ -1633,22 +1633,27 @@ function cancelPending(ctx: MutationCtx, emailId: string, mailbox?: string, repl
   return r;
 }
 
+const notPending = () => new EmberError("ValidationError", "scheduled send is no longer pending");
+
 /**
- * The files the send being replaced carries, when it is in this mailbox and the member sees it (else none, and
- * `replacePending` refuses the edit). They were authorized when it was made, by a colleague or by forwarding them.
+ * The files the send being replaced carries. They were authorized when it was made, by a colleague or by forwarding
+ * them. Refused here when it is not a message of this mailbox that the member sees (canceled, say): the reason is that,
+ * not its files.
  */
 function filesOfReplaced(ctx: QueryCtx, m: Member, emailId: string | undefined, mailbox: string): ReadonlySet<string> | undefined {
   if (emailId === undefined) return undefined;
   const e = ctx.runQuery(email.get, { id: emailId });
   const t = e?.threadId ? ctx.runQuery(email.thread, { threadId: toThreadId(e.threadId) }) : null;
-  if (!t || t.thread.mailbox !== mailbox || !canSee(ctx.db, m, mailbox)) return undefined;
-  return new Set(t.messages.find((x) => x.emailId === emailId)?.attachments.map((f) => f.file));
+  if (!t || t.thread.mailbox !== mailbox || !canSee(ctx.db, m, mailbox)) throw notPending();
+  const replaced = t.messages.find((x) => x.emailId === emailId);
+  if (!replaced) throw notPending();
+  return new Set(replaced.attachments.map((f) => f.file));
 }
 
 // Same transaction as the new delivery. A stale edit rolls back the new message and its job.
 function replacePending(ctx: MutationCtx, emailId: string | undefined, mailbox: string, replyTo?: string) {
   if (emailId !== undefined && !cancelPending(ctx, emailId, mailbox, replyTo).ok) {
-    throw new EmberError("ValidationError", "scheduled send is no longer pending");
+    throw notPending();
   }
 }
 
