@@ -18,7 +18,7 @@ function clock(ms: number) {
   }
   return {
     snapshot: () => value,
-    subscribe(listener: () => void) {
+    subscribe: (listener: () => void) => {
       if (typeof document === "undefined") return () => {};
       listeners.add(listener);
       if (listeners.size === 1) {

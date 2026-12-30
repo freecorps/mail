@@ -1,5 +1,5 @@
 // Providers and the session gate: signed out → sign-in; signed in but not a member → "ask an admin"; member → inbox.
-import { Component, lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useLayoutEffect, useState, type ReactNode } from "react";
 import { EmberProvider, useQuerySnapshot } from "@freecorps/ember-react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -61,15 +61,16 @@ function Root() {
 
 function Gate() {
   const session = authClient.useSession();
-  const account = useRef<string | null>(null);
   const id = session.data?.user.id ?? null;
-  const changed = account.current !== null && account.current !== id && (!!id || !session.isPending);
+  const [account, setAccount] = useState(id);
+  if (id && account === null) setAccount(id);
+  const changed = account !== null && account !== id && (!!id || !session.isPending);
   useLayoutEffect(() => {
     if (changed) {
       cancelAll();
       window.location.replace(window.location.pathname);
-    } else if (id) account.current = id;
-  }, [changed, id]);
+    }
+  }, [changed]);
   if (changed) return <Splash />;
   if (!session.data) return session.isPending ? <Splash /> : <SignIn />;
   return <Account key={id} userId={session.data.user.id} />;

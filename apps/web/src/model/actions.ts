@@ -1,6 +1,6 @@
-// Multi-selection uses a single transaction. Undo restores each thread’s previous state.
+// A multi-selection goes in steps of one transaction each. Undo restores each thread’s previous state.
 import { inSteps } from "@freecorps/mail-core";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import type { EmberClient } from "@freecorps/ember-client";
 import { useEmberClient, useMutation } from "@freecorps/ember-react";
 import { toast } from "sonner";
@@ -210,5 +210,8 @@ export function useThreadActions() {
     [bulkStatus, report, archive, setStatus],
   );
 
-  return { bulkDelete, archive, toggleRead, assign, spam, setStatus: setStatusOf };
+  return useMemo(
+    () => ({ bulkDelete, archive, toggleRead, assign, spam, setStatus: setStatusOf }),
+    [bulkDelete, archive, toggleRead, assign, spam, setStatusOf],
+  );
 }
