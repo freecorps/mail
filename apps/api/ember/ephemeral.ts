@@ -12,7 +12,7 @@ import { v } from "@freecorps/ember-server";
 import { components, internalMutation, internalQuery, type DatabaseReader, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { MAX_ACTIVE, MAX_MESSAGES, MAX_PER_KEY, MAX_STORED_BYTES } from "../src/ephemeral.ts";
+import { MAX_ACTIVE, MAX_MESSAGES, MAX_PER_KEY, MAX_STORED_BYTES, MAX_UNCHECKED } from "../src/ephemeral.ts";
 
 const email = components.email.lib;
 
@@ -131,7 +131,7 @@ export const admit = internalMutation({
   args: { mailbox: v.string(), bytes: v.number() },
   handler: (ctx, a): boolean => {
     const box = byMailbox(ctx.db, a.mailbox);
-    if (!box || box.expiresAt <= ctx.now || box.admitted >= MAX_MESSAGES || box.bytes + a.bytes > MAX_STORED_BYTES) return false;
+    if (!box || box.expiresAt <= ctx.now || Math.max(box.admitted, box.received) >= MAX_MESSAGES || box.bytes + a.bytes > MAX_STORED_BYTES) return false;
     ctx.db.patch(box._id, { admitted: box.admitted + 1, bytes: box.bytes + a.bytes });
     return true;
   },
@@ -145,27 +145,25 @@ export function noteInbound(ctx: MutationCtx, e: { mailbox: string; messageId: s
     const from = e.from.name ? `${e.from.name} <${e.from.email}>` : e.from.email;
     ctx.db.insert("ephemeralMessages", { inbox: box._id, message: e.messageId, threadId: e.threadId, at: ctx.now, from: from.slice(0, 320), subject: e.subject.slice(0, 500), spam: e.status === "spam" });
     ctx.db.patch(box._id, { received: box.received + 1 });
+    if (box.received + 1 - box.admitted >= MAX_UNCHECKED) close(ctx, box);
   }
   return true;
 }
 
 // ---------------------------------------------------------------------------------------------------- the end
 
-/** One transaction of the deletion stops after the conversation that takes it past this many bytes read; the next goes on. */
-const STEP_BYTES = 4 * 1024 * 1024;
+/** Conversations one transaction deletes. What they hold is bounded by MAX_STORED_BYTES and MAX_UNCHECKED. */
 const STEP_THREADS = 50;
 
 /**
  * Deletes the mailbox, its conversations and their files, and last the row: until every conversation is gone, the row
- * keeps them out of everyone's sight. In steps, so that no amount of mail is too much for one transaction.
+ * keeps them out of everyone's sight.
  */
 function purge(ctx: MutationCtx, box: Inbox) {
   ctx.runMutation(email.removeMailbox, { name: box.mailbox });
   for (const m of messagesOf(ctx.db, box)) ctx.db.delete(m._id);
   const { page, isDone } = ctx.runQuery(email.threads, { mailbox: box.mailbox, paginationOpts: { numItems: STEP_THREADS, cursor: null } });
-  let done = 0;
   for (const t of page) {
-    if (done && ctx.meta.getTransactionMetrics().bytesRead.used > STEP_BYTES) break;
     const files = new Set<string>();
     for (const m of ctx.runQuery(email.thread, { threadId: t._id })?.messages ?? []) {
       if (m.raw) files.add(m.raw);
@@ -174,9 +172,8 @@ function purge(ctx: MutationCtx, box: Inbox) {
     ctx.runMutation(email.deleteThread, { threadId: t._id });
     // Now, not after the collector's grace (24 h by default).
     for (const f of files) ctx.storage.delete(f);
-    done++;
   }
-  if (isDone && done === page.length) ctx.db.delete(box._id);
+  if (isDone) ctx.db.delete(box._id);
   else ctx.scheduler.runAfter(0, internal.ephemeral.expire, { id: box._id });
 }
 
@@ -189,7 +186,7 @@ function close(ctx: MutationCtx, box: Inbox) {
 /** The job set when the inbox was made, or when it was closed. */
 export const expire = internalMutation({
   args: { id: v.string() },
-  // One conversation can hold more than the default allows: a sender with an "allow" rule skips `admit`.
+  // MAX_STORED_BYTES plus MAX_UNCHECKED large messages are more than the default (16 MiB).
   limits: { bytesRead: 64 * 1024 * 1024 },
   handler: (ctx, a): null => {
     const box = byId(ctx.db, a.id);

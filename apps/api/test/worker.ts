@@ -54,6 +54,7 @@ export default createEmberWorker({
         args: { id: v.string(), mailbox: v.string(), address: v.optional(v.string()) },
         handler: (ctx: any, a: { id: string; mailbox: string }) => ({
           row: !!ctx.db.get(a.id),
+          notes: ctx.db.query("ephemeralMessages").withIndex("by_inbox", (q: any) => q.eq("inbox", a.id)).collect().length,
           mailbox: ctx.runQuery(anyComponents.email.lib.mailboxes, {}).some((b: any) => b.name === a.mailbox),
           threads: ctx.runQuery(anyComponents.email.lib.threads, { mailbox: a.mailbox, paginationOpts: { numItems: 100, cursor: null } }).page.length,
         }),

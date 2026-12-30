@@ -456,7 +456,9 @@ function searchIn(ctx: Pick<QueryCtx, "db" | "runQuery" | "meta">, text: string,
   for (const b of ctx.runQuery(email.mailboxes, {})) {
     if (!sees(b.name)) continue;
     if (ctx.meta.getTransactionMetrics().bytesRead.used > SEARCH_LIMITS.bytesRead / 2) break;
-    more.push(ctx.runQuery(email.search, { query: text, mailbox: b.name, limit }).filter((r) => !seen.has(r.messageId)));
+    // Only what could still fit: the hits already here come first in its list too.
+    const own = out.filter((r) => r.mailbox === b.name).length;
+    more.push(ctx.runQuery(email.search, { query: text, mailbox: b.name, limit: limit - out.length + own }).filter((r) => !seen.has(r.messageId)));
   }
   // Each list is in its own order of relevance: one from each in turn.
   for (let i = 0; out.length < limit && more.some((l) => i < l.length); i++) for (const l of more) if (l[i] && out.length < limit) out.push(l[i]!);

@@ -12,6 +12,11 @@ export const MAX_MESSAGES = 100;
  * a message or deleting a conversation reads the whole conversation. Past it, mail is refused too.
  */
 export const MAX_STORED_BYTES = 8 * 1024 * 1024;
+/**
+ * Messages an inbox takes past those `admit` let in, then it closes. A sender with an "allow" or "spam" rule skips
+ * `admit`, and one conversation is deleted in one transaction: with too much in it, it could never be deleted.
+ */
+export const MAX_UNCHECKED = 30;
 /** Longest `wait` of one request, in seconds (under the usual 60 s of clients and proxies). */
 export const MAX_WAIT_S = 55;
 
