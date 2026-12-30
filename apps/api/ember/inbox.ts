@@ -36,7 +36,7 @@ const email = components.email.lib;
 
 const displayName = (m: Member) => m.name ?? m.userId;
 
-function member(ctx: QueryCtx): Member {
+function member(ctx: QueryCtx) {
   const who = ctx.auth.getUserIdentity();
   if (!who) throw new Error("unauthenticated");
   const m = ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", who.subject)).first();
@@ -391,10 +391,7 @@ export const sent = query({
   },
 });
 
-/**
- * Sent messages per thread that get a delivery marker (the latest ones). Each is one read of its email row in this
- * shard's transaction (no network), and that read is what makes the marker live; the cap bounds a long thread.
- */
+/** Keep the latest provider markers and bound live reads for sends without an event yet. */
 export const DELIVERY_MARKED = 50;
 
 /** Delivery events that end in "not delivered": where the shown reason comes from. */
@@ -403,33 +400,45 @@ const FAILURE_EVENTS = new Set(["bounced", "failed", "rejected", "complained"]);
 /** Statuses where delivery did not happen: their reason is shown (the bounce's, else the send error's). */
 const UNDELIVERED = new Set(["bounced", "failed", "suppressed", "complained"]);
 
-/**
- * Where each email the thread sent is (`delivery`: queued, sent, delivered, bounced…), read with the thread so the
- * marker updates live as delivery events arrive. Notes and inbound messages have none.
- */
+function deliveryOf(ctx: QueryCtx, emailId: string) {
+  const e = ctx.runQuery(email.get, { id: emailId });
+  if (!e) return null;
+  let reason: string | null = null;
+  if (UNDELIVERED.has(e.status)) {
+    const evs = ctx.runQuery(email.events, { id: e._id });
+    const last = evs.filter((x) => x.reason && FAILURE_EVENTS.has(x.type)).sort((x, y) => y.at - x.at)[0];
+    reason = (last?.reason ?? e.error?.message ?? null)?.slice(0, 300) ?? null;
+  }
+  return { status: e.status, reason };
+}
+
+/** Called in the provider event transaction. The current status wins over late events. */
+export function rememberDelivery(ctx: MutationCtx, threadId: string, emailId: string) {
+  const delivery = deliveryOf(ctx, emailId);
+  if (!delivery) return;
+  const row = ctx.db.query("deliveryMarkers").withIndex("by_thread", (q) => q.eq("threadId", threadId)).first();
+  const marker = { emailId, ...delivery };
+  const known = row?.markers ?? [];
+  // In its place when it is already there, so the cap always drops the oldest send.
+  const markers = known.some((x) => x.emailId === emailId) ? known.map((x) => (x.emailId === emailId ? marker : x)) : [...known, marker].slice(-DELIVERY_MARKED);
+  if (row) ctx.db.patch(row._id, { markers, at: ctx.now });
+  else ctx.db.insert("deliveryMarkers", { threadId, markers, at: ctx.now });
+}
+
 function withDelivery(ctx: QueryCtx, t: NonNullable<FunctionReturnType<typeof email.thread>>) {
-  // Only the latest DELIVERY_MARKED sends get a marker: what is still in flight; older ones settled long ago.
-  const marked = new Set(
-    t.messages
-      .filter((m) => m.direction === "outbound" && m.emailId)
-      .slice(-DELIVERY_MARKED)
-      .map((m) => m._id),
-  );
-  const messages = t.messages.map((m) => {
-    if (!marked.has(m._id)) return m;
-    // Marked: an outbound message with its email (the filter above).
-    const e = ctx.runQuery(email.get, { id: m.emailId! });
-    if (!e) return m;
-    let reason: string | null = null;
-    if (UNDELIVERED.has(e.status)) {
-      const evs = ctx.runQuery(email.events, { id: e._id });
-      // The reason of the failure itself (a bounce, a rejection), never an earlier delay's.
-      const last = evs.filter((x) => x.reason && FAILURE_EVENTS.has(x.type)).sort((x, y) => y.at - x.at)[0];
-      reason = (last?.reason ?? e.error?.message ?? null)?.slice(0, 300) ?? null;
-    }
-    return { ...m, delivery: { status: e.status, reason } };
-  });
-  return { ...t, messages };
+  const outbound = t.messages.filter((m) => m.direction === "outbound" && m.emailId).slice(-DELIVERY_MARKED);
+  if (!outbound.length) return t;
+  const row = ctx.db.query("deliveryMarkers").withIndex("by_thread", (q) => q.eq("threadId", t.thread._id)).first();
+  const cached = new Map((row?.markers ?? []).map(({ emailId, status, reason }) => [emailId, { status, reason }]));
+  // A send without a marker (no event yet, or from before markers, or its marker expired) is read live.
+  for (const m of outbound.filter((x) => !cached.has(x.emailId!))) {
+    const marker = deliveryOf(ctx, m.emailId!);
+    if (marker) cached.set(m.emailId!, marker);
+  }
+  return { ...t, messages: t.messages.map((m) => {
+    const delivery = m.emailId && cached.get(m.emailId);
+    return delivery ? { ...m, delivery } : m;
+  }) };
 }
 
 function marksOf(ctx: QueryCtx, userId: string, threadId: string) {
@@ -452,6 +461,7 @@ export const setMark = mutation({
 
 export const thread = query({
   args: { threadId: v.string() },
+  limits: { bytesRead: 64 * 1024 * 1024 }, // The messages, and the sends whose delivery is read live (`withDelivery`).
   handler: (ctx, a) => {
     const { t, m } = threadOf(ctx, a.threadId);
     return { ...withDelivery(ctx, t), marks: marksOf(ctx, m.userId, a.threadId).map((b) => b.kind) };
@@ -548,6 +558,7 @@ function sendAtOf(ctx: { now: number }, sendAt: number | undefined): { sendAt?: 
 //   quoteHeader  reply only: the localized attribution line above the quote ("Em 5 de nov. de 2026, Ana escreveu:")
 //   draftId      a draft of the member's (`inbox:saveDraft`), deleted in the same transaction once the send succeeds
 //   bcc          blind copies (at most MAX_CC): in the envelope only, kept on the thread's message for the mailbox
+//   replaceEmailId  replace a pending send atomically, in this mailbox and, for replies, this thread
 //   sendAt       send at this time (ms, at most 366 days ahead) instead of now: `inbox:scheduled`, `cancelScheduled`
 //   requestId    the client's id for this send (a UUID, at most 64 characters): sent once, whatever the retries
 const composerArgs = {
@@ -655,7 +666,7 @@ export const reply = mutation({
         ...(w.bodyHtml !== undefined ? { bodyHtml: w.bodyHtml } : {}),
         ...(w.attachments ? { attachments: w.attachments } : {}),
       });
-      replacePending(ctx, a.replaceEmailId, t.thread.mailbox);
+      replacePending(ctx, a.replaceEmailId, t.thread.mailbox, a.threadId);
       if (draft) ctx.db.delete(draft);
       return sent;
     });
@@ -750,6 +761,8 @@ export const keyStatus = internalMutation({
 });
 
 function clearThreadState(ctx: MutationCtx, threadId: string) {
+  const marker = ctx.db.query("deliveryMarkers").withIndex("by_thread", (q) => q.eq("threadId", threadId)).first();
+  if (marker) ctx.db.delete(marker._id);
   for (const b of ctx.db.query("bookmarks").withIndex("by_thread_user", (q) => q.eq("threadId", threadId)).collect()) ctx.db.delete(b._id);
   for (const d of ctx.db.query("drafts").withIndex("by_thread", (q) => q.eq("threadId", threadId)).collect()) ctx.db.delete(d._id);
 }
@@ -837,10 +850,9 @@ export const compose = mutation({
 export const setDisplayName = mutation({
   args: { name: v.string() },
   handler: (ctx, a) => {
-    const { userId } = member(ctx);
+    const row = member(ctx);
     const name = a.name.trim();
     if (!name || name.length > 100 || /[\r\n\0]/.test(name)) throw new EmberError("ValidationError", "invalid display name");
-    const row = ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", userId)).first()!;
     ctx.db.patch(row._id, { name });
     return null;
   },
@@ -1240,6 +1252,19 @@ export const pruneBookmarks = internalMutation({
   },
 });
 
+/** Delivery markers are a cache: this long after a conversation's last provider event they go (daily), and with them the
+ * ones of conversations the retention deleted. */
+export const DELIVERY_MARKER_TTL_MS = 30 * 24 * 3600 * 1000;
+export const pruneDeliveryMarkers = internalMutation({
+  args: {},
+  handler: (ctx) => {
+    const old = ctx.db.query("deliveryMarkers").withIndex("by_at", (q) => q.lt("at", ctx.now - DELIVERY_MARKER_TTL_MS)).take(500);
+    for (const r of old) ctx.db.delete(r._id);
+    if (old.length === 500) ctx.scheduler.runAfter(0, internal.inbox.pruneDeliveryMarkers, {});
+    return old.length;
+  },
+});
+
 /** Push devices not registered this long are removed by the daily `inbox:prunePushDevices`. The app registers on every
  * launch and the push component refreshes `updatedAt` at most once a day, so 60 days is an app not opened in two months. */
 export const PUSH_DEVICE_TTL_MS = 60 * 24 * 3600 * 1000;
@@ -1471,20 +1496,23 @@ export const cancelScheduled = mutation({
   },
 });
 
-function cancelPending(ctx: MutationCtx, emailId: string, mailbox?: string) {
+function cancelPending(ctx: MutationCtx, emailId: string, mailbox?: string, replyTo?: string) {
   const m = member(ctx);
   const e = ctx.runQuery(email.get, { id: emailId }) as { threadId?: string } | null;
   const t = e?.threadId ? ctx.runQuery(email.thread, { threadId: e.threadId }) : null;
   // Only a thread's mail, of a mailbox the member sees (an API key's email, or another mailbox's, is not theirs).
-  if (!t || (mailbox !== undefined && t.thread.mailbox !== mailbox) || !canSee(ctx.db, m, t.thread.mailbox)) throw new Error("email not found");
+  if (!t || (replyTo !== undefined && replyTo !== e?.threadId) || (mailbox !== undefined && t.thread.mailbox !== mailbox) || !canSee(ctx.db, m, t.thread.mailbox)) {
+    if (mailbox !== undefined) throw new EmberError("ValidationError", "scheduled send is no longer pending");
+    throw new Error("email not found");
+  }
   const r = ctx.runMutation(email.cancelScheduled, { emailId, author: m.userId }) as { ok: boolean; status: string; messageId?: string; threadDeleted?: boolean };
   if (r.threadDeleted && e?.threadId) clearThreadState(ctx, e.threadId);
   return r;
 }
 
 // Same transaction as the new delivery. A stale edit rolls back the new message and its job.
-function replacePending(ctx: MutationCtx, emailId: string | undefined, mailbox: string) {
-  if (emailId !== undefined && !cancelPending(ctx, emailId, mailbox).ok) {
+function replacePending(ctx: MutationCtx, emailId: string | undefined, mailbox: string, replyTo?: string) {
+  if (emailId !== undefined && !cancelPending(ctx, emailId, mailbox, replyTo).ok) {
     throw new EmberError("ValidationError", "scheduled send is no longer pending");
   }
 }

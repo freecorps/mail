@@ -5,7 +5,7 @@
 import * as Notifications from "expo-notifications";
 import { useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { useMutation } from "@freecorps/ember-react-native";
+import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
 import { api, type Mailbox } from "../api";
 import type { Locale } from "../i18n";
 import { registerMailCategory, setBadge, syncMailboxChannels } from "./actions";
@@ -38,6 +38,11 @@ Notifications.setNotificationHandler({
  */
 export function usePushRegistration(userId: string | null, transport: PushTransport) {
   const register = useMutation(api.inbox.registerDevice);
+  const { online } = useConnectionState();
+  const reconnect = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (online) reconnect.current?.();
+  }, [online]);
   const [result, setResult] = useState<PushRegistration | null>(null);
   const registerLatest = useRef(register);
   registerLatest.current = register;
@@ -47,15 +52,26 @@ export function usePushRegistration(userId: string | null, transport: PushTransp
     let active = true;
     let busy = false;
     let retry = true;
-    let rotate = false;
+    let last: PushRegistration | null = null;
     let asked = false;
-    const refresh = async () => {
-      if (!active || busy || (!retry && !rotate)) return;
+    const refresh = async (force = false) => {
+      if (!active || busy) return;
       busy = true;
-      rotate = false;
       try {
+        if (last && !force) {
+          const permission = await Notifications.getPermissionsAsync();
+          if (!active || (!permission.granted && last.status === "denied")) return;
+          if (!permission.granted && last.status === "granted") {
+            last = { status: "denied", canAskAgain: permission.canAskAgain };
+            setResult(last);
+            return;
+          }
+        }
         const r = await transport.register();
         if (!active) return;
+        const same = last?.status === "granted" && r.status === "granted" && last.token === r.token && last.publicKey === r.publicKey;
+        last = r;
+        if (same && !retry) return;
         setResult(r);
         retry = r.status === "unsupported";
         if (retry && !asked) {
@@ -69,10 +85,9 @@ export function usePushRegistration(userId: string | null, transport: PushTransp
         busy = false;
       }
     };
+    reconnect.current = () => { if (retry) void refresh(); };
     const token = Notifications.addPushTokenListener(() => {
-      if (busy) return;
-      rotate = true;
-      void refresh();
+      void refresh(true);
     });
     const state = AppState.addEventListener("change", (s) => {
       if (s === "active") void refresh();
@@ -80,6 +95,7 @@ export function usePushRegistration(userId: string | null, transport: PushTransp
     void refresh();
     return () => {
       active = false;
+      reconnect.current = null;
       token.remove();
       state.remove();
     };

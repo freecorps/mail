@@ -19,6 +19,7 @@ function clock(ms: number) {
   return {
     snapshot: () => value,
     subscribe(listener: () => void) {
+      if (typeof document === "undefined") return () => {};
       listeners.add(listener);
       if (listeners.size === 1) {
         document.addEventListener("visibilitychange", visibility);
@@ -39,5 +40,5 @@ const clocks = new Map<number, ReturnType<typeof clock>>();
 export function useNow(everyMs = 60_000): number {
   let store = clocks.get(everyMs);
   if (!store) clocks.set(everyMs, (store = clock(everyMs)));
-  return useSyncExternalStore(store.subscribe, store.snapshot);
+  return useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
 }

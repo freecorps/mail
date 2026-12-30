@@ -338,6 +338,7 @@ function ComposeWindow({
   };
 
   const discard = () => {
+    if ((uploads.busy || autosave.failed) && !window.confirm(t("compose.closeWarning"))) return;
     // Also the draft a save already on its way creates.
     void autosave.forget().then((id) => {
       if (id) void deleteDraft({ id }).catch(() => {});

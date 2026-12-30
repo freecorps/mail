@@ -6,9 +6,9 @@ const lower = (s: string) => s.trim().toLowerCase();
 
 /** `local+tag@domain` is still `local@domain`'s (the inbox's thread tokens). */
 function sameMailbox(email: string, own: string): boolean {
-  const [local, domain] = lower(email).split("@");
-  const [ownLocal, ownDomain] = lower(own).split("@");
-  if (!local || !domain || domain !== ownDomain) return false;
+  const [local, domain, extra] = lower(email).split("@");
+  const [ownLocal, ownDomain, ownExtra] = lower(own).split("@");
+  if (!local || !ownLocal || !domain || domain !== ownDomain || extra !== undefined || ownExtra !== undefined) return false;
   return local === ownLocal || local.startsWith(`${ownLocal}+`);
 }
 

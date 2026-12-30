@@ -122,6 +122,7 @@ export function Inbox({ me }: { me: Extract<Me, { member: true }> }) {
   const [accountOpen, setAccountOpen] = useState(false);
   const alerts = useDesktopAlerts(me.userId, boxes.mailboxes);
   const [narrow, setNarrow] = useState<{ mailbox: string; filters: ListFilters } | null>(null);
+  if (narrow && (view || folder || narrow.mailbox !== mailbox)) setNarrow(null);
   const filters = !view && !folder && !route.query.trim() && mailbox && narrow?.mailbox === mailbox ? narrow.filters : undefined;
   const list_ = useThreadList({ filters, mailbox: mailbox ?? "", view, tag, filter: route.filter, query: route.query });
   const rows = mailbox || view ? list_.rows : NO_ROWS;

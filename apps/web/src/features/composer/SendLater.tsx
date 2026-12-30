@@ -19,8 +19,8 @@ import { fileSize } from "@/lib/format";
 import { useNow } from "@/lib/now";
 import { formatAt, sendPresets } from "@/lib/when";
 import { modKey } from "@/model/keys";
-import { openPicker } from "@/model/picker";
-import { ATTACH_LIMIT, type SendLaterCheck } from "@/model/schedule";
+import { toast } from "sonner";
+import { ATTACH_LIMIT, pickSendAt, type SendLaterCheck } from "@/model/schedule";
 
 export function SendLaterButton({ check, disabled, onPick }: { check: SendLaterCheck; disabled?: boolean; onPick: (at: number) => void }) {
   const { t, locale } = useI18n();
@@ -73,7 +73,7 @@ export function SendLaterButton({ check, disabled, onPick }: { check: SendLaterC
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => openPicker({ kind: "sendAt", onPick })}>
+        <DropdownMenuItem onSelect={() => pickSendAt(check, onPick, () => toast.error(t("schedule.blocked")))}>
           <CalendarClock aria-hidden="true" />
           {t("schedule.pick")}
         </DropdownMenuItem>

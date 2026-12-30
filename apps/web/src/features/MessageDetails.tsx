@@ -28,8 +28,8 @@ export function MessageDetails({ message: m }: { message: Message }) {
   }
   return (
     <div className="mb-2 space-y-1 text-xs text-muted-foreground">
-      {m.truncated && <p role="status">{t("thread.truncated")}</p>}
-      {!!m.droppedAttachments && <p role="status">{t("thread.dropped", { count: m.droppedAttachments })}</p>}
+      {m.truncated && <output className="block">{t("thread.truncated")}</output>}
+      {!!m.droppedAttachments && <output className="block">{t("thread.dropped", { count: m.droppedAttachments })}</output>}
       <details className="break-words">
         <summary className="w-fit cursor-pointer">{t("thread.headers")}</summary>
         {m.auth && (

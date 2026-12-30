@@ -1859,6 +1859,9 @@ describe("mail app", () => {
     expect(await refused("mutation", "inbox:reply", { ...args, text: "x".repeat(50001) }, "eva")).toBeTruthy();
     expect(await list()).toMatchObject([{ emailId: original.emailId }]);
     expect(await refused("mutation", "inbox:reply", { ...args, sendAt: Date.now() - 5000 }, "eva")).toMatch(/already passed/);
+    const other = await threadIn("ea", "other edit");
+    expect(await refused("mutation", "inbox:reply", { ...args, threadId: other }, "eva")).toMatch(/no longer pending/);
+    expect(await q("inbox:scheduled", { threadId: other }, "eva")).toEqual([]);
     const edited = await mu("inbox:reply", args, "eva");
     expect(edited.emailId).not.toBe(original.emailId);
     expect(await mu("inbox:reply", args, "eva")).toEqual(edited);
@@ -2040,6 +2043,60 @@ describe("mail app", () => {
     // Caio is a known sender now: his next mail is not filed, even with the same words.
     await deliver({ ...cold, from: '"Caio" <caio@credito.test>', subject: "Crédito 4" });
     expect((await find("Crédito 4")).status).toBe("open");
+  });
+
+  it("learns an HTML-only word once from the last label before the background job runs", async () => {
+    expect((await call("mutation", "testing:relabel", {})).value).toBe(1);
+    const learned = await until(async () => (await call("query", "testing:learned", {})).value, (v) => !!v);
+    expect(learned).toMatchObject({ spam: 0, ham: 1 });
+  });
+
+  it("a message labeled spam, ham and then neither before the job runs leaves no trained word", async () => {
+    expect((await call("mutation", "testing:relabelToNull", {})).value).toBe(1);
+    const left = await until(async () => (await call("query", "testing:forgotten", {})).value, (v) => v.pending === 0);
+    expect(left.pending).toBe(0);
+    expect(left.word).toBeNull();
+    expect(left.sender?.spam ?? 0).toBe(0);
+    expect(left.sender?.ham ?? 0).toBe(0);
+  });
+
+  it("a long conversation of heavy sends without a delivery marker still opens", async () => {
+    await stateSetup();
+    const threadId = await threadIn("ea", "respostas pesadas");
+    const bodyHtml = `<p>${"resposta ".repeat(21_000)}</p>`;
+    for (let i = 0; i < 45; i++) await mu("inbox:reply", { threadId, text: `r${i}`, bodyHtml }, "eva");
+    expect((await q("inbox:thread", { threadId }, "eva")).messages).toHaveLength(46);
+  }, 60_000);
+
+  it("a delivery event writes the thread's marker, and deleting the conversation removes it", async () => {
+    await stateSetup();
+    const threadId = await threadIn("ea", "marcador de entrega");
+    const { emailId } = await mu("inbox:reply", { threadId, text: "Resposta" }, "eva");
+    const markers = async () => (await call("query", "testing:deliveryMarkers", { threadId })).value;
+    const sent = await until(async () => (await call("query", "testing:email", { id: emailId })).value, (e) => !!e?.messageId);
+    expect(await markers()).toEqual([]);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("delivered", sent.messageId, "ev-marker", { recipient: "rita@user.test" }));
+    expect(await until(markers, (m) => m.length > 0)).toMatchObject([{ emailId, status: "delivered" }]);
+    expect((await q("inbox:thread", { threadId }, "eva")).messages.find((m: any) => m.emailId === emailId).delivery).toMatchObject({ status: "delivered" });
+    // A later send, then a new event of the first: the first keeps its place, so the cap drops the oldest send.
+    const second = (await mu("inbox:reply", { threadId, text: "Outra" }, "eva")).emailId;
+    const sent2 = await until(async () => (await call("query", "testing:email", { id: second })).value, (e) => !!e?.messageId);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("delivered", sent2.messageId, "ev-marker-2", { recipient: "rita@user.test" }));
+    await until(markers, (m) => m.length > 1);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("complained", sent.messageId, "ev-marker-3", { recipient: "rita@user.test" }));
+    expect(await until(markers, (m) => m[0].status !== "delivered")).toMatchObject([{ emailId }, { emailId: second, status: "delivered" }]);
+    // Thirty days after the last event the markers go; the conversation still shows how each send ended.
+    const shown = async () => (await q("inbox:thread", { threadId }, "eva")).messages.filter((m: any) => m.emailId).map((m: any) => m.delivery?.status);
+    const before = await shown();
+    const day = 24 * 3600 * 1000;
+    expect((await call("mutation", "testing:ageDeliveryMarkers", { threadId, at: Date.now() - 29 * day })).value).toBe(0);
+    expect((await call("mutation", "testing:ageDeliveryMarkers", { threadId, at: Date.now() - 31 * day })).value).toBe(1);
+    expect(await markers()).toEqual([]);
+    expect(await shown()).toEqual(before);
+    await env.EMBER_Q_EMAIL_EVENTS.send(event("delivered", sent2.messageId, "ev-marker-4", { recipient: "rita@user.test" }));
+    await until(markers, (m) => m.length > 0);
+    await mu("inbox:deleteThread", { threadId }, "root-1");
+    expect(await markers()).toEqual([]);
   });
 
   it("presence: who else is viewing or replying on a thread, for who sees it; never oneself", async () => {

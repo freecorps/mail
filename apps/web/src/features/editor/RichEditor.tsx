@@ -66,6 +66,13 @@ export default function RichEditor(p: RichEditorProps) {
 
   const live = useRef<Editor | null>(null);
   const pending = useRef<Array<(e: Editor) => void>>([]);
+  useEffect(
+    () => () => {
+      pending.current.length = 0;
+      live.current = null;
+    },
+    [],
+  );
   const editor = useEditor({
     onCreate: ({ editor }) => {
       live.current = editor;

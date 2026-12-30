@@ -4,6 +4,7 @@ import authConfig from "../ember/auth.config.ts";
 import { createEmberWorker } from "@freecorps/ember-runtime";
 import { anyComponents, mutationGeneric, queryGeneric, v } from "@freecorps/ember-server";
 import { app, functions, http, schema, triggers } from "../src/app.ts";
+import { train } from "../ember/spam.ts";
 import { pushesFor } from "../ember/support.ts";
 import { emit } from "../ember/webhooks.ts";
 import { Audit } from "@freecorps/ember-audit";
@@ -20,6 +21,49 @@ export default createEmberWorker({
     ...functions,
     // Test-only: a domain as `domains:sync` would leave it (the real one calls the Cloudflare API).
     testing: {
+      relabel: mutationGeneric({
+        args: {},
+        handler: (ctx: any) => {
+          const message = { _id: "test-relabel", direction: "inbound", fromEmail: "relabel@example.test", html: "<p>relabelonly</p>" };
+          train(ctx, [message], "spam");
+          train(ctx, [message], "ham");
+          train(ctx, [message], "ham");
+          return ctx.db.query("trainingQueue").withIndex("by_message", (q: any) => q.eq("messageId", message._id)).collect().length;
+        },
+      }),
+      learned: queryGeneric({
+        args: {},
+        handler: (ctx: any) => ctx.db.query("spamTokens").withIndex("by_token", (q: any) => q.eq("token", "relabelonly")).first(),
+      }),
+      // Test-only: spam → ham → never trained, before the job runs; and what that word and its queue ended with.
+      relabelToNull: mutationGeneric({
+        args: {},
+        handler: (ctx: any) => {
+          const message = { _id: "test-forget", direction: "inbound", fromEmail: "forget@example.test", text: "forgetonly" };
+          for (const as of ["spam", "ham", null] as const) train(ctx, [message], as);
+          return ctx.db.query("trainingQueue").withIndex("by_message", (q: any) => q.eq("messageId", message._id)).collect().length;
+        },
+      }),
+      forgotten: queryGeneric({
+        args: {},
+        handler: (ctx: any) => ({
+          pending: ctx.db.query("trainingQueue").withIndex("by_message", (q: any) => q.eq("messageId", "test-forget")).collect().length,
+          word: ctx.db.query("spamTokens").withIndex("by_token", (q: any) => q.eq("token", "forgetonly")).first(),
+          sender: ctx.db.query("spamReputation").withIndex("by_key", (q: any) => q.eq("key", "forget@example.test")).first(),
+        }),
+      }),
+      deliveryMarkers: queryGeneric({
+        args: { threadId: v.string() },
+        handler: (ctx: any, a: { threadId: string }) => ctx.db.query("deliveryMarkers").withIndex("by_thread", (q: any) => q.eq("threadId", a.threadId)).collect().flatMap((r: any) => r.markers),
+      }),
+      // Test-only: a conversation's markers as if their last event were at `at`, then the daily prune.
+      ageDeliveryMarkers: mutationGeneric({
+        args: { threadId: v.string(), at: v.number() },
+        handler: (ctx: any, { threadId, at }: { threadId: string; at: number }) => {
+          for (const r of ctx.db.query("deliveryMarkers").withIndex("by_thread", (q: any) => q.eq("threadId", threadId)).collect()) ctx.db.patch(r._id, { at });
+          return ctx.runMutation("inbox:pruneDeliveryMarkers", {});
+        },
+      }),
       seedDomain: mutationGeneric({
         args: { name: v.string() },
         handler: (ctx: any, { name }: { name: string }) =>
