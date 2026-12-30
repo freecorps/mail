@@ -430,6 +430,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     const reopen = (params: Record<string, string>) => () => open(params);
     // Its conversation was deleted, and the draft with it: the text goes on as a new message to the same people. A
     // scheduled forward lives in a conversation of its own and is still pending: the new message goes on replacing it.
+    // It is no longer a forward (there is nothing left to forward from), so the files of the deleted message are lost.
     const orphan = (e: unknown) => {
       if (kind === "compose" || !/thread not found/i.test(e instanceof Error ? e.message : String(e ?? ""))) return false;
       const pending = kind === "forward" && replaces;

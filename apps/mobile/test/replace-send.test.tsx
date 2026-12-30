@@ -252,6 +252,16 @@ describe("Enviar on an edited scheduled message", () => {
     expect(c).not.toHaveProperty("replaceEmailId");
   });
 
+  it("a reply whose conversation was deleted: the files it was scheduled with are asked for again, the ones added stay", async () => {
+    const mine = { file: "f-bia", filename: "bia.txt", contentType: "text/plain" };
+    open(edited({ threadId: "t1", to: [], attachments: [colleagues, mine], replaceFiles: [colleagues.file] }));
+    at.reply.mockRejectedValueOnce(refusal("thread not found", "Error"));
+    await tapSend();
+    await delayEnds();
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.threadGoneFiles");
+    expect(back()).toMatchObject({ apart: true, attachments: [mine] });
+  });
+
   it("a forward whose conversation was deleted still replaces the scheduled one, which is in a conversation of its own", async () => {
     open(edited({ attachments: [colleagues] }), { forwardThread: "t1", forwardMessage: "m1" });
     at.forward.mockRejectedValueOnce(refusal("thread not found", "Error"));
@@ -263,9 +273,17 @@ describe("Enviar on an edited scheduled message", () => {
     expect(c).toMatchObject({ replaceEmailId: "e1", to: ["ana@user.test"], attachments: [colleagues] });
     cleanup();
     open(c);
+    // Stopped once more: nothing it carries is lost on the way.
+    at.compose.mockRejectedValueOnce(refusal("too many"));
     await tapSend();
     await delayEnds();
-    expect(at.compose.mock.lastCall![0]).toMatchObject({ replaceEmailId: "e1", text: "Corrigido" });
+    const again = back()!;
+    expect(again).toMatchObject({ replaceEmailId: "e1", to: ["ana@user.test"], attachments: [colleagues] });
+    cleanup();
+    open(again);
+    await tapSend();
+    await delayEnds();
+    expect(at.compose.mock.lastCall![0]).toMatchObject({ replaceEmailId: "e1", text: "Corrigido", attachments: [colleagues] });
   });
 
   it("a reply whose original is gone is saved as the thread's draft when it has none, once that is known", async () => {
