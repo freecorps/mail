@@ -578,6 +578,12 @@ describe("mail app", () => {
     // The badge that push carries leaves the quiet mailbox out too.
     const sent = (await call("mutation", "testing:inboundPushes", { threadId: real._id })).value.find((p: any) => p.userId === "heitor").message;
     expect([sent.badge, sent.data.badge]).toEqual([before + 1, before + 1]);
+    // And so does the badge of a mention in a note.
+    expect((await admin.inbox.addMember({ user_id: "quinn", name: "Quinn", mailboxes: ["support", "quietbox"] })).error).toBeNull();
+    const quinn = (await call("query", "inbox:mailboxes", {}, "user:quinn")).value.reduce((n: number, b: any) => n + b.unread, 0);
+    const mention = (await call("mutation", "testing:mentionPushes", { mailbox: "support", text: "@[Quinn]" })).value;
+    expect(mention.map((p: any) => [p.userId, p.message.badge])).toEqual([["quinn", quinn]]);
+    expect((await call("mutation", "console:removeMember", { userId: "quinn" }, "user:heitor")).value).toBe(true);
 
     // Off: it notifies and counts again.
     expect((await make({ quiet: false })).error).toBeNull();
@@ -1310,6 +1316,16 @@ describe("mail app", () => {
     // A plain-text mobile autosave or blur queued before a web edit cannot erase the formatted signature.
     expect((await mu("inbox:setSignature", { mailbox: "cia", text: "Old", plainOnly: true }, "cia")).error.message).toMatch(/formatting/);
     expect((await mu("inbox:deleteSignature", { mailbox: "cia", plainOnly: true }, "cia")).error.message).toMatch(/formatting/);
+    // The mobile Markdown editor: refused over HTML it did not write, accepted over its own.
+    const box = (await q("inbox:mailboxes", {}, "cia")).value.find((b: any) => !b.personal).name as string;
+    const html = "<p><strong>Cia</strong></p>";
+    expect((await mu("inbox:setSignature", { mailbox: "cia", text: "Old", mobileEditor: true }, "cia")).error.message).toMatch(/formatting/);
+    expect((await mu("inbox:deleteSignature", { mailbox: "cia", mobileEditor: true }, "cia")).error.message).toMatch(/formatting/);
+    expect((await mu("inbox:setSignature", { mailbox: box, text: "**Cia**", html, mobileEditor: true }, "cia")).error ?? null).toBeNull();
+    expect((await mu("inbox:setSignature", { mailbox: box, text: "Cia", mobileEditor: true }, "cia")).error ?? null).toBeNull();
+    expect((await q("inbox:signature", { mailbox: box }, "cia")).value).toEqual({ text: "Cia", html: null, from: box });
+    expect((await mu("inbox:setSignature", { mailbox: box, text: "**Cia**", html, mobileEditor: true }, "cia")).error ?? null).toBeNull();
+    expect((await mu("inbox:deleteSignature", { mailbox: box, mobileEditor: true }, "cia")).value).toBe(true);
     expect((await mu("inbox:setSignature", { mailbox: null, text: "Cia · Suporte" }, "cia")).error ?? null).toBeNull();
     const mine = (await q("inbox:signatures", {}, "cia")).value as any[];
     expect(mine.map((s) => [s.mailbox ?? null, s.text]).sort()).toEqual([[null, "Cia · Suporte"], ["cia", "Cia (pessoal)"]]);
