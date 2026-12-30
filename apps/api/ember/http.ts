@@ -18,12 +18,17 @@
 //   GET    /inbox/sent?mailbox=&before=&limit=     GET /inbox/members (members + access requests)
 //   GET    /inbox/sender-rules?mailbox=            POST /inbox/sender-rules { pattern, action, mailbox?, note? }
 //   DELETE /inbox/sender-rules?pattern=&mailbox=   (no mailbox: the rules for every mailbox, full_access keys only)
+//   POST   /ephemeral-inboxes { ttl_minutes?, domain?, label? } → address, token     GET /ephemeral-inboxes
+//   GET    /ephemeral-inboxes/:id  DELETE /ephemeral-inboxes/:id
+//   GET    /ephemeral-inboxes/:id/messages?after=&from=&subject=     GET /ephemeral-inboxes/:id/messages/:message
+//   GET    /ephemeral-inboxes/:id/wait?timeout=&after=&from=&subject=  (answers when a message arrives, or null)
 //   GET    /webhooks               POST /webhooks { endpoint, events, project?, mailboxes?, description? } → signing_secret
 //   GET    /webhooks/:id (no secret: create and rotate return it)   PATCH /webhooks/:id { endpoint?, events?, project?, mailboxes?, description?, enabled? }
 //   DELETE /webhooks/:id           POST /webhooks/:id/rotate | /test     GET /webhooks/:id/deliveries
 //   POST   /webhooks/deliveries/:id/retry
 //
 // Auth: `Authorization: Bearer em_...` (API keys, hashed at rest) or the Worker's EMBER_ADMIN_TOKEN (bootstrap).
+// /ephemeral-inboxes/:id also takes the inbox's own token (`emi_...`), which no other route knows.
 import { httpRouter, type FunctionArgs, type FunctionReturnType } from "@freecorps/ember-server";
 import { components, httpAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -32,7 +37,9 @@ import { toThreadId } from "./ids.ts";
 import { parseAddress, domainOf, type SendInput } from "@freecorps/ember-email";
 import { isDomainName } from "@freecorps/ember-email/cloudflare";
 import { ApiError, authenticate, body, errorResponse, iso, json, MAX_SEND_BODY_BYTES, need, newToken, parseWhen, sha256Hex, type Principal } from "../src/api.ts";
+import { domainList, findCodes, findLinks, INBOX_TOKEN_PREFIX, isEphemeralAddress, MAX_MESSAGES, MAX_WAIT_S, newLocalPart, TTL_MINUTES } from "../src/ephemeral.ts";
 import { newSecret } from "../src/webhooks.ts";
+import { isEphemeralOwner } from "./access.ts";
 
 const email = components.email.lib;
 const http = httpRouter();
@@ -44,15 +51,17 @@ const notPersonal = (personal: Record<string, string>, mailbox: string) => {
 };
 
 type Handler = (ctx: ActionCtx, request: Request, p: Principal, url: URL) => Promise<Response>;
-const route = (h: Handler) =>
+const principal = (ctx: ActionCtx, request: Request) => authenticate(request, ctx.env, (hash) => ctx.runQuery(internal.keys.byHash, { hash }));
+/** A route that finds out who calls by itself. */
+const openRoute = (h: (ctx: ActionCtx, request: Request, url: URL) => Promise<Response>) =>
   httpAction(async (ctx, request) => {
     try {
-      const p = await authenticate(request, ctx.env, (hash) => ctx.runQuery(internal.keys.byHash, { hash }));
-      return await h(ctx, request, p, new URL(request.url));
+      return await h(ctx, request, new URL(request.url));
     } catch (e) {
       return errorResponse(e);
     }
   });
+const route = (h: Handler) => openRoute(async (ctx, request, url) => h(ctx, request, await principal(ctx, request), url));
 /** `?limit=`: absent → `fallback`; a positive integer, capped at 100; anything else is a 422 (never NaN downstream). */
 const pageLimit = (url: URL, fallback: number) => {
   const raw = url.searchParams.get("limit");
@@ -538,8 +547,9 @@ http.route({
   method: "GET",
   handler: route(async (ctx, _r, p) => {
     need(p, "inbox");
-    const boxes = await ctx.runQuery(email.mailboxes, {});
     const personal = await personalMailboxes(ctx);
+    // The ephemeral inboxes have their own routes.
+    const boxes = (await ctx.runQuery(email.mailboxes, {})).filter((b) => !isEphemeralOwner(personal[b.name]));
     // A personal mailbox is listed (with its owner) but its counts are its owner's business. The others' counts match
     // GET /inbox/threads: `threads` and `unread` (messages) without the snoozed threads, `snoozed` those apart.
     const shared = boxes.map((b) => b.name).filter((n) => !Object.hasOwn(personal, n));
@@ -584,6 +594,8 @@ http.route({
     need(p);
     const b = await body<{ name: string; address: string; display_name?: string | null; auto_reply?: { subject: string; text: string; html?: string } | null; owner?: string | null; catch_all?: boolean | null; retention?: { closed_days?: number | null; spam_days?: number | null } | null; quiet?: boolean }>(request);
     if (b.catch_all !== undefined && b.catch_all !== null && typeof b.catch_all !== "boolean") throw new ApiError(422, "validation_error", "catch_all must be a boolean");
+    // The shape kept for ephemeral inboxes: one is changed by no other route, and mail to any other such address is refused.
+    if (isEphemeralAddress(String(b.address)) || isEphemeralAddress(`${b.name}@`)) throw new ApiError(422, "validation_error", "tmp-… addresses belong to ephemeral inboxes (POST /ephemeral-inboxes)");
     if (b.quiet !== undefined && typeof b.quiet !== "boolean") throw new ApiError(422, "validation_error", "quiet must be a boolean");
     const retention = retentionArg(b.retention);
     if (b.owner !== undefined && b.owner !== null && (typeof b.owner !== "string" || !b.owner)) throw new ApiError(422, "validation_error", "owner must be a user id, or null to make the mailbox shared");
@@ -748,6 +760,151 @@ http.route({
     if (!pattern) throw new ApiError(422, "missing_required_field", "pattern is required");
     const deleted = (await ctx.runMutation(email.removeSenderRule, { mailbox, pattern })) as boolean;
     return json({ object: "sender_rule", pattern, mailbox, deleted });
+  }),
+});
+
+// ------------------------------------------------------------------------------------------------ ephemeral inboxes
+
+type InboxView = NonNullable<FunctionReturnType<typeof internal.ephemeral.get>>;
+const inboxJson = (b: InboxView) => ({
+  object: "ephemeral_inbox",
+  id: b.id,
+  address: b.address,
+  label: b.label,
+  created_at: iso(b.createdAt),
+  expires_at: iso(b.expiresAt),
+  messages: b.messages,
+  max_messages: MAX_MESSAGES,
+});
+
+/** Who calls about an inbox: its own token, or an API key that may have ephemeral inboxes. */
+async function inboxCaller(ctx: ActionCtx, request: Request): Promise<{ who: { hash: string } | { key: string }; full: boolean }> {
+  const token = /^bearer\s+(\S+)\s*$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (token?.startsWith(INBOX_TOKEN_PREFIX)) return { who: { hash: await sha256Hex(token) }, full: false };
+  const p = await principal(ctx, request);
+  need(p, "ephemeral");
+  return { who: { key: p.keyId ?? "admin" }, full: p.permission === "full_access" };
+}
+/** The same answer whether it expired, was deleted, never existed or is someone else's. */
+const noInbox = () => new ApiError(404, "not_found", "Ephemeral inbox not found: it expired, was deleted, or is not yours");
+
+type InboxEntry = { id: string; at: number; from: string; subject: string; spam: boolean };
+const entryJson = (m: InboxEntry) => ({ object: "inbound_message", id: m.id, from: m.from, subject: m.subject, received_at: iso(m.at), spam: m.spam });
+
+async function inboxMessage(ctx: ActionCtx, id: string, who: { hash: string } | { key: string }, message: string) {
+  const r = await ctx.runQuery(internal.ephemeral.message, { id, who, message });
+  if (!r) throw new ApiError(404, "not_found", "Message not found");
+  const m = r.message;
+  const body = { subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}) };
+  return {
+    object: "inbound_message",
+    id: m._id,
+    from: m.from,
+    to: m.to.map((a) => a.email),
+    cc: m.cc.map((a) => a.email),
+    subject: m.subject,
+    received_at: iso(m.at),
+    /** Filed as spam by the service's filter: it arrived all the same. */
+    spam: r.spam,
+    spam_reason: m.spam ? { reason: m.spam.reason, category: m.spam.category ?? null, score: m.spam.score ?? null, signals: m.spam.signals ?? [] } : null,
+    auth: m.auth ?? null,
+    text: m.text,
+    html: m.html ?? null,
+    truncated: !!m.truncated,
+    attachments: m.attachments.map((a) => ({ filename: a.filename, content_type: a.contentType, size: a.size ?? null })),
+    /** Found in the text and the HTML, to save the reader a step: guesses, never more trustworthy than the message. */
+    links: findLinks(body),
+    codes: findCodes(body),
+  };
+}
+
+const optional = (url: URL, k: string) => url.searchParams.get(k) || undefined;
+const inboxFilter = (url: URL) => {
+  const [after, from, subject] = [optional(url, "after"), optional(url, "from"), optional(url, "subject")];
+  return { ...(after ? { after } : {}), ...(from ? { from } : {}), ...(subject ? { subject } : {}) };
+};
+async function inboxMessages(ctx: ActionCtx, args: FunctionArgs<typeof internal.ephemeral.messages>): Promise<InboxEntry[]> {
+  const r = await ctx.runQuery(internal.ephemeral.messages, args);
+  if (!r) throw noInbox();
+  if ("unknownAfter" in r) throw new ApiError(422, "validation_error", "after must be the id of a message of this inbox");
+  return r.messages;
+}
+
+http.route({
+  path: "/ephemeral-inboxes",
+  method: "POST",
+  handler: route(async (ctx, request, p) => {
+    need(p, "ephemeral");
+    const b = await body<{ ttl_minutes?: unknown; domain?: unknown; label?: unknown }>(request);
+    const ttl = b.ttl_minutes ?? TTL_MINUTES.default;
+    if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < TTL_MINUTES.min || ttl > TTL_MINUTES.max) throw new ApiError(422, "validation_error", `ttl_minutes must be a whole number from ${TTL_MINUTES.min} to ${TTL_MINUTES.max}`);
+    if (b.domain !== undefined && (typeof b.domain !== "string" || !b.domain)) throw new ApiError(422, "validation_error", "domain must be a domain name");
+    if (b.label !== undefined && (typeof b.label !== "string" || b.label.length > 100)) throw new ApiError(422, "validation_error", "label must be a string of at most 100 characters");
+    const token = newToken().token.replace(/^em_/, INBOX_TOKEN_PREFIX);
+    const r = await ctx.runMutation(internal.ephemeral.create, {
+      name: newLocalPart(),
+      hash: await sha256Hex(token),
+      createdBy: p.keyId ?? "admin",
+      ttlMs: ttl * 60_000,
+      domains: domainList(ctx.env.EPHEMERAL_DOMAINS),
+      ...(b.domain ? { domain: b.domain.toLowerCase() } : {}),
+      ...(b.label ? { label: b.label } : {}),
+    });
+    if (!r.ok) throw r.error === "limit" ? new ApiError(429, "ephemeral_inbox_limit", r.message) : new ApiError(422, "validation_error", r.message);
+    return json({ ...inboxJson(r.inbox), token }, 201);
+  }),
+});
+http.route({
+  path: "/ephemeral-inboxes",
+  method: "GET",
+  handler: route(async (ctx, _r, p) => {
+    need(p, "ephemeral");
+    const rows = await ctx.runQuery(internal.ephemeral.list, { key: p.permission === "full_access" ? null : (p.keyId ?? "admin") });
+    return json({ object: "list", data: rows.map(inboxJson) });
+  }),
+});
+http.route({
+  pathPrefix: "/ephemeral-inboxes/",
+  method: "GET",
+  handler: openRoute(async (ctx, request, url) => {
+    const { who } = await inboxCaller(ctx, request);
+    const [id = "", sub, message, extra] = tail(url, "/ephemeral-inboxes/");
+    if (sub === undefined) {
+      const box = await ctx.runQuery(internal.ephemeral.get, { id, who });
+      if (!box) throw noInbox();
+      return json(inboxJson(box));
+    }
+    if (sub === "messages" && extra === undefined) {
+      if (message) return json(await inboxMessage(ctx, id, who, message));
+      return json({ object: "list", data: (await inboxMessages(ctx, { id, who, ...inboxFilter(url) })).map(entryJson) });
+    }
+    if (sub === "wait" && message === undefined) {
+      const raw = url.searchParams.get("timeout");
+      const seconds = raw === null || raw === "" ? 25 : Number(raw);
+      if (!Number.isFinite(seconds) || seconds < 0 || seconds > MAX_WAIT_S) throw new ApiError(422, "validation_error", `timeout must be a number of seconds from 0 to ${MAX_WAIT_S}`);
+      const end = Date.now() + seconds * 1000;
+      const args = { id, who, ...inboxFilter(url) };
+      for (;;) {
+        // Each check asks again whether the caller may read it: an inbox that expires meanwhile ends the wait (404).
+        const first = (await inboxMessages(ctx, args))[0];
+        if (first) return json({ object: "wait", message: await inboxMessage(ctx, id, who, first.id) });
+        const left = end - Date.now();
+        if (left <= 0 || request.signal?.aborted) return json({ object: "wait", message: null });
+        await new Promise((r) => setTimeout(r, Math.min(1000, left)));
+      }
+    }
+    throw new ApiError(404, "not_found", "Not found");
+  }),
+});
+http.route({
+  pathPrefix: "/ephemeral-inboxes/",
+  method: "DELETE",
+  handler: openRoute(async (ctx, request, url) => {
+    const { who, full } = await inboxCaller(ctx, request);
+    const [id = "", sub] = tail(url, "/ephemeral-inboxes/");
+    if (sub) throw new ApiError(404, "not_found", "Not found");
+    if (!(await ctx.runMutation(internal.ephemeral.remove, { id, who: full ? null : who }))) throw noInbox();
+    return json({ object: "ephemeral_inbox", id, deleted: true });
   }),
 });
 

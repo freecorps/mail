@@ -14,7 +14,7 @@ import { useNow } from "@/lib/now";
 import { Confirm, CopyButton, Empty, Failure, Field, Loading, Pill, SectionHeader } from "./parts";
 import { useLive, useRun } from "./hooks";
 
-const PERMISSIONS: Permission[] = ["sending_access", "inbox", "full_access"];
+const PERMISSIONS: Permission[] = ["sending_access", "inbox", "ephemeral", "full_access"];
 
 export function Keys() {
   const { t, locale } = useI18n();

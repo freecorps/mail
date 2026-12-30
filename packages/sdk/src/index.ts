@@ -144,7 +144,7 @@ export interface ApiKey {
   id: string;
   name: string;
   prefix: string;
-  permission: "full_access" | "sending_access" | "inbox";
+  permission: "full_access" | "sending_access" | "inbox" | "ephemeral";
   project: string;
   created_at: string;
 }

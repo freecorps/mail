@@ -1,20 +1,28 @@
 // Who may see a mailbox. A shared mailbox (support@, a team's address) is seen by the members granted it and by
 // admins. A personal mailbox (`personal` table: one owner) is seen only by its owner: not by admins, not by any API
 // key, and its pushes go only to the owner. Personal mail is read in the owner's app or web inbox, nowhere else.
+// An ephemeral inbox (ember/ephemeral.ts) has an owner too, one who is no member: nobody sees it here.
 import { v } from "@freecorps/ember-server";
 import { components, internalMutation, internalQuery, type DatabaseReader, type MutationCtx } from "./_generated/server";
 
 export type Member = { userId: string; mailboxes: string[]; admin?: boolean; name?: string };
 
+/** The owner of every ephemeral inbox: no user id has a colon (they come from the auth provider), so it is nobody. */
+const EPHEMERAL_OWNER = "ephemeral:inbox";
+export const isEphemeralOwner = (owner: string | null | undefined) => owner === EPHEMERAL_OWNER;
+
 /** The owner of a personal mailbox; null for a shared one. */
 export function ownerOf(db: DatabaseReader, mailbox: string): string | null {
+  if (db.query("ephemeralInboxes").withIndex("by_mailbox", (q) => q.eq("mailbox", mailbox)).first()) return EPHEMERAL_OWNER;
   const row = db.query("personal").withIndex("by_mailbox", (q) => q.eq("mailbox", mailbox)).first();
   return row?.userId ?? null;
 }
 
-/** Every personal mailbox and its owner (a handful per instance: one per person). */
+/** Every mailbox with an owner: the personal ones (one per person) and the ephemeral inboxes (at most MAX_ACTIVE). */
 export function owners(db: DatabaseReader): Map<string, string> {
-  return new Map(db.query("personal").collect().map((r) => [r.mailbox, r.userId]));
+  const out = new Map(db.query("personal").collect().map((r) => [r.mailbox, r.userId]));
+  for (const b of db.query("ephemeralInboxes").collect()) out.set(b.mailbox, EPHEMERAL_OWNER);
+  return out;
 }
 
 /** Whether member `m` may see `mailbox`, given the personal mailboxes' owners. */
