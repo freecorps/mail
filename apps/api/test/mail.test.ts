@@ -483,6 +483,16 @@ describe("mail app", () => {
     const t = (await call("query", "inbox:threads", { mailbox: "support" }, "user:wolf")).value.page.find((x: any) => x.number === 1);
     const pushes = async () => (await call("mutation", "testing:inboundPushes", { threadId: t._id })).value as Array<{ userId: string; message: any }>;
     const badge = async (who: string) => (await call("query", "inbox:mailboxes", {}, `user:${who}`)).value.reduce((n: number, b: any) => n + b.unread, 0);
+    const mentions = async (mailbox: string) =>
+      (await call("mutation", "testing:mentionPushes", { mailbox, text: "@[Wolf] @[Wolf] @[Heitor] confidential" })).value;
+    const alerts = await mentions("support");
+    expect(alerts).toHaveLength(1);
+    const unread = await badge("wolf");
+    expect(alerts[0]).toMatchObject({ userId: "wolf", message: { badge: unread, data: { mention: true, threadId: "t", badge: unread } } });
+    expect(alerts[0].message).not.toHaveProperty("categoryId");
+    expect(JSON.stringify(alerts)).not.toContain("confidential");
+    expect(await mentions("wolf")).toEqual([]);
+    expect(await mentions("privacy")).toEqual([]);
     const before = await pushes();
     const users = before.map((p) => p.userId).sort();
     // Everyone who sees support (its members and the admin), never the owner of another personal mailbox.
@@ -514,6 +524,7 @@ describe("mail app", () => {
     // Support off for Wolf: no push for him; preview off for Heitor: no subject or snippet, the rest the same.
     expect((await call("mutation", "inbox:setNotifications", { mailbox: "support", enabled: false }, "user:wolf")).value).toEqual({ muted: ["support"], preview: true });
     expect((await call("mutation", "inbox:setNotifications", { preview: false }, "user:heitor")).value).toEqual({ muted: [], preview: false });
+    expect(await mentions("support")).toEqual([]);
     const after = await pushes();
     expect(after.map((p) => p.userId)).not.toContain("wolf");
     const heitor = after.find((p) => p.userId === "heitor")!.message;
@@ -586,6 +597,12 @@ describe("mail app", () => {
     // The badge that push carries leaves the quiet mailbox out too.
     const sent = (await call("mutation", "testing:inboundPushes", { threadId: real._id })).value.find((p: any) => p.userId === "heitor").message;
     expect([sent.badge, sent.data.badge]).toEqual([before + 1, before + 1]);
+    // And so does the badge of a mention in a note.
+    expect((await admin.inbox.addMember({ user_id: "quinn", name: "Quinn", mailboxes: ["support", "quietbox"] })).error).toBeNull();
+    const quinn = (await call("query", "inbox:mailboxes", {}, "user:quinn")).value.reduce((n: number, b: any) => n + b.unread, 0);
+    const mention = (await call("mutation", "testing:mentionPushes", { mailbox: "support", text: "@[Quinn]" })).value;
+    expect(mention.map((p: any) => [p.userId, p.message.badge])).toEqual([["quinn", quinn]]);
+    expect((await call("mutation", "console:removeMember", { userId: "quinn" }, "user:heitor")).value).toBe(true);
 
     // Off: it notifies and counts again.
     expect((await make({ quiet: false })).error).toBeNull();

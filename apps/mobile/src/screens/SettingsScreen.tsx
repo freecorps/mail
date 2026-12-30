@@ -14,7 +14,7 @@ import { useI18n } from "../i18n";
 import type { SwipeKind } from "../model/list-actions";
 import { UNDO_SEND_DELAYS, type UndoSendDelay } from "../model/outbox";
 import { blockImagesFrom, useImageSenders, setListPrefs, setUndoSendDelay, useListPrefs, useUndoSendDelay, type LanguagePref } from "../prefs";
-import { useDeviceLock } from "../device-lock";
+import { useDeviceLock } from "../lock-context";
 import { useSession } from "../session";
 import { useColors } from "../theme";
 

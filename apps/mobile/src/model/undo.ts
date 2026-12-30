@@ -75,9 +75,9 @@ export function createUndoStore(opts: { ms?: number; now?: () => number; setTime
       return id;
     },
     /** Runs the undo of the shown entry (once) and hides it. */
-    undo() {
+    undo(expectedId?: number) {
       const e = current;
-      if (!e) return;
+      if (!e || (expectedId !== undefined && expectedId !== e.id)) return;
       dismiss(e.id);
       e.undo?.();
     },
@@ -105,7 +105,7 @@ export function useUndo(store: UndoStore = undoStore): UndoEntry | null {
 }
 
 /**
- * For a presenter that can't take back what it shows (Android's snackbars queue and keep their own clock): true the
+ * A native host queues snackbar requests until dismissed. Return true the
  * first time it is asked about an entry, false after, so a re-render, a language change or a new object for the same
  * entry never queues it twice. A notice that waited out a send can show after a newer entry (ids are not in order),
  * so it remembers each id, the last few only.

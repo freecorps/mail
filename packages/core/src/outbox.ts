@@ -46,19 +46,19 @@ export function createSendQueue<T extends { id: string }>(prefix: string, opts: 
       emit();
       return id;
     },
-    cancel(id: string) {
+    cancel: (id: string) => {
       const job = take(id);
       job?.undo?.();
       return !!job;
     },
     sendNow,
     // Sign-out must not run a send or restore another account's draft.
-    cancelAll() {
+    cancelAll: () => {
       for (const job of jobs.values()) (opts.clearTimeout ?? clearTimeout)(job.timer);
       jobs.clear();
       emit();
     },
-    flushAll() {
+    flushAll: () => {
       for (const id of [...jobs.keys()]) sendNow(id);
     },
     get: () => list,

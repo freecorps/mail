@@ -1,7 +1,6 @@
-// Android: the Material 3 snackbar (Compose SnackbarHost) with an "Desfazer" action, above the navigation bar.
-// Snackbars queue like the system's; each one undoes its own action, whatever the store shows meanwhile.
+// One native host per current entry. Unmounting it ends the snackbar at the undo store's deadline.
 import { SnackbarHost, type SnackbarHostRef } from "@expo/ui/jetpack-compose";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useI18n } from "../../i18n";
@@ -12,21 +11,8 @@ import type { UndoBannerProps } from "./types";
 /** The Material navigation bar (or, in Edit mode, the bottom toolbar) it sits above. */
 const BAR = 80;
 
-// Whether a snackbar is on screen (or queued): showSnackbar's promise settles when it closes. A list's compose FAB
-// rises above it while it shows, like Material's Scaffold moves its FAB (the host's own layout does not follow the
-// snackbar, so its height can't be read).
-let open = 0;
-const listeners = new Set<() => void>();
-function track(delta: 1 | -1) {
-  open = Math.max(0, open + delta);
-  listeners.forEach((l) => l());
-}
-const subscribe = (l: () => void) => {
-  listeners.add(l);
-  return () => void listeners.delete(l);
-};
 export function useSnackbarShowing() {
-  return useSyncExternalStore(subscribe, () => open > 0);
+  return useUndo() !== null;
 }
 
 export function UndoBanner(_: UndoBannerProps) {
@@ -43,24 +29,18 @@ export function UndoBanner(_: UndoBannerProps) {
   }, [t]);
   useEffect(() => {
     if (!entry || !host.current || !once(entry.id)) return;
-    track(1);
     host.current
-      // Compose snackbars can't be dismissed from outside, so they keep their own clock: "long" (10 s, stretched by
-      // Compose for accessibility services) is never shorter than the store's window; the undo stays valid until it
-      // closes, whatever the store shows meanwhile.
-      .showSnackbar({ message: entry.message, ...(entry.undo ? { actionLabel: tRef.current("undo.action") } : {}), duration: entry.undo ? "long" : "short" })
+      .showSnackbar({ message: entry.message, ...(entry.undo ? { actionLabel: tRef.current("undo.action") } : {}), duration: "indefinite" })
       .then((r) => {
-        if (r === "actionPerformed") {
-          undoStore.dismiss(entry.id);
-          entry.undo?.();
-        } else undoStore.dismiss(entry.id);
+        if (r === "actionPerformed") undoStore.undo(entry.id);
+        else undoStore.dismiss(entry.id);
       })
-      .catch(() => {})
-      .finally(() => track(-1));
+      .catch(() => {});
   }, [entry, once]);
+  if (!entry) return null;
   return (
     <View pointerEvents="box-none" style={[styles.wrap, { bottom: insets.bottom + BAR }]}>
-      <Host matchContents={{ vertical: true }} style={styles.host}>
+      <Host key={entry.id} matchContents={{ vertical: true }} style={styles.host}>
         <SnackbarHost ref={host} />
       </Host>
     </View>
