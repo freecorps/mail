@@ -1,5 +1,6 @@
 // Assign (form sheet): team members as a native list with a checkmark on the current assignee. From the list's Edit
 // mode it assigns several threads of one mailbox at once (`threadIds`, comma-separated), one optimistic call each.
+import { inSteps } from "@freecorps/mail-core";
 import { FieldGroup, ListItem, Text } from "@expo/ui";
 import { BrandHost } from "../components/native/brand-host";
 import { useConnectionState, useMutation } from "@freecorps/ember-react-native";
@@ -25,7 +26,7 @@ export function AssignScreen() {
 
   const pick = (userId: string | null) => {
     haptics.selection();
-    void assign({ threadIds: ids, userId }).catch(() => notify(t("common.error")));
+    void inSteps(ids, (threadIds) => assign({ threadIds, userId })).catch(() => notify(t("common.error")));
     router.back();
   };
 
