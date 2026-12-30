@@ -528,11 +528,12 @@ describe("mail app", () => {
     const t = await threadIn("quietbox", "Quiet one");
     expect(t.unreadCount).toBe(1);
     expect(await pushed(t._id)).toEqual([]);
+    expect((await call("mutation", "inbox:assign", { threadId: t._id, userId: "heitor" }, "user:heitor")).error ?? null).toBeNull();
     expect(await boxOf("quietbox")).toMatchObject({ unread: 0, threads: 1 });
     expect(await badge()).toBe(before);
     const viewsAfter = await views();
     expect(viewsAfter.all).toMatchObject({ threads: viewsBefore.all.threads + 1, unread: viewsBefore.all.unread });
-    expect(viewsAfter.unread.unread).toBe(viewsBefore.unread.unread);
+    for (const v of ["unread", "assigned"]) expect(viewsAfter[v]).toMatchObject({ threads: viewsBefore[v].threads + 1, unread: viewsBefore[v].unread });
     // The HTTP API has the real count and says it is quiet; editing the mailbox keeps it quiet.
     expect((await make()).error).toBeNull();
     const listed = async (name: string) => (await admin.inbox.mailboxes()).data!.data.find((b) => b.name === name);
@@ -545,11 +546,22 @@ describe("mail app", () => {
     const real = await threadIn("support", "Teste E2E quietbox");
     expect(await pushed(real._id)).toContain("heitor");
     expect(await badge()).toBe(before + 1);
+    // The badge that push carries leaves the quiet mailbox out too.
+    const sent = (await call("mutation", "testing:inboundPushes", { threadId: real._id })).value.find((p: any) => p.userId === "heitor").message;
+    expect([sent.badge, sent.data.badge]).toEqual([before + 1, before + 1]);
 
     // Off: it notifies and counts again.
     expect((await make({ quiet: false })).error).toBeNull();
     expect(await pushed(t._id)).toContain("heitor");
     expect(await badge()).toBe(before + 2);
+
+    // Never a catch-all, whichever was set first: it takes mail nobody expected, real mail included.
+    expect((await make({ quiet: true })).error).toBeNull();
+    expect((await admin.inbox.upsertMailbox({ name: "quietbox", address: "quietbox@acme.test", catch_all: true })).error).toBeNull();
+    expect(await listed("quietbox")).toMatchObject({ quiet: false, catch_all: true });
+    expect(await pushed(t._id)).toContain("heitor");
+    expect((await make({ quiet: true })).error).toMatchObject({ statusCode: 422 });
+    expect((await admin.inbox.upsertMailbox({ name: "quietbox", address: "quietbox@acme.test", catch_all: false })).error).toBeNull();
 
     // Quiet belongs to that mailbox, not to its name: made again with the same name, it notifies.
     expect((await make({ quiet: true })).error).toBeNull();

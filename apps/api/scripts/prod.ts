@@ -21,7 +21,10 @@ const ZONE = "freecorps.com.br";
 const DOMAIN = `atendimento.${ZONE}`;
 const SUPPORT = `support@${DOMAIN}`;
 const PRIVACY = `privacy@${DOMAIN}`;
-/** The e2e's own mailboxes: quiet (ember/quiet.ts), so a run notifies no one. The zone's catch-all brings their mail. */
+/**
+ * The e2e's own mailboxes: quiet (ember/quiet.ts), so a run notifies no one. The zone's catch-all brings their mail, or
+ * their own routing rules once the domain is synced again.
+ */
 const TEST_A = { name: "teste-a", address: `teste-a@${DOMAIN}` };
 const TEST_B = { name: "teste-b", address: `teste-b@${DOMAIN}` };
 const ENV = "prod";
@@ -264,7 +267,10 @@ async function sendReady(from: string, to: string, subject: string, text: string
   throw new Error("the sending domain never accepted mail");
 }
 
-/** Makes the test mailboxes and checks that the service reports them quiet: without that, the run would notify the team. */
+/**
+ * Makes the test mailboxes and checks that the service reports them quiet: without that, the run would notify the team.
+ * Also that support@ and privacy@, which the run does not write to, are there and notify.
+ */
 async function testMailboxes() {
   for (const b of [TEST_A, TEST_B]) {
     const r = await api("POST", "/inbox/mailboxes", { ...b, display_name: `Teste E2E (${b.name})`, quiet: true, retention: { closed_days: 30, spam_days: 30 } });
@@ -272,6 +278,10 @@ async function testMailboxes() {
   }
   const boxes = ((await api("GET", "/inbox/mailboxes")).body?.data ?? []) as any[];
   for (const b of [TEST_A, TEST_B]) if (boxes.find((x) => x.name === b.name)?.quiet !== true) throw new Error(`mailbox ${b.name} is not quiet: nothing was sent (is the deployed API older than quiet mailboxes?)`);
+  for (const [name, address] of [["support", SUPPORT], ["privacy", PRIVACY]]) {
+    const b = boxes.find((x) => x.name === name);
+    if (b?.address !== address || b.quiet !== false) throw new Error(`mailbox ${name}: expected ${address}, not quiet; got ${JSON.stringify(b ?? null)}`);
+  }
 }
 
 async function e2e() {
@@ -327,10 +337,14 @@ async function e2e() {
   say(`  routing rules of support@ and privacy@ → ${WORKER}:`, report.rules);
   writeFileSync(join(OUT!, `e2e-${run}.json`), JSON.stringify(report, null, 2));
   say("report:", report);
-  const ok = !!t1 && !!t2 && report.threaded === true && report.replyMs !== null && report.rules;
+  const delivered = [report.events1, report.events2].every((evs) => evs.some((x: any) => x.type === "delivered"));
+  const ok = !!t1 && !!t2 && delivered && report.threaded === true && report.replyMs !== null && report.rules;
   if (!ok) throw new Error("e2e: FAILED (the run's conversations were kept)");
   // The run's own conversations, and nothing else, leave the test mailboxes.
-  for (const box of [TEST_A.name, TEST_B.name]) for (const t of (await threadsOf(box)).filter((x) => x.subject.includes(run))) await api("DELETE", `/inbox/threads/${t._id}`);
+  for (const box of [TEST_A.name, TEST_B.name]) for (const t of (await threadsOf(box)).filter((x) => x.subject.includes(run))) {
+    const r = await api("DELETE", `/inbox/threads/${t._id}`);
+    if (r.status !== 200 || r.body?.deleted !== true) throw new Error(`e2e: the run passed, but conversation ${t._id} of ${box} was not deleted: ${r.status}`);
+  }
   say("e2e: ok (its conversations were deleted)");
 }
 
