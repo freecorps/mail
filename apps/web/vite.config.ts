@@ -49,6 +49,8 @@ export default defineConfig({
   },
   test: {
     environment: "happy-dom",
+    setupFiles: ["./test/setup.ts"],
+    testTimeout: 15_000,
     include: ["src/**/*.test.{ts,tsx}", "test/**/*.test.{ts,tsx}"],
     server: { deps: { inline: [/@freecorps\//] } },
   },

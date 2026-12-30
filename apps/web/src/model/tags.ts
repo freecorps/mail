@@ -1,6 +1,7 @@
 // Tags (labels) of a mailbox: one subscription to every tag the member sees (`inbox:tags` without a mailbox), the
 // helpers that order and check them (pure; tested), and the actions on threads, optimistic (lib/optimistic.ts) with
 // "Desfazer" where it applies.
+import { inSteps } from "@freecorps/mail-core";
 import { useCallback, useMemo } from "react";
 import { useMutation, useQuerySnapshot } from "@freecorps/ember-react";
 import { toast } from "sonner";
@@ -153,7 +154,13 @@ export function useTagActions() {
   const bulk = useMutation(api.inbox.bulkTag);
   const apply = useCallback(
     (threads: ReadonlyArray<{ threadId: string }>, tag: string, attach: boolean) => {
-      if (threads.length > 1) quiet(bulk({ threadIds: threads.map((x) => x.threadId), tag, add: attach }));
+      if (threads.length > 1)
+        quiet(
+          inSteps(
+            threads.map((x) => x.threadId),
+            (threadIds) => bulk({ threadIds, tag, add: attach }),
+          ),
+        );
       else if (threads[0]) quiet((attach ? add : remove)({ threadId: threads[0].threadId, tag }));
     },
     [bulk, add, remove],

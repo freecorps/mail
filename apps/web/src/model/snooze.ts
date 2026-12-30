@@ -1,6 +1,7 @@
 // Snooze: a thread leaves every list and count but "Adiadas" until `until`, then comes back on top, unread and open
 // (an answer from the contact wakes it sooner). Optimistic (lib/optimistic.ts), with "Desfazer" in the toast: the
 // threads go back to how they were (awake, or snoozed until their earlier time).
+import { inSteps } from "@freecorps/mail-core";
 import { useCallback } from "react";
 import { useMutation } from "@freecorps/ember-react";
 import { toast } from "sonner";
@@ -41,7 +42,13 @@ export function useSnooze() {
     (targets: readonly SnoozeTarget[], until: number) => {
       if (!targets.length) return;
       const before = targets.map((x) => ({ threadId: x.threadId, until: x.snoozedUntil ?? null }));
-      if (targets.length > 1) report(bulk({ threadIds: targets.map((x) => x.threadId), until }));
+      if (targets.length > 1)
+        report(
+          inSteps(
+            targets.map((x) => x.threadId),
+            (threadIds) => bulk({ threadIds, until }),
+          ),
+        );
       else for (const x of targets) report(snoozeM({ threadId: x.threadId, until }));
       const when = formatAt(until, Date.now(), locale);
       const n = targets.length;

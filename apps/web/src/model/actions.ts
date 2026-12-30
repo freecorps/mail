@@ -1,4 +1,5 @@
-// Multi-selection uses a single transaction. Undo restores each thread’s previous state.
+// A multi-selection goes in steps of one transaction each. Undo restores each thread’s previous state.
+import { inSteps } from "@freecorps/mail-core";
 import { useCallback, useMemo } from "react";
 import type { EmberClient } from "@freecorps/ember-client";
 import { useEmberClient, useMutation } from "@freecorps/ember-react";
@@ -72,7 +73,13 @@ export function useThreadActions() {
       // Read first (the cache before the optimistic patch, the server read before the write), never waited on here.
       const before = targets.map((x) => statusBefore(client, x));
       const statuses = Promise.all(before.map((value) => Promise.resolve(value)));
-      if (targets.length > 1) report(bulkStatus({ threadIds: targets.map((x) => x.threadId), status }));
+      if (targets.length > 1)
+        report(
+          inSteps(
+            targets.map((x) => x.threadId),
+            (threadIds) => bulkStatus({ threadIds, status }),
+          ),
+        );
       else for (const x of targets) report(setStatus({ threadId: x.threadId, status }));
       const restore = (was: ReadonlyArray<ThreadStatus | null>) =>
         targets.flatMap((x, i) => (was[i] && was[i] !== status ? [{ threadId: x.threadId, status: was[i]! }] : []));
@@ -159,7 +166,13 @@ export function useThreadActions() {
   const toggleRead = useCallback(
     (targets: readonly ActionTarget[]) => {
       const read = targets.some((x) => x.unread);
-      if (targets.length > 1) return report(bulkRead({ threadIds: targets.filter((x) => x.unread === read).map((x) => x.threadId), read }));
+      if (targets.length > 1)
+        return report(
+          inSteps(
+            targets.filter((x) => x.unread === read).map((x) => x.threadId),
+            (threadIds) => bulkRead({ threadIds, read }),
+          ),
+        );
       for (const x of targets) {
         if (read && x.unread) report(markRead({ threadId: x.threadId }));
         else if (!read) report(markUnread({ threadId: x.threadId }));
@@ -170,7 +183,13 @@ export function useThreadActions() {
 
   const assign = useCallback(
     (targets: readonly ActionTarget[], userId: string | null) => {
-      if (targets.length > 1) return report(bulkAssign({ threadIds: targets.map((x) => x.threadId), userId }));
+      if (targets.length > 1)
+        return report(
+          inSteps(
+            targets.map((x) => x.threadId),
+            (threadIds) => bulkAssign({ threadIds, userId }),
+          ),
+        );
       for (const x of targets) report(assignTo({ threadId: x.threadId, userId }));
     },
     [bulkAssign, report, assignTo],
@@ -180,7 +199,13 @@ export function useThreadActions() {
   const setStatusOf = useCallback(
     (targets: readonly ActionTarget[], status: ThreadStatus) => {
       if (status === "closed") return archive(targets);
-      if (targets.length > 1) report(bulkStatus({ threadIds: targets.map((x) => x.threadId), status }));
+      if (targets.length > 1)
+        report(
+          inSteps(
+            targets.map((x) => x.threadId),
+            (threadIds) => bulkStatus({ threadIds, status }),
+          ),
+        );
       else for (const x of targets) report(setStatus({ threadId: x.threadId, status }));
     },
     [bulkStatus, report, archive, setStatus],
