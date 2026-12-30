@@ -1,5 +1,5 @@
 // Providers and the session gate: signed out → sign-in; signed in but not a member → "ask an admin"; member → inbox.
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { EmberProvider, useEmberClient, useQuerySnapshot } from "@freecorps/ember-react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -48,9 +48,13 @@ function Gate() {
   const session = authClient.useSession();
   const ember = useEmberClient();
   const userId = session.data?.user.id ?? null;
+  const before = useRef(userId);
   // A new identity (sign-in, sign-out, another account): drop a token request in flight and re-authenticate the socket.
+  // Straight from one account to another (signed in from another tab), nothing of the first is shown meanwhile.
   useEffect(() => {
-    ember.setAuth(userId ? emberToken : undefined);
+    const otherPerson = !!before.current && before.current !== userId;
+    before.current = userId;
+    ember.setAuth(userId ? emberToken : undefined, { otherPerson });
   }, [ember, userId]);
   if (session.isPending && !session.data) return <Splash />;
   if (!userId) return <SignIn />;

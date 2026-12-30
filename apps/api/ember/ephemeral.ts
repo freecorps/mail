@@ -7,14 +7,14 @@
 //
 // The end: `expire` runs at `expiresAt` (scheduled when the inbox is made; a daily cron covers a job that failed). An
 // inbox closed sooner has its `expiresAt` moved and its address removed, in a transaction of its own, so access ends
-// whatever becomes of the deletion that follows. Mail that comes later is refused by the address's shape (`admit`), not
+// whatever becomes of the deletion that follows. Mail that comes later is refused by the address's shape (`route`), not
 // taken by the catch-all.
 import { MINUTE, RateLimiter } from "@freecorps/ember-rate-limit";
 import { v } from "@freecorps/ember-server";
 import { components, internalMutation, internalQuery, type DatabaseReader, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { MAX_ACTIVE, MAX_MESSAGES, MAX_PER_KEY, MAX_STORED_BYTES, MAX_UNCHECKED } from "../src/ephemeral.ts";
+import { isEphemeralAddress, MAX_ACTIVE, MAX_MESSAGES, MAX_PER_KEY, MAX_STORED_BYTES, MAX_UNCHECKED } from "../src/ephemeral.ts";
 
 const email = components.email.lib;
 
@@ -137,6 +137,20 @@ export const allowCall = internalMutation({
 // ---------------------------------------------------------------------------------------------------- receiving
 
 /**
+ * hooks.onRoute, before anything else is known of a message: refused when it is for an ephemeral address whose inbox is
+ * gone, expired or full. Whoever sent it: an "allow" or "spam" rule skips `admit`, not this. Here too, `mailbox` is the
+ * domain's catch-all once the inbox is gone.
+ */
+export const route = internalQuery({
+  args: { to: v.string(), mailbox: v.string() },
+  handler: (ctx, a): { reject: true } | null => {
+    if (!isEphemeralAddress(a.to)) return null;
+    const box = byMailbox(ctx.db, a.mailbox);
+    return !box || box.expiresAt <= ctx.now || box.received >= MAX_MESSAGES ? { reject: true } : null;
+  },
+});
+
+/**
  * Before a message of `bytes` to an ephemeral address is stored (ember/spam.ts): whether it is taken. Not when the inbox
  * is gone, expired or full.
  *
@@ -164,7 +178,7 @@ export const admit = internalMutation({
 export function noteInbound(ctx: MutationCtx, e: { mailbox: string; messageId: string; threadId: string; from: { email: string; name?: string }; subject: string; status: string }): boolean {
   const box = byMailbox(ctx.db, e.mailbox);
   if (!box) return false;
-  // Only mail that skipped `admit` gets here with the inbox full.
+  // Only mail that skipped `admit` gets here with the inbox full, when many come at once.
   if (box.received >= MAX_MESSAGES) close(ctx, box);
   else {
     // The name is the sender's to choose: a long one must not push the address out.

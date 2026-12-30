@@ -32,14 +32,17 @@ export default defineApp({
     // theirs must reach this Worker (the zone's catch-all).
     EPHEMERAL_DOMAINS: v.optional(v.string()),
   },
+  // New tables in the format Ember 0.12 reads: production can still go back to it. To drop once 0.13 has proved itself.
+  storage: { compactFormat: 3 },
 })
   .use(email, {
     config: {
       // Per sending project (API key tenant). Mailbox replies use the project "mailbox:<name>".
       rateLimit: { rate: 600, period: 60_000, capacity: 600 },
-      // onScreen: the spam and phishing filter, before a message is stored (ember/spam.ts); onInbound: push and
-      // webhooks; onEvent: delivery events → webhooks (ember/webhooks.ts).
-      hooks: { onScreen: createFunctionHandle(internal.spam.screen), onInbound: createFunctionHandle(internal.support.onInbound), onEvent: createFunctionHandle(internal.support.onEvent) },
+      // onRoute: an ephemeral inbox that is gone or full refuses its mail (ember/ephemeral.ts); onScreen: the spam and
+      // phishing filter, before a message is stored (ember/spam.ts); onInbound: push and webhooks; onEvent: delivery
+      // events → webhooks (ember/webhooks.ts).
+      hooks: { onRoute: createFunctionHandle(internal.ephemeral.route), onScreen: createFunctionHandle(internal.spam.screen), onInbound: createFunctionHandle(internal.support.onInbound), onEvent: createFunctionHandle(internal.support.onEvent) },
     },
   })
   .use(pushComponent, {

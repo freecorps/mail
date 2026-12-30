@@ -48,6 +48,7 @@ export default createEmberWorker({
           return null;
         },
       }),
+      setReceived: mutationGeneric({ args: { id: v.string(), received: v.number() }, handler: (ctx: any, a: { id: string; received: number }) => (ctx.db.patch(a.id, { received: a.received }), null) }),
       expireNow: mutationGeneric({ args: { id: v.string() }, handler: (ctx: any, a: { id: string }) => ctx.runMutation("ephemeral:expire", a) }),
       sweepInboxes: mutationGeneric({ args: {}, handler: (ctx: any) => ctx.runMutation("ephemeral:sweep", {}) }),
       left: queryGeneric({
