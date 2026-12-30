@@ -10,11 +10,14 @@ const at = vi.hoisted(() => ({
   connected: true,
   push: vi.fn(),
   replace: vi.fn(),
+  back: vi.fn(),
   notify: vi.fn(),
   alert: vi.fn(),
   compose: vi.fn(),
   reply: vi.fn(),
   forward: vi.fn(),
+  note: vi.fn(),
+  deleteDraft: vi.fn(),
   other: vi.fn(async () => ({})),
   removed: vi.fn(),
   drafts: [] as unknown[] | undefined,
@@ -43,7 +46,7 @@ vi.mock("expo-router", () => {
   const MenuAction = (p: { children: string; onPress: () => void }) => (p.children !== "when.pick" && (at.later = p.onPress), null);
   const Toolbar = Object.assign((p: object) => inside(p), { Button: nothing, Menu: inside, MenuAction, Spacer: nothing, View: nothing, Label: nothing, Icon: nothing });
   return {
-    router: { push: at.push, replace: at.replace, back: vi.fn() },
+    router: { push: at.push, replace: at.replace, back: at.back },
     Stack: Object.assign(nothing, { Screen: nothing, Title: nothing, Toolbar }),
     useIsFocused: () => true,
     useLocalSearchParams: () => at.params,
@@ -59,7 +62,7 @@ vi.mock("@freecorps/ember-react-native", () => ({
     const value = args === "skip" ? undefined : values[name];
     return { status: value ? "success" : "loading", value };
   },
-  useMutation: (name: string) => ({ compose: at.compose, reply: at.reply, forward: at.forward, saveDraft: at.saveDraft })[name] ?? at.other,
+  useMutation: (name: string) => ({ compose: at.compose, reply: at.reply, forward: at.forward, saveDraft: at.saveDraft, note: at.note, deleteDraft: at.deleteDraft })[name] ?? at.other,
 }));
 vi.mock("../src/ember", () => ({ emberClient: { connectionState: () => ({ connected: at.connected }) } }));
 vi.mock("../src/components/EmailHtmlView", () => ({ EmailHtmlView: nothing }));
@@ -137,7 +140,9 @@ beforeEach(() => {
   at.drafts = [];
   at.compose.mockReset().mockResolvedValue({ emailId: "e2" });
   at.reply.mockReset().mockResolvedValue({ emailId: "e2" });
-  for (const f of [at.removed, at.push, at.replace, at.notify, at.alert, at.saveDraft]) f.mockClear();
+  at.note.mockReset().mockResolvedValue({});
+  at.deleteDraft.mockReset().mockResolvedValue(true);
+  for (const f of [at.removed, at.push, at.replace, at.back, at.notify, at.alert, at.saveDraft]) f.mockClear();
 });
 afterEach(cleanup);
 
@@ -326,6 +331,54 @@ describe("Enviar on an edited scheduled message", () => {
     await delayEnds();
     expect(at.push).not.toHaveBeenCalled();
     expect(at.alert).not.toHaveBeenCalled();
+  });
+});
+
+// The lists on the device follow a send or a delete at once: the draft leaves them while the sheet still has to close.
+describe("a draft opened and not typed in", () => {
+  const draft = (kind: string) => ({ _id: "d1", kind, text: "Até amanhã", to: [], cc: [], bcc: [], attachments: [], updatedAt: 1 });
+  const opened = (kind: string, call: typeof at.reply, params: Record<string, string> = {}) => {
+    at.drafts = [draft(kind)];
+    at.params = { threadId: "t1", ...params };
+    const view = render(<ComposeScreen />);
+    const answer = call.getMockImplementation()!;
+    call.mockImplementation((...a: unknown[]) => {
+      at.drafts = [];
+      view.rerender(<ComposeScreen />);
+      return answer(...a);
+    });
+  };
+
+  it("Descartar closes it", async () => {
+    opened("reply", at.deleteDraft);
+    act(() => at.closing!());
+    const discard = (at.alert.mock.lastCall![2] as Array<{ text: string; onPress(): void }>).find((b) => b.text === "compose.discard")!;
+    await act(async () => discard.onPress());
+    expect(at.deleteDraft).toHaveBeenCalledWith({ id: "d1" });
+    expect(at.back).toHaveBeenCalledTimes(1);
+  });
+
+  it("scheduling it closes it", async () => {
+    opened("reply", at.reply);
+    await act(async () => at.later!());
+    expect(at.reply.mock.lastCall![0]).toMatchObject({ text: "Até amanhã", draftId: "d1" });
+    expect(at.back).toHaveBeenCalledTimes(1);
+  });
+
+  it("scheduled in a conversation deleted meanwhile: the new message takes its place", async () => {
+    at.reply.mockImplementation(async () => Promise.reject(refusal("thread not found", "Error")));
+    opened("reply", at.reply);
+    await act(async () => at.later!());
+    expect(at.replace).toHaveBeenCalledTimes(1);
+    expect(takeUndoneCompose(at.replace.mock.calls[0]![0].params.restore)).toMatchObject({ apart: true, text: "Até amanhã" });
+  });
+
+  it("a note goes once and closes", async () => {
+    opened("note", at.note, { mode: "note" });
+    await tapSend();
+    await tapSend();
+    expect(at.note).toHaveBeenCalledTimes(1);
+    expect(at.back).toHaveBeenCalledTimes(1);
   });
 });
 

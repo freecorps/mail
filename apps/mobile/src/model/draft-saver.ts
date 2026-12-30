@@ -93,9 +93,9 @@ export function createDraftSaver(o: DraftSaverOptions) {
         },
         (e: unknown) => {
           if (!withId || id !== withId) return;
-          // A draft deleted elsewhere (sent or discarded on another device): this text starts a new one.
+          // A draft deleted elsewhere (sent or discarded on another device): the latest text starts a new one.
           id = null;
-          if (gen === generation && !discarding && /draft not found/i.test(e instanceof Error ? e.message : "")) pending ??= args;
+          if (gen === generation && !discarding && /draft not found/i.test(e instanceof Error ? e.message : "")) pending ??= written;
         },
       );
     }
@@ -205,6 +205,8 @@ export function createDraftSaver(o: DraftSaverOptions) {
       stopTimer();
       closed = true;
       if (!pending) return inflight ?? Promise.resolve();
+      // Offline the save on its way gets no answer, and the app may be gone before it does: the text goes out now.
+      if (inflight && id && draftHasContent(pending)) return writeNow();
       // Resolves once the last pending text is written (after the save on its way, if any).
       const last = pending;
       return (inflight ?? Promise.resolve()).then(() => (pending === last ? write() : inflight ?? undefined));

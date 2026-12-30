@@ -108,7 +108,7 @@ export function ComposeScreen() {
   const { t, locale, clock24 } = useI18n();
   const boxes = useLive(api.inbox.mailboxes, {});
   // The form adopts a draft when it mounts. A draft picked from "Rascunhos", or one that arrives late (offline), mounts
-  // it again, until the member has typed: then what they typed stays.
+  // it again, until the member has typed, sent or discarded: from then on this form stays.
   const edited = useRef(false);
   const frozen = useRef<string | null>(null);
   // A send that came back refused: the draft it goes on with, if that is still there.
@@ -345,6 +345,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     // would ask again.
     const leave = () => setLeaving(true);
     const discard = () => {
+      onEdit();
       done.current = discarded.current = true;
       void saver.discard();
       leave();
@@ -471,6 +472,8 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     const sent = { ...rich, to, cc, bcc, subject, text, files };
     // With no draft behind it, it would wait in the queue with the composer closed: refused later, the text is lost.
     if (!drafted && !connected) return notSent(t(replaces ? "compose.replaceOffline" : "common.offline"));
+    // Its draft leaves the lists with the send: this form stays the one that closes, or keeps the text.
+    onEdit();
     if (later || (replaces && !canUndoReplace({ originalAt: init.replaceAt, now: Date.now(), delayMs: undoDelay * 1000 }))) return schedule(sendAt ?? 0, sent);
     // The pending save goes first (an undone send gets the text back from the draft); then no more saves.
     void saver.flush();

@@ -152,6 +152,9 @@ describe("offline inbox (expo-sqlite + FTS5, real mail service)", () => {
     const args = { threadId, text: "Até amanhã", cc: ["rui@user.test"], sendAt: Date.now() + 3_600_000, requestId: "r1" };
     void keepingFrom("r1", { mailbox: "support", contact: "ana@user.test", subject: "Fatura" }, () => c1.client.mutation(api.inbox.reply, args)).catch(() => {});
     await c1.client.flushStorage();
+    // Queued is not answered: where it was written from is still kept.
+    expect(c1.client.connectionState().pendingMutations).toBe(1);
+    expect((await AsyncStorage.getAllKeys()).filter((k) => k.includes("sent-from"))).toHaveLength(1);
     // Closed by the system: nothing of that process runs any more.
     vi.spyOn(AsyncStorage, "removeItem").mockResolvedValueOnce();
     c1.client.close();

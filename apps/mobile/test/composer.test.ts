@@ -260,7 +260,7 @@ describe("draft autosave", () => {
   });
 
   it("offline (the save on its way gets no answer): what was typed since still goes to the known draft, before the send", async () => {
-    for (const end of ["pause", "flush"] as const) {
+    for (const end of ["pause", "flush", "close"] as const) {
       const save = vi.fn((_: SaveDraftArgs) => new Promise<{ id: string }>(() => {}));
       const s = createDraftSaver({ save, remove: async () => true, delay: 0 });
       s.adopt("d1");
@@ -295,6 +295,23 @@ describe("draft autosave", () => {
     await flush();
     expect(save).toHaveBeenCalledTimes(2);
     expect(s.id()).toBe("d2");
+
+    // Words written behind the save that is refused: the new draft has them too.
+    const answers: Array<() => void> = [];
+    const late = vi.fn((a: SaveDraftArgs) =>
+      a.id ? new Promise<{ id: string }>((_, reject) => answers.push(() => reject(new Error("draft not found")))) : Promise.resolve({ id: "d3" }),
+    );
+    const l = createDraftSaver({ save: late, remove: async () => true, delay: 0 });
+    l.adopt("d1");
+    l.update(args("Antes um"));
+    void l.flush();
+    l.update(args("Antes um dois"));
+    l.pause();
+    for (const a of answers) a();
+    await flush();
+    await flush();
+    expect(late.mock.lastCall![0]).toEqual(args("Antes um dois"));
+    expect(l.id()).toBe("d3");
 
     // Refused for another reason: not tried again by itself.
     const no = vi.fn(async (_: SaveDraftArgs): Promise<{ id: string }> => Promise.reject(new Error("too many")));
