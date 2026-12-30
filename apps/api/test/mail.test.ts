@@ -1999,12 +1999,18 @@ describe("mail app", () => {
     expect((await fetch_(`/inbox/sender-rules?mailbox=ea`, "GET")).body.data.map((x: any) => x.pattern)).toEqual(["hotelx.com.br", "fulano@gmail.com"]);
     expect((await fetch_(`/inbox/sender-rules?mailbox=eia`, "GET")).status).toBe(403);
     expect((await fetch_(`/inbox/sender-rules`, "POST", { pattern: "not a domain", action: "spam", mailbox: "ea" })).status).toBe(422);
-    expect((await fetch_(`/inbox/sender-rules?pattern=golpe.test`, "DELETE")).body).toMatchObject({ deleted: true });
+    expect((await fetch_(`/inbox/sender-rules?pattern=${encodeURIComponent("*.golpe.test")}`, "DELETE")).body).toMatchObject({ deleted: true });
     expect(await mail("eb", "x@golpe.test", "golpe ok")).toBeNull();
     // The owner manages their personal mailbox's rules.
-    expect((await mu("inbox:setSenderRule", { mailbox: "eia", pattern: "chato@user.test", action: "spam" }, "eva")).mailbox).toBe("eia");
+    const own = await mu("inbox:setSenderRule", { mailbox: "eia", pattern: "chato@user.test", action: "spam" }, "eva");
+    expect(own.mailbox).toBe("eia");
     expect(await refused("mutation", "inbox:setSenderRule", { mailbox: "eia", pattern: "x@user.test", action: "spam" }, "edu")).toMatch(/no access/);
     expect(await mu("inbox:removeSenderRule", { mailbox: "eia", pattern: "chato@user.test" }, "eva")).toBe(true);
+    // The audit log names the rule that went, never its pattern.
+    const removals = (await q("console:auditLog", { cursor: null }, "root-1")).page.filter((x: any) => x.table === "senderRule.delete");
+    expect(removals).toContainEqual(expect.objectContaining({ actor: "key:admin", docId: key.body.id }));
+    expect(removals).toContainEqual(expect.objectContaining({ actor: "eva", docId: own._id }));
+    expect(JSON.stringify(removals)).not.toMatch(/golpe|chato/);
   });
 
   it("spam filter: a lure is filed in Spam with why, a customer is not; Spam / Não é spam / a reply teach it", async () => {

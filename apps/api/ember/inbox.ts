@@ -9,7 +9,7 @@ import { limiter } from "./limits.ts";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { toFileId, toThreadId } from "./ids.ts";
-import { escapeHtml, type EmailComponentApi } from "@freecorps/ember-email";
+import { escapeHtml, senderPattern, type EmailComponentApi } from "@freecorps/ember-email";
 import { Audit } from "@freecorps/ember-audit";
 import { PushNotifications } from "@freecorps/ember-push";
 import { canSee, canSeeWith, ownerOf, owners, type Member } from "./access.ts";
@@ -1650,9 +1650,22 @@ function saveRule(ctx: MutationCtx, args: FunctionArgs<typeof email.setSenderRul
   return rule;
 }
 
-function deleteRule(ctx: MutationCtx, args: FunctionArgs<typeof email.removeSenderRule>, actor: string) {
+/** The id of the rule on `input`, read before a removal (which only answers whether there was one). */
+function ruleIdOf(ctx: MutationCtx, mailbox: string | null, input: string): string | undefined {
+  let p: ReturnType<typeof senderPattern>;
+  try {
+    p = senderPattern(input);
+  } catch {
+    return undefined; // `removeSenderRule` refuses it, with its own error.
+  }
+  const match = ctx.runQuery(email.matchSender, { mailbox: mailbox ?? "", email: p.kind === "domain" ? `x@${p.pattern}` : p.pattern });
+  return (match.rules as SenderRuleDoc[]).find((r) => r.mailbox === mailbox && r.pattern === p.pattern)?._id;
+}
+
+function deleteRule(ctx: MutationCtx, args: { mailbox: string | null; pattern: string }, actor: string) {
+  const target = ruleIdOf(ctx, args.mailbox, args.pattern);
   const deleted = ctx.runMutation(email.removeSenderRule, args);
-  if (deleted) audit.log(ctx, { actor, action: "senderRule.delete" });
+  if (deleted) audit.log(ctx, { actor, action: "senderRule.delete", ...(target ? { target } : {}) });
   return deleted;
 }
 
