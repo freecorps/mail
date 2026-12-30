@@ -83,7 +83,10 @@ final class LockWindows {
       },
       center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
         guard let self else { return }
-        self.awaitingLock = self.windows.isEmpty
+        self.awaitingLock = self.windows.isEmpty && self.observers.isEmpty
+        // A scene that was already inactive gets no other notice: the lock came off (Face ID) and the member left before
+        // it was active again.
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { self.cover(scene) }
       },
       center.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { [weak self] note in
         guard let self, !self.awaitingLock, let scene = note.object as? UIWindowScene else { return }
