@@ -110,6 +110,14 @@ export default createEmberWorker({
           return null;
         },
       }),
+      // Test-only: a conversation deleted by the component alone, as its retention purge does, then the daily prune.
+      purgeThread: mutationGeneric({
+        args: { threadId: v.string() },
+        handler: (ctx: any, a: { threadId: string }) => {
+          ctx.runMutation(anyComponents.email.lib.deleteThread, a);
+          return ctx.runMutation("inbox:pruneBookmarks", {});
+        },
+      }),
       pruneDrafts: mutationGeneric({ args: {}, handler: (ctx: any) => ctx.runMutation("inbox:pruneDrafts", {}) }),
       // Test-only: how many notificationPrefs rows a member has.
       prefsRows: queryGeneric({
