@@ -19,6 +19,8 @@ crons.daily("drafts", { hour: 4, minute: 45 }, internal.inbox.pruneDrafts);
 crons.daily("send-requests", { hour: 5, minute: 0 }, internal.inbox.pruneSendRequests);
 // Stars and pins of conversations the retention purge deleted (ember/inbox.ts).
 crons.daily("bookmarks", { hour: 5, minute: 5 }, internal.inbox.pruneBookmarks);
+// Delivery markers with no provider event for 30 days are removed (ember/inbox.ts).
+crons.daily("delivery-markers", { hour: 5, minute: 10 }, internal.inbox.pruneDeliveryMarkers);
 // Push devices that stopped registering for 60 days are removed (ember/inbox.ts, the push component's pruneStale).
 crons.daily("push-devices", { hour: 5, minute: 15 }, internal.inbox.prunePushDevices);
 

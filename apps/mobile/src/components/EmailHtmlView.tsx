@@ -22,8 +22,11 @@ export const EmailHtmlView = memo(function EmailHtmlView({ messageId, html, load
     const tapped = req.navigationType === "click" || req.navigationType === undefined;
     if (tapped && /^mailto:/i.test(req.url)) {
       const to = mailRecipient(req.url);
-      if (to) router.push({ pathname: "/compose", params: { to } });
-      return false;
+      if (to) {
+        router.push({ pathname: "/compose", params: { to } });
+        return false;
+      }
+      // Several recipients, or something else than an address: the phone's mail app shows what the link asks for.
     }
     if (tapped && isExternalLink(req.url)) Linking.openURL(req.url).catch(() => {});
     return false;

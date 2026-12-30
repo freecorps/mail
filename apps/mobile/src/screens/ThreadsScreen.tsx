@@ -7,6 +7,7 @@
 // navigation bar and the header search bar; on Android FilterChips, a select action in the top app bar and a FAB.
 // A wide window (iPad, a large Android screen) shows the list and the selected conversation side by side: a tap selects
 // (highlighted), the detail pane shows it (ThreadPane), J/K and the arrows move the selection.
+import { inSteps } from "@freecorps/mail-core";
 import { useMutation } from "@freecorps/ember-react-native";
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from "expo-router";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -170,7 +171,7 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
       archive: (rows) => {
         const records = archivable(rows);
         mark(records.map((r) => r.threadId));
-        if (records.length > 1) quiet(bulkStatus({ threadIds: records.map(r => r.threadId), status: "closed" }));
+        if (records.length > 1) quiet(inSteps(records.map((r) => r.threadId), (threadIds) => bulkStatus({ threadIds, status: "closed" })));
         else for (const r of records) quiet(setStatus({ threadId: r.threadId, status: "closed" }));
         offerUndoArchive(t("undo.archived", { count: records.length }), records, (threadId, status) => quiet(setStatus({ threadId, status })));
       },
@@ -483,7 +484,7 @@ export function ThreadsScreen({ source, title, searchOnly = false }: { source: L
           onRead={bulk(() => {
             const read = readTarget === "read";
             const threadIds = selectedRows.filter(r => r.unread === read).map(r => r.threadId);
-            if (threadIds.length) void bulkRead({ threadIds, read }).catch(() => notify(t("common.error")));
+            if (threadIds.length) void inSteps(threadIds, (step) => bulkRead({ threadIds: step, read })).catch(() => notify(t("common.error")));
           })}
           onAssign={() => {
             ops.assign(selectedRows);
