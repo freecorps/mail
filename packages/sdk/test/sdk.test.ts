@@ -224,6 +224,7 @@ describe("EmberMail", () => {
       new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))))) as typeof fetch;
     const mail = new EmberMail("em_x", { baseUrl: "https://mail.test", fetch: hang, retries: 0 });
     expect((await mail.emails.get("e1", { timeoutMs: 20 })).error).toMatchObject({ name: "timeout", statusCode: 0, outcome: "unknown" });
+    expect((await mail.inbox.deleteThread("t1", { timeoutMs: 20 })).error).toMatchObject({ name: "timeout" });
     const ctl = new AbortController();
     const p = mail.emails.send({ from: "a@acme.test", to: "b@x.test", subject: "s", text: "t" }, { signal: ctl.signal });
     ctl.abort();
