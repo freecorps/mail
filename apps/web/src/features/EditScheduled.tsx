@@ -18,11 +18,14 @@ function localTime(at: number) {
 export function EditScheduled({
   message: m,
   reply,
+  quoteHeader,
   close,
   saved,
 }: {
   message: Message;
   reply: boolean;
+  /** The line above the quoted message, in the member's language (a reply). */
+  quoteHeader?: string;
   close: () => void;
   saved: (threadId?: string) => void;
 }) {
@@ -52,7 +55,7 @@ export function EditScheduled({
     };
     try {
       const result = reply
-        ? await respond({ ...common, threadId: m.threadId })
+        ? await respond({ ...common, threadId: m.threadId, ...(quoteHeader ? { quoteHeader } : {}) })
         : await compose({ ...common, mailbox: m.mailbox, subject: m.subject, to: m.to.map((a) => a.email) });
       toast.success(t("account.saved"));
       saved("threadId" in result && typeof result.threadId === "string" ? result.threadId : undefined);
