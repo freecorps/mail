@@ -45,6 +45,15 @@ API, inbox for `support@`/`privacy@`, mobile app. MIT. Docs for people: `README.
 
 ## Skills to use
 
+- **Backend (`apps/api`) and any client code that calls it:** the Ember skills, kept in the Ember repo itself. Read
+  `ember` before you write a function, table, index, cron, route or `useQuery`; it also explains Ember's errors.
+  - `ember-auth`: login, sessions, members and who may see what (`ember/auth.config.ts`).
+  - `ember-components`: before you write by hand a queue, rate limit, webhook, push, audit log or email piece.
+  - `ember-testing`: `emberTest`, for a function on its own. This repo's api tests (`apps/api/test`) run the whole Worker in
+    workerd instead (`test/worker.ts`); follow them for anything that touches HTTP, email or auth.
+  - Where a skill and this file differ, this file wins: production goes out only by `docs/operations.md`, never by a bare
+    `ember deploy`.
+  - `ember-setup` and `ember-migrate-convex` are left out on purpose: this app is already on Ember.
 - **Mobile:** the Expo skills (`expo-native-ui`, `expo-ui`, `expo-router`, `expo-design-system`, `expo-animation`,
   `expo-data-fetching`, `eas-*` for builds/updates/stores). Also emilkowalski's `mobile-native`, `apple-design`,
   `animate-expo`.
@@ -53,7 +62,8 @@ API, inbox for `support@`/`privacy@`, mobile app. MIT. Docs for people: `README.
   - emilkowalski's skills: `emil-design-eng`, `animate`, `choreograph`, `review-animations`,
     `animation-performance`, `pick-ui-library`, `break-ui`.
 - Sources, versions and MIT licenses are in `skills-lock.json` and `.agents/licenses/`. Update them with
-  `bunx skills update -p -y`. Don't edit the skill files by hand.
+  `bunx skills update -p -y`; after an Ember bump, `bunx skills update -p -y --source freecorps/ember`. Don't edit the skill
+  files by hand.
 
 ## Ember dependency
 
