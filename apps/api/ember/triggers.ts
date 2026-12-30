@@ -8,6 +8,8 @@
 import { components, defineTriggers } from "./_generated/server";
 import { auditTriggers } from "@freecorps/ember-audit";
 
+// Not audited: `ephemeralInboxes` and `ephemeralMessages`. Their rows name senders and subjects, and nothing of an inbox
+// outlives it.
 export default defineTriggers({
   ...auditTriggers(components.audit, {
     tables: {

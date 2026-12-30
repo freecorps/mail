@@ -27,6 +27,9 @@ export default defineApp({
     // The spam filter's switches (ember/spam.ts): "off" turns it off / keeps it local.
     SPAM_FILTER: v.optional(v.string()),
     SPAM_LOOKUPS: v.optional(v.string()),
+    // Domains that may hold ephemeral inboxes, comma-separated, the default first (ember/ephemeral.ts). Every address of
+    // theirs must reach this Worker (the zone's catch-all).
+    EPHEMERAL_DOMAINS: v.optional(v.string()),
   },
 })
   .use(email, {

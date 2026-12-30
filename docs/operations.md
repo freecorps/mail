@@ -71,6 +71,16 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
   marca de vez. Nada na mensagem (remetente, assunto, cabeçalho) tem esse efeito. A
   marca é da caixa, não do nome: apagada e criada de novo, ela volta a notificar. Quem marcou fica no log de auditoria.
   Os webhooks continuam recebendo essas mensagens.
+- **Caixas efêmeras** (`/ephemeral-inboxes`, ver o README): vivem em `tmp-<16 letras e números>@freecorps.com.br`
+  (`EPHEMERAL_DOMAINS` em `ember.json`) e chegam pelo catch-all da zona, sem regra nem DNS novo. Não aparecem no inbox,
+  no app nem na administração. `GET /ephemeral-inboxes` com o token admin lista as ativas (nunca o conteúdo) e
+  `DELETE /ephemeral-inboxes/:id` apaga uma. Para dar acesso a um agente, crie uma chave "Caixas temporárias (agentes)" em
+  Administração › Chaves de API. Email para um endereço `tmp-…` vencido é recusado. Exceção: um remetente com regra de
+  "permitir" ou de spam não passa pelo filtro que recusa, então os limites da caixa não valem para ele e o atrasado dele
+  cai no catch-all (`geral@`). A caixa fecha sozinha na 20ª mensagem assim; o que vier depois não entra nela e, se o
+  servidor dele tentar de novo, também cai no catch-all. Se essas mensagens trouxerem listas enormes de `Cc` (milhares de
+  endereços), ou se dezenas de mensagens aceitas pelo filtro não chegarem a ser guardadas, a caixa pode ficar grande
+  demais para apagar: o conteúdo segue escondido de todos e o cron diário tenta de novo.
 - A saída é redigida: id da conta, subdomínio workers.dev, token admin e caminhos.
 - O token admin é lido do Keychain para uma variável e nunca é impresso.
 - Para usar o token admin à mão, leia-o numa variável sem ecoar:
@@ -212,6 +222,12 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
     repositório), conferida antes contra o Worker no ar (var, binding `API`, data de compatibilidade iguais).
   - `ember-dashboard` republicado com o CLI 0.11.0 (`ember dashboard deploy`), que ligou também `ember-prunae-prod`
     (sem token admin: só métricas dela).
+- **Deploy de 2026-12-30** (#105: caixas silenciosas e o `e2e` que não notifica ninguém; Ember 0.12.3, sem mudança).
+  - Ensaio com `ember deploy --preflight --env prod`: `global:main` aceitaria, 1 passo (a tabela `quietMailboxes`). Num
+    checkout sem deploy anterior, o comando pede `--url https://<url do serviço>` e `CLOUDFLARE_ACCOUNT_ID`.
+  - `ops deploy` do `main`: 20 s, shard pronto no schema novo, sem `migrationError`. Inventário antes e depois: só
+    adição. O `e2e` novo criou `teste-a@` e `teste-b@` já silenciosas e passou: entregas em 2–3 s, SPF, DKIM e DMARC
+    `pass`, respostas nas threads certas, conversas apagadas no fim.
 - **Ember 0.11.0** (do 0.10.0). Se partir do 0.9.0, valem também os passos do 0.10.0 acima.
   - O Worker pode responder a `/api/auth/token` e `/api/auth/get-session` com uma autorização temporária
     vinculada à sessão (grant). A web a recebe num cookie HttpOnly e o app a mantém em memória.

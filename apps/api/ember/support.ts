@@ -7,6 +7,7 @@ import { owners, type Member } from "./access.ts";
 import { badgeCountsOf } from "./inbox.ts";
 import { inboundPushes, prefsOf, type InboundEvent } from "./notifications.ts";
 import { quietNames } from "./quiet.ts";
+import { noteInbound } from "./ephemeral.ts";
 import { emailEventData, emit } from "./webhooks.ts";
 
 const push = new PushNotifications(components.push);
@@ -45,6 +46,8 @@ export const onInbound = internalMutation({
     autoSubmitted: v.boolean(),
   },
   handler: (ctx, e) => {
+    // An ephemeral inbox notes its messages, spam included; no webhook and no push.
+    if (noteInbound(ctx, e)) return null;
     if (e.status === "spam") return null;
     // Webhooks get every message but spam (automated mail included, flagged); personal mailboxes never (webhooks.ts).
     emit(ctx, "email.received", {

@@ -16,6 +16,8 @@ import { MAX_TOKENS, spamProbability, tokensOf, type TokenCounts } from "../src/
 import { orgDomain, SHARED_DOMAINS } from "../src/spam/domain.ts";
 import { linkDomains, linksOf } from "../src/spam/extract.ts";
 import { WELL_KNOWN } from "../src/spam/lists.ts";
+import { sha256Hex } from "../src/api.ts";
+import { isEphemeralAddress } from "../src/ephemeral.ts";
 import { lookUp } from "../src/spam/lookups.ts";
 import { score } from "../src/spam/score.ts";
 import type { DomainFacts, Reputation, ScreenContext, ScreenMessage, Verdict } from "../src/spam/types.ts";
@@ -126,10 +128,18 @@ export function lookupTargets(m: ScreenMessage, own: string[]): string[] {
  */
 export const screen = internalAction({
   args: { message: v.any() },
-  handler: async (ctx, a): Promise<Verdict> => {
+  handler: async (ctx, a): Promise<Verdict | { action: "reject"; category: "ephemeral" }> => {
     const env: Record<string, unknown> = ctx.env ?? {};
-    if (env.SPAM_FILTER === "off") return null;
     const m = a.message as ScreenMessage;
+    // Before the switch below: an ephemeral inbox that is gone or full refuses its mail, filter or no filter.
+    // So does one whose check failed: the message would go to the catch-all, for people to read.
+    if (isEphemeralAddress(m.recipient)) {
+      // The text counts twice: it is stored again for the search.
+      const bytes = JSON.stringify(m).length + m.text.length;
+      const key = m.messageId ? await sha256Hex(m.messageId) : undefined;
+      if (!(await ctx.runMutation(internal.ephemeral.admit, { mailbox: m.mailbox, bytes, ...(key ? { key } : {}) }).catch(() => false))) return { action: "reject", category: "ephemeral" };
+    }
+    if (env.SPAM_FILTER === "off") return null;
     const now = Date.now();
     const links = linksOf(m);
     const tokens = tokensOf({ subject: m.subject, text: m.text, fromEmail: m.from.email, ...(m.replyTo ? { replyTo: m.replyTo.email } : {}), links });

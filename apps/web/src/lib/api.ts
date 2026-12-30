@@ -395,7 +395,7 @@ export interface DomainRow {
   checkedAt: number | null;
 }
 
-export type Permission = "full_access" | "sending_access" | "inbox";
+export type Permission = "full_access" | "sending_access" | "inbox" | "ephemeral";
 
 export interface KeyRow {
   id: string;

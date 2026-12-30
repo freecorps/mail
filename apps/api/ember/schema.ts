@@ -7,7 +7,7 @@ export default defineSchema({
       name: v.string(),
       prefix: v.string(),
       hash: v.string(),
-      /** full_access | sending_access | inbox */
+      /** full_access | sending_access | inbox | ephemeral */
       permission: v.string(),
       /** Sending project (suppressions, rate limits, templates): the key's tenant. */
       project: v.string(),
@@ -66,6 +66,36 @@ export default defineSchema({
      * audit log.
      */
     quietMailboxes: defineTable({ mailboxId: v.string(), mailbox: v.string() }).index("by_mailbox_id", ["mailboxId"]),
+
+    /**
+     * Ephemeral inboxes (ember/ephemeral.ts): receive-only mailboxes an agent made for a test, deleted with everything
+     * in them at `expiresAt`. The row outlives nothing: it goes in the transaction that deletes the last conversation,
+     * and while it exists nobody else sees the mailbox (ember/access.ts). Every access check reads these rows, so they
+     * stay small.
+     */
+    ephemeralInboxes: defineTable({
+      mailbox: v.string(),
+      address: v.string(),
+      /** SHA-256 of the inbox's own token, which reads this inbox only and is no API key. */
+      hash: v.string(),
+      /** The API key that made it, or "admin" (the admin token). */
+      createdBy: v.string(),
+      label: v.optional(v.string()),
+      createdAt: v.number(),
+      expiresAt: v.number(),
+      /** Messages let in and their size, counted before each is stored (`admit`), so the limits hold when many come at once. */
+      admitted: v.number(),
+      bytes: v.number(),
+      /** Messages it has. */
+      received: v.number(),
+    })
+      .index("by_mailbox", ["mailbox"])
+      .index("by_creator", ["createdBy"])
+      .index("by_expiry", ["expiresAt"]),
+    /** What an ephemeral inbox received, in order (at most MAX_MESSAGES): what a wait checks, without reading the messages. */
+    ephemeralMessages: defineTable({ inbox: v.id("ephemeralInboxes"), message: v.string(), threadId: v.string(), at: v.number(), from: v.string(), subject: v.string(), spam: v.boolean() }).index("by_inbox", ["inbox"]),
+    /** The messages `admitted` counts, by the hash of their Message-ID: one sent again is counted once. */
+    ephemeralAdmitted: defineTable({ inbox: v.id("ephemeralInboxes"), key: v.string(), bytes: v.number() }).index("by_key", ["inbox", "key"]),
 
     /**
      * A member's signature (ember/composer.ts): for one mailbox, or with no `mailbox` the default for all of theirs.

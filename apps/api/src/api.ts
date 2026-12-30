@@ -1,7 +1,7 @@
 // HTTP API helpers: API key auth (Resend-style bearer keys), JSON responses and errors in Resend's shape.
 import { MAX_HTTP_BODY_BYTES, readLimitedText } from "@freecorps/ember-server";
 
-export type Permission = "full_access" | "sending_access" | "inbox";
+export type Permission = "full_access" | "sending_access" | "inbox" | "ephemeral";
 export type Principal = { keyId: string | null; permission: Permission; project: string; domain?: string };
 
 export class ApiError extends Error {
