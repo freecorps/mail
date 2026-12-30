@@ -341,6 +341,7 @@ export function ThreadView({
   const th = vm.thread;
   // Ember quotes the latest message received; its attribution line is written here, in the UI language.
   const lastInbound = vm.items.findLast((i) => i.message.direction === "inbound")?.message ?? null;
+  const quoteLine = lastInbound ? quoteHeader(lastInbound.at, displayAddress(lastInbound.from), locale) : undefined;
   const archived = th.status === "closed";
   const unread = th.unreadCount > 0;
   const target = [{ threadId, status: th.status, unread }];
@@ -353,6 +354,7 @@ export function ThreadView({
         <EditScheduled
           message={editing}
           reply={vm.items.some((x) => x.message._id !== editing._id && x.message.at <= editing.at && x.message.direction !== "note")}
+          quoteHeader={quoteLine}
           close={() => setEditing(null)}
           saved={(next) => {
             setEditing(null);
@@ -611,7 +613,7 @@ export function ThreadView({
             disabled={!vm.canReply}
             notes={!personal}
             others={others}
-            quoteHeader={lastInbound ? quoteHeader(lastInbound.at, displayAddress(lastInbound.from), locale) : undefined}
+            quoteHeader={quoteLine}
           />
         </div>
         {contextShown && (

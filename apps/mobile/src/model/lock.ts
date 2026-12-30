@@ -2,7 +2,7 @@
 export const lockKey = (id: string) => "mail.lock." + Array.from(id, (c) => c.codePointAt(0)!.toString(16)).join("-");
 
 /**
- * How long the app's own camera or file picker may keep the inbox open. Android pauses the app under them, which React
+ * How long the app's own camera, file picker or PIN screen may keep the inbox open. Android pauses the app under them, which React
  * Native reports as "background" (on iOS they open inside the app).
  */
 export const PICKER_GRACE_MS = 2 * 60_000;
@@ -32,7 +32,8 @@ export function lockState(initiallyEnabled: boolean) {
     },
     /** Back on screen: locks if the picker took longer than the grace. */
     returned(now: number) {
-      if (leftAt !== null && now - leftAt > PICKER_GRACE_MS) this.background();
+      // A clock set back in the meantime counts as too long.
+      if (leftAt !== null && (now < leftAt || now - leftAt > PICKER_GRACE_MS)) this.background();
       leftAt = null;
     },
     // A result that arrives after backgrounding must not release a new lock.
