@@ -383,9 +383,10 @@ describe("reply", () => {
     expect(draftReplyMode({ kind: "reply", cc: [] })).toBe("reply");
     // Notes unknown or not offered: still a note (never emailed).
     expect(replyState("note", [], [])).toEqual({ mode: "note", cc: [] });
-    // Reply all before the others are known: the draft's Cc; once known, the others.
+    // Loading a new participant cannot expand the saved recipient list.
     expect(replyState("all", [], ["bia@y.com"])).toEqual({ mode: "all", cc: ["bia@y.com"] });
-    expect(replyState("all", ["bia@y.com", "caio@z.com"], ["bia@y.com"])).toEqual({ mode: "all", cc: ["bia@y.com", "caio@z.com"] });
+    expect(replyState("all", ["bia@y.com", "caio@z.com"], ["bia@y.com"])).toEqual({ mode: "all", cc: ["bia@y.com"] });
+    expect(replyState("all", ["caio@z.com"], [])).toEqual({ mode: "all", cc: ["caio@z.com"] });
     expect(replyState("all", [], [])).toEqual({ mode: "reply", cc: [] });
     expect(replyState("reply", ["bia@y.com"], [])).toEqual({ mode: "reply", cc: [] });
   });

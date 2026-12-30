@@ -9,7 +9,7 @@ export interface UndoneSend {
   mode: "reply" | "note";
   html: string;
   text: string;
-  all: boolean;
+  cc: string[];
   signature: boolean;
   files: AttachmentArg[];
   /** The reply's blind copies (the Cco row shows again with them); none when absent. */

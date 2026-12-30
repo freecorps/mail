@@ -95,10 +95,15 @@ export function formattedBody(text: string): string {
     const token = /\*\*([^*\n]{1,1000})\*\*|_([^_\n]{1,1000})_|\[([^\]\n]{1,300})\]\((https:\/\/[^\s()]{1,2048})\)/g;
     let out = "";
     let pos = 0;
-    for (const m of line.matchAll(token)) {
+    for (let m = token.exec(line); m; m = token.exec(line)) {
+      // A literal underscore cannot consume later markup, e.g. a link with an underscore in its path.
+      if (m[2] && (/[\p{L}\p{N}]/u.test(line[m.index - 1] ?? "") || /[\p{L}\p{N}]/u.test(line[m.index + m[0].length] ?? ""))) {
+        token.lastIndex = m.index + 1;
+        continue;
+      }
       out += escapeHtml(line.slice(pos, m.index));
       if (m[1]) out += "<strong>" + escapeHtml(m[1]) + "</strong>";
-      else if (m[2] && !/[\p{L}\p{N}]/u.test(line[m.index - 1] ?? "") && !/[\p{L}\p{N}]/u.test(line[m.index + m[0].length] ?? ""))
+      else if (m[2])
         out += "<em>" + escapeHtml(m[2]) + "</em>";
       else if (m[3] && m[4]) {
         try {

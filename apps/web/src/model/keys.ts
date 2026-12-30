@@ -4,6 +4,9 @@ export type ShortcutAction =
   | "prev"
   | "open"
   | "archive"
+  | "replyAll"
+  | "forward"
+  | "assign"
   | "reply"
   | "note"
   | "compose"
@@ -38,6 +41,9 @@ const KEYS: Record<string, ShortcutAction> = {
   o: "open",
   e: "archive",
   r: "reply",
+  R: "replyAll",
+  f: "forward",
+  a: "assign",
   n: "note",
   c: "compose",
   "/": "search",
@@ -110,6 +116,9 @@ export const SHORTCUTS: Array<{ keys: string[]; action: ShortcutAction }> = [
   { keys: ["l"], action: "tags" },
   { keys: ["!"], action: "spam" },
   { keys: ["r"], action: "reply" },
+  { keys: ["⇧ r"], action: "replyAll" },
+  { keys: ["a"], action: "assign" },
+  { keys: ["f"], action: "forward" },
   { keys: ["n"], action: "note" },
   { keys: ["c"], action: "compose" },
   { keys: ["i"], action: "info" },

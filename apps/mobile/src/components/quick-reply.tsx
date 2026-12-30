@@ -85,12 +85,11 @@ export function QuickReply({
   const uploads = useUploads(useUploadOne());
 
   const [picked, setModeState] = useState<ReplyMode>("reply");
-  // What the restored draft had that this bar does not show: its Cc (reply all, until the others are known) and a Bcc
-  // written on the web (kept by the autosave).
-  const restored = useRef<{ cc: string[]; bcc: string[] }>({ cc: [], bcc: [] });
+  // Exact copies chosen in the full composer, on the web or when selecting Reply all.
+  const [restored, setRestored] = useState<{ cc: string[]; bcc: string[] }>({ cc: [], bcc: [] });
   // No "all" with nobody to copy. A note stays a note (it is never emailed); it cannot be added where notes are not
   // offered (a personal mailbox, or while the mailbox is not known yet).
-  const { mode, cc } = replyState(picked, others, restored.current.cc);
+  const { mode, cc } = replyState(picked, others, restored.cc);
   const [text, setText] = useState("");
   const [original, setOriginal] = useState<{text:string; html:string | undefined; markdown:boolean} | null>(null);
   const rich = (value: string) => {
@@ -110,7 +109,7 @@ export function QuickReply({
     saver.adopt(draft._id);
     setText(draft.text);
     setOriginal({text:draft.text,html:draft.bodyHtml,markdown:editableFormat(draft.text,draft.bodyHtml)});
-    restored.current = { cc: draft.cc, bcc: draft.bcc };
+    setRestored({ cc: draft.cc, bcc: draft.bcc });
     // From the draft alone: the mailboxes (notes, others) may not be known yet.
     setModeState(draftReplyMode(draft));
     uploads.restore(draft.attachments);
@@ -123,11 +122,11 @@ export function QuickReply({
     return () => clearTimeout(id);
   }, [focus]);
 
-  const save = (next: { text?: string; mode?: ReplyMode }) => {
+  const save = (next: { text?: string; mode?: ReplyMode; cc?: string[] }) => {
     dirty.current = true;
-    const s = next.mode ? replyState(next.mode, others, restored.current.cc) : { mode, cc };
+    const s = next.mode ? replyState(next.mode, others, next.cc ?? restored.cc) : { mode, cc };
     // Reply all's Cc is filled in, not written: emptied, the draft goes.
-    saver.update({ ...(s.mode === "note" ? {} : rich(next.text ?? text)), ...replyDraftArgs({ kind: s.mode === "note" ? "note" : "reply", threadId, text: next.text ?? text, cc: s.cc, autoCc: s.cc, bcc: restored.current.bcc, attachments: uploads.attachments }) });
+    saver.update({ ...(s.mode === "note" ? {} : rich(next.text ?? text)), ...replyDraftArgs({ kind: s.mode === "note" ? "note" : "reply", threadId, text: next.text ?? text, cc: s.cc, autoCc: s.cc, bcc: restored.bcc, attachments: uploads.attachments }) });
   };
   const setMode = (m: ReplyMode) => {
     // A note and a reply are different drafts: the one being left goes (its text moves to the new one).
@@ -138,8 +137,10 @@ export function QuickReply({
       if (gone) void deleteDraft({ id: gone }).catch(() => {});
       saver.sent();
     }
+    const copies = m === "all" ? [...new Set([...restored.cc, ...others])] : restored.cc;
+    setRestored({ ...restored, cc: copies });
     setModeState(m);
-    if (text.trim()) save({ mode: m });
+    if (text.trim()) save({ mode: m, cc: copies });
     input.current?.focus();
   };
   const onChange = (v: string) => {
@@ -166,7 +167,7 @@ export function QuickReply({
   const clearBar = () => {
     dirty.current = false;
     setOriginal(null);
-    restored.current = { cc: [], bcc: [] };
+    setRestored({ cc: [], bcc: [] });
     setText("");
     uploads.clear();
     input.current?.blur();
@@ -179,8 +180,8 @@ export function QuickReply({
     if (later && !schedulable.ok && sendAt! > Date.now() + LINK_SEND_AHEAD_MS) return notify(t("compose.scheduleBlocked"));
     const files = mode === "note" ? [] : uploads.attachments;
     const sentCc = cc;
-    // A Bcc the draft had (written in the full composer or on the web) goes too: the bar does not show it, never drops it.
-    const sentBcc = restored.current.bcc;
+    // Include the blind copies shown in the bar.
+    const sentBcc = restored.bcc;
     const quoted = quotedMessage(messages);
     const header = quoted ? quoteHeader(quoted, locale, clock24) : undefined;
     const requestId = newRequestId();
@@ -251,7 +252,7 @@ export function QuickReply({
         dirty.current = true;
         setText("");
         setModeState("reply");
-        saver.update(replyDraftArgs({ kind: "reply", threadId, text: "", cc: [], autoCc: [], bcc: restored.current.bcc, attachments: uploads.attachments }));
+        saver.update(replyDraftArgs({ kind: "reply", threadId, text: "", cc: [], autoCc: [], bcc: restored.bcc, attachments: uploads.attachments }));
         return;
       }
     } else
@@ -272,7 +273,7 @@ export function QuickReply({
 
   const expand = () => {
     void saver.flush();
-    const restore = keepUndoneCompose({ ...(mode === "note" ? {} : rich(text)), mailbox: thread.mailbox, threadId, text, cc, bcc: restored.current.bcc, to: [], subject: thread.subject, attachments: uploads.attachments });
+    const restore = keepUndoneCompose({ ...(mode === "note" ? {} : rich(text)), mailbox: thread.mailbox, threadId, text, cc, bcc: restored.bcc, to: [], subject: thread.subject, attachments: uploads.attachments });
     router.push({ pathname: "/compose", params: { threadId, mode, restore } });
     onExpand();
   };
@@ -297,7 +298,7 @@ export function QuickReply({
   };
   const modes: Array<{ m: ReplyMode; label: string }> = [
     { m: "reply", label: t("compose.reply") },
-    ...(others.length ? [{ m: "all" as const, label: t("compose.replyAll") }] : []),
+    ...(others.length || cc.length ? [{ m: "all" as const, label: t("compose.replyAll") }] : []),
     // A restored note shows its mode even where a new one cannot be added (switching to Responder is explicit).
     ...(notes || mode === "note" ? [{ m: "note" as const, label: t("compose.note") }] : []),
   ];
@@ -337,6 +338,8 @@ export function QuickReply({
             onChange(text.trimEnd() + (text.trim() ? " " : "") + `@[${name}] `);
             input.current?.focus();
           } }))} /> : null}
+        {cc.length ? <ThemedText numberOfLines={2} variant="footnote" tone="secondary">{t("compose.cc")} · {cc.join(", ")}</ThemedText> : null}
+        {mode !== "note" && restored.bcc.length ? <ThemedText numberOfLines={2} variant="footnote" tone="secondary">{t("compose.bcc")} · {restored.bcc.join(", ")}</ThemedText> : null}
         {mode !== "note" && original?.html && !original.markdown && original.text === text ? <ThemedText variant="footnote" tone="secondary">{t("compose.foreign")}</ThemedText> : null}
         {suggestions?.length ? <MenuButton label={t("compose.savedReplies")} icon={Icons.note} items={suggestions.map((r) => ({ key: r._id, label: r.title, onPress: () => insert(r.text) }))} /> : null}
         {mode !== "note" ? <UploadStrip items={uploads.items} onRetry={uploads.retry} onRemove={removeFile} /> : null}
