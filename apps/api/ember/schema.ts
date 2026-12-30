@@ -2,6 +2,12 @@ import { defineSchema, defineTable, v } from "@freecorps/ember-server";
 
 export default defineSchema({
   tables: {
+    // A private shortcut, per member. The mailbox permission is rechecked when listing.
+    bookmarks: defineTable({
+      userId: v.string(), threadId: v.string(), mailbox: v.string(), subject: v.string(),
+      kind: v.union(v.literal("starred"), v.literal("pinned")), at: v.number(),
+    }).index("by_thread_user", ["threadId", "userId"]).index("by_user_kind", ["userId", "kind", "at"]),
+
     /** API keys (Resend-style): only the SHA-256 of the token is stored; `prefix` is shown in lists. */
     apiKeys: defineTable({
       name: v.string(),

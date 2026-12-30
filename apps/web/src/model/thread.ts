@@ -137,6 +137,7 @@ export function useThread(threadId: string) {
     error: s.error ?? null,
     source: (s.source ?? "server") as Source,
     thread,
+    marks: s.value?.marks ?? [],
     items,
     attachmentUrls: urls ?? {},
     online,

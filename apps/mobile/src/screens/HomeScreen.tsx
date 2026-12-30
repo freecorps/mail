@@ -19,7 +19,7 @@ import { type, useColors, useTagColors } from "../theme";
 const MAILBOX_ICONS: Record<string, IconSpec> = { support: Icons.support, privacy: Icons.privacy };
 const mailboxIcon = (b: Mailbox) => (b.personal ? Icons.account : (MAILBOX_ICONS[b.name] ?? Icons.mailbox));
 
-const folderIcons = { drafts: Icons.compose, scheduled: Icons.scheduled, unassigned: Icons.unassign, sent: Icons.sent, spam: Icons.spam };
+const folderIcons = { starred: Icons.starred, pinned: Icons.pinned, drafts: Icons.compose, scheduled: Icons.scheduled, unassigned: Icons.unassign, sent: Icons.sent, spam: Icons.spam };
 const VIEW_ICONS: Record<InboxView, IconSpec> = { all: Icons.viewAll, assigned: Icons.viewAssigned, unread: Icons.viewUnread, waiting: Icons.viewWaiting, snoozed: Icons.snooze };
 
 /**

@@ -170,6 +170,7 @@ export interface SearchHit {
 }
 
 export interface ThreadDetail {
+  marks?: import("@freecorps/mail-core").Mark[];
   thread: Thread;
   messages: Message[];
 }
@@ -346,6 +347,7 @@ export const api = {
     contacts: q<"query", Record<string, never>, ContactData>("inbox:contacts"),
     recent: q<"query", { threads?: number }, { threads: Thread[]; messages: Message[] }>("inbox:recent"),
     members: q<"query", { mailbox: string }, Member[]>("inbox:members"),
+    setMark: q<"mutation", import("@freecorps/mail-core").MarkArgs, null>("inbox:setMark"),
     original: q<"query", { threadId: string; messageId: string }, string | null>("inbox:original"),
     attachments: q<"query", { threadId: string }, Record<string, string | null>>("inbox:attachments"),
     reply: q<

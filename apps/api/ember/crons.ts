@@ -17,6 +17,8 @@ crons.daily("ephemeral-inboxes", { hour: 4, minute: 30 }, internal.ephemeral.swe
 crons.daily("drafts", { hour: 4, minute: 45 }, internal.inbox.pruneDrafts);
 // Send ids (`requestId`) are remembered 7 days (ember/inbox.ts).
 crons.daily("send-requests", { hour: 5, minute: 0 }, internal.inbox.pruneSendRequests);
+// Stars and pins of conversations the retention purge deleted (ember/inbox.ts).
+crons.daily("bookmarks", { hour: 5, minute: 5 }, internal.inbox.pruneBookmarks);
 // Push devices that stopped registering for 60 days are removed (ember/inbox.ts, the push component's pruneStale).
 crons.daily("push-devices", { hour: 5, minute: 15 }, internal.inbox.prunePushDevices);
 
