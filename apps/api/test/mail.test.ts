@@ -2136,6 +2136,14 @@ describe("mail app", () => {
     expect(left.sender?.ham ?? 0).toBe(0);
   });
 
+  it("a long conversation of heavy sends without a delivery marker still opens", async () => {
+    await stateSetup();
+    const threadId = await threadIn("ea", "respostas pesadas");
+    const bodyHtml = `<p>${"resposta ".repeat(21_000)}</p>`;
+    for (let i = 0; i < 45; i++) await mu("inbox:reply", { threadId, text: `r${i}`, bodyHtml }, "eva");
+    expect((await q("inbox:thread", { threadId }, "eva")).messages).toHaveLength(46);
+  }, 60_000);
+
   it("a delivery event writes the thread's marker, and deleting the conversation removes it", async () => {
     await stateSetup();
     const threadId = await threadIn("ea", "marcador de entrega");
