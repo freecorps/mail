@@ -275,7 +275,9 @@ export function Composer({
       return;
     }
     // A note carries no files: the reply's leftover ones do not make an empty note box worth a draft.
-    const empty = body.empty && (mode === "note" || (!ready.length && !copies.length && !bcc.length));
+    // Nor does the Cc that reply all fills in: only copies the member chose do.
+    const chosen = copies.length > 0 && !(all && copies.length === others.length);
+    const empty = body.empty && (mode === "note" || (!ready.length && !chosen && !bcc.length));
     if (kind.current !== mode) {
       // Switching between reply and note moves the draft to the other kind.
       kind.current = mode;
