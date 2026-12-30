@@ -1,6 +1,7 @@
 # Publishes @freecorps/mail-sdk to npm with provenance. Push a tag `sdk-v<version>` matching packages/sdk/package.json
-# (or run it by hand: a dry run unless `publish` is checked). Needs the NPM_TOKEN secret (an npm granular token with
-# read and write on the @freecorps scope) until npm trusted publishing is set up for this workflow.
+# (or run it by hand: a dry run unless `publish` is checked). No token: npm trusts this workflow (trusted publishing,
+# `npm trust list @freecorps/mail-sdk`) and authenticates it with the job's OIDC token. Keep this file's name: the
+# trust is tied to it.
 name: sdk-release
 
 on:
@@ -56,8 +57,6 @@ jobs:
           npm pack --dry-run
       - name: Publish
         working-directory: packages/sdk
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.publish }}" = "true" ]; then
             npm publish --provenance --access public
