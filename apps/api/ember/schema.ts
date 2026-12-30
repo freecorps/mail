@@ -94,6 +94,8 @@ export default defineSchema({
       .index("by_expiry", ["expiresAt"]),
     /** What an ephemeral inbox received, in order (at most MAX_MESSAGES): what a wait checks, without reading the messages. */
     ephemeralMessages: defineTable({ inbox: v.id("ephemeralInboxes"), message: v.string(), threadId: v.string(), at: v.number(), from: v.string(), subject: v.string(), spam: v.boolean() }).index("by_inbox", ["inbox"]),
+    /** The messages `admitted` counts, by the hash of their Message-ID: one sent again is counted once. */
+    ephemeralAdmitted: defineTable({ inbox: v.id("ephemeralInboxes"), key: v.string(), bytes: v.number() }).index("by_key", ["inbox", "key"]),
 
     /**
      * A member's signature (ember/composer.ts): for one mailbox, or with no `mailbox` the default for all of theirs.

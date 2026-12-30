@@ -6,8 +6,9 @@
 // personal mailboxes hide it: no inbox, no push, no badge, no webhook, no other key.
 //
 // The end: `expire` runs at `expiresAt` (scheduled when the inbox is made; a daily cron covers a job that failed). An
-// inbox closed sooner only has its `expiresAt` moved, in a transaction of its own, so access ends whatever becomes of the
-// deletion that follows. Mail that comes later is refused by the address's shape (`admit`), not taken by the catch-all.
+// inbox closed sooner has its `expiresAt` moved and its address removed, in a transaction of its own, so access ends
+// whatever becomes of the deletion that follows. Mail that comes later is refused by the address's shape (`admit`), not
+// taken by the catch-all.
 import { MINUTE, RateLimiter } from "@freecorps/ember-rate-limit";
 import { v } from "@freecorps/ember-server";
 import { components, internalMutation, internalQuery, type DatabaseReader, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -137,14 +138,20 @@ export const allowCall = internalMutation({
 
 /**
  * Before a message of `bytes` to an ephemeral address is stored (ember/spam.ts): whether it is taken, and if so it is
- * counted. Not when the inbox is gone, expired or full.
+ * counted. Not when the inbox is gone, expired or full. `key`: the hash of its Message-ID. Sent again, because it was
+ * not stored or by mistake, it is not counted again: `admitted` must not run ahead of what is stored (MAX_UNCHECKED).
  */
 export const admit = internalMutation({
-  args: { mailbox: v.string(), bytes: v.number() },
+  args: { mailbox: v.string(), bytes: v.number(), key: v.optional(v.string()) },
   handler: (ctx, a): boolean => {
     const box = byMailbox(ctx.db, a.mailbox);
-    if (!box || box.expiresAt <= ctx.now || Math.max(box.admitted, box.received) >= MAX_MESSAGES || box.bytes + a.bytes > MAX_STORED_BYTES) return false;
-    ctx.db.patch(box._id, { admitted: box.admitted + 1, bytes: box.bytes + a.bytes });
+    if (!box || box.expiresAt <= ctx.now) return false;
+    const before = a.key === undefined ? null : ctx.db.query("ephemeralAdmitted").withIndex("by_key", (q) => q.eq("inbox", box._id).eq("key", a.key!)).first();
+    const more = Math.max(0, a.bytes - (before?.bytes ?? 0));
+    if ((!before && Math.max(box.admitted, box.received) >= MAX_MESSAGES) || box.bytes + more > MAX_STORED_BYTES) return false;
+    ctx.db.patch(box._id, { admitted: box.admitted + (before ? 0 : 1), bytes: box.bytes + more });
+    if (before) ctx.db.patch(before._id, { bytes: before.bytes + more });
+    else if (a.key !== undefined) ctx.db.insert("ephemeralAdmitted", { inbox: box._id, key: a.key, bytes: a.bytes });
     return true;
   },
 });
@@ -177,6 +184,7 @@ const STEP_THREADS = 50;
 function purge(ctx: MutationCtx, box: Inbox) {
   ctx.runMutation(email.removeMailbox, { name: box.mailbox });
   for (const m of messagesOf(ctx.db, box)) ctx.db.delete(m._id);
+  for (const m of ctx.db.query("ephemeralAdmitted").withIndex("by_key", (q) => q.eq("inbox", box._id)).collect()) ctx.db.delete(m._id);
   const { page, isDone } = ctx.runQuery(email.threads, { mailbox: box.mailbox, paginationOpts: { numItems: STEP_THREADS, cursor: null } });
   let done = 0;
   for (const t of page) {
@@ -195,8 +203,9 @@ function purge(ctx: MutationCtx, box: Inbox) {
   else ctx.scheduler.runAfter(0, internal.ephemeral.expire, { id: box._id });
 }
 
-/** Ends access now; the deletion follows in a transaction of its own. */
+/** Ends access now, and the address with it: nothing more comes in. The deletion follows in a transaction of its own. */
 function close(ctx: MutationCtx, box: Inbox) {
+  ctx.runMutation(email.removeMailbox, { name: box.mailbox });
   if (box.expiresAt > ctx.now) ctx.db.patch(box._id, { expiresAt: ctx.now });
   ctx.scheduler.runAfter(0, internal.ephemeral.expire, { id: box._id });
 }
@@ -218,7 +227,7 @@ export const sweep = internalMutation({
   args: {},
   handler: (ctx): number => {
     const due = ctx.db.query("ephemeralInboxes").withIndex("by_expiry", (q) => q.lte("expiresAt", ctx.now)).collect();
-    for (const b of due) ctx.scheduler.runAfter(0, internal.ephemeral.expire, { id: b._id });
+    for (const b of due) close(ctx, b);
     return due.length;
   },
 });
