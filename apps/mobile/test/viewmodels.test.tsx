@@ -3,11 +3,11 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { EmberProvider, useMutation, useQuerySnapshot } from "@freecorps/ember-react-native";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../src/api";
 import { createMailClient } from "../src/client";
 import { useLive } from "../src/live";
-import { useMembers, useThread } from "../src/model/thread";
+import { useLeaveWithSchedule, useMembers, useThread } from "../src/model/thread";
 import { useMailboxes, useThreadList, useViewCounts, type ThreadFilter } from "../src/model/threads";
 import { mailServer, tempDir } from "./mailServer";
 
@@ -93,11 +93,41 @@ describe("view models", () => {
   it("a conversation canceled by a colleague while open is gone, though the device still has a copy", async () => {
     const { srv, wrapper, client, b } = setup();
     const { threadId, emailId } = (await client.mutation(api.inbox.compose, { mailbox: "support", to: ["ana@user.test"], subject: "Depois", text: "Oi", sendAt: Date.now() + 3_600_000 })) as { threadId: string; emailId: string };
-    const { result } = renderHook(() => useThread(threadId), { wrapper });
-    await waitFor(() => expect(result.current.activity?.length).toBe(1));
+    const leave = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ active }) => {
+        const vm = useThread(threadId);
+        return { vm, out: useLeaveWithSchedule(vm, active, leave) };
+      },
+      { wrapper, initialProps: { active: true } },
+    );
+    await waitFor(() => expect(result.current.vm.activity?.length).toBe(1));
+    // The composer is over it.
+    rerender({ active: false });
     srv.engine.runMutation("inbox:cancelScheduled", { emailId }, { identity: { subject: "agent-2" } });
     await act(() => client.mutation(api.inbox.markRead, { threadId: b.threadId }));
-    await waitFor(() => expect(result.current).toMatchObject({ gone: true, thread: null }));
+    await waitFor(() => expect(result.current.vm).toMatchObject({ gone: true, thread: null }));
+    expect(leave).not.toHaveBeenCalled();
+    rerender({ active: true });
+    act(() => result.current.out());
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it("deleting a conversation leaves its screen once", async () => {
+    const { wrapper, client } = setup();
+    const { threadId } = (await client.mutation(api.inbox.compose, { mailbox: "support", to: ["ana@user.test"], subject: "Depois", text: "Oi", sendAt: Date.now() + 3_600_000 })) as { threadId: string };
+    const leave = vi.fn();
+    const { result } = renderHook(() => {
+      const vm = useThread(threadId);
+      return { vm, out: useLeaveWithSchedule(vm, true, leave) };
+    }, { wrapper });
+    await waitFor(() => expect(result.current.vm.items.length).toBe(1));
+    act(() => {
+      result.current.out();
+      result.current.vm.remove();
+    });
+    await waitFor(() => expect(result.current.vm.thread).toBeNull());
+    expect(leave).toHaveBeenCalledTimes(1);
   });
 
   it("thread list: filters, load more, server search", async () => {

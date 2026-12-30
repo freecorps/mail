@@ -18,12 +18,13 @@ export function replaceFailure(e: unknown): "gone" | "dropped" | "failed" {
  * Sends it, unless the connection dropped since the tap: queued, it could reach the server after the original went out
  * with the old text, and nobody would be told. Offline the composer comes back instead (`offline`).
  */
-export async function sendReplacement(o: { connected(): boolean; send(): Promise<unknown>; offline(): void; gone(): void; failed(): void }): Promise<void> {
+export async function sendReplacement(o: { connected(): boolean; send(): Promise<unknown>; offline(): void; gone(): void; failed(e: unknown): void }): Promise<void> {
   if (!o.connected()) return o.offline();
   try {
     await o.send();
   } catch (e) {
     const why = replaceFailure(e);
-    if (why !== "dropped") o[why]();
+    if (why === "gone") o.gone();
+    else if (why === "failed") o.failed(e);
   }
 }

@@ -29,7 +29,7 @@ import { hasRemoteImages } from "../lib/emailHtml";
 import { contactOf, displaySubject } from "../lib/format";
 import { haptics } from "../lib/haptics";
 import { replyAllCc } from "../model/forward";
-import { useMembers, useThread, type MessageItem } from "../model/thread";
+import { useLeaveWithSchedule, useMembers, useThread, type MessageItem } from "../model/thread";
 import type { Message, Thread } from "../api";
 import { useThreadNeighbors } from "../model/thread-order";
 import type { OrderEntry } from "../model/thread-view";
@@ -113,17 +113,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
   const vm = useThread(threadId, { markOnOpen: focused && !preview, peek: preview });
   const thread = vm.thread;
   useReadingThread(focused && !preview && thread ? threadId : null);
-  // A conversation made only of a scheduled message goes away with it (canceled, or edited: the new version starts
-  // another one): so does its screen, once nothing (the composer) is over it.
-  const onlyScheduled = useRef(false);
-  if (thread) onlyScheduled.current = vm.items.length > 0 && vm.items.every((i) => i.message.scheduledFor !== undefined);
-  const vanished = !thread && vm.status !== "loading" && onlyScheduled.current;
-  const left = useRef(false);
-  useEffect(() => {
-    if (!vanished || !focused || preview || left.current) return;
-    left.current = true;
-    host.leave();
-  }, [vanished, focused, preview, host]);
+  const leaveForGood = useLeaveWithSchedule(vm, focused && !preview, host.leave);
   const { locale, clock24 } = useI18n();
   const zone = deviceTimeZone();
   // Tags, the timeline, scheduled sends and who else is here: none of it in a peek.
@@ -265,7 +255,7 @@ function ThreadView({ threadId, fromList, host }: { threadId: string; fromList: 
         text: t("thread.delete"),
         style: "destructive",
         onPress: () => {
-          host.leave();
+          leaveForGood();
           vm.remove();
         },
       },

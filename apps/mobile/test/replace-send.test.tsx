@@ -40,7 +40,7 @@ vi.mock("expo-router", () => {
 vi.mock("../src/api", () => ({ api: { inbox: new Proxy({}, { get: (_, name) => name }) } }));
 const thread = { thread: { _id: "t1", mailbox: "support", subject: "Oi", contact: "ana@user.test" }, messages: [] };
 vi.mock("@freecorps/ember-react-native", () => ({
-  useConnectionState: () => ({ connected: true }),
+  useConnectionState: () => ({ connected: at.connected }),
   useQuerySnapshot: (name: string, args: unknown) => {
     const values: Record<string, unknown> = { mailboxes: [{ name: "support", address: "support@acme.test" }], drafts: at.drafts, me: { member: true, userId: "bia", name: "Bia" }, thread };
     const value = args === "skip" ? undefined : values[name];
@@ -227,6 +227,28 @@ describe("Enviar on an edited scheduled message", () => {
     expect(at.reply.mock.lastCall![0]).not.toHaveProperty("draftId");
     expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.sendFailed");
     expect(back()).toMatchObject({ apart: true, text: "Corrigido" });
+  });
+
+  it("with no draft behind it, nothing is queued offline: the composer stays open", async () => {
+    at.drafts = [{ _id: "d0", kind: "reply", text: "Outro rascunho", to: [], cc: [], bcc: [], attachments: [] }];
+    at.connected = false;
+    open(edited({ replaceEmailId: undefined, apart: true, threadId: "t1", to: [] }));
+    await tapSend();
+    expect(at.run).toBeUndefined();
+    expect(at.reply).not.toHaveBeenCalled();
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "common.offline");
+  });
+
+  it.each([true, false])("the conversation was deleted (replacing: %s): the text comes back as a new message to the contact", async (replacing) => {
+    open(edited({ ...(replacing ? {} : { replaceEmailId: undefined }), threadId: "t1", to: [], attachments: [] }));
+    at.reply.mockRejectedValueOnce(refusal("thread not found", "Error"));
+    await tapSend();
+    await delayEnds();
+    expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.threadGone");
+    const c = back()!;
+    expect(c).toMatchObject({ apart: true, mailbox: "support", to: ["ana@user.test"], text: "Corrigido" });
+    expect(c).not.toHaveProperty("threadId");
+    expect(c).not.toHaveProperty("replaceEmailId");
   });
 
   it("a reply whose original is gone is saved as the thread's draft when it has none, once that is known", async () => {

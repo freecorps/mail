@@ -391,7 +391,8 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
     const bcc = bccNow;
     const text = bodyHtml ? body : body.trim();
     const files = uploads.attachments;
-    if (replaces && !connected) return notSent(t("compose.replaceOffline"));
+    // With no draft behind it, it would wait in the queue with the composer closed: refused later, the text is lost.
+    if (!drafted && !connected) return notSent(t(replaces ? "compose.replaceOffline" : "common.offline"));
     if (later || (replaces && !canUndoReplace({ originalAt: init.replaceAt, now: Date.now(), delayMs: undoDelay * 1000 }))) return schedule(sendAt ?? 0, { to, cc, bcc, text, files });
     // The pending save goes first (an undone send gets the text back from the draft); then no more saves.
     void saver.flush();
@@ -427,11 +428,22 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
       });
     const open = (params: Record<string, string>, gone = false) => router.push({ pathname: "/compose", params: drafted ? params : { ...params, restore: restored(gone) } });
     const reopen = (params: Record<string, string>) => () => open(params);
+    // Its conversation was deleted, and the draft with it: the text goes on as a new message to the same people.
+    const orphan = (e: unknown) => {
+      if (kind === "compose" || !/thread not found/i.test(e instanceof Error ? e.message : String(e ?? ""))) return false;
+      notSent(t("compose.threadGone"));
+      const restore = keepUndoneCompose({
+        ...rich, apart: true, signature: withSignature, mailbox: from ?? "",
+        to: isReply ? (thread ? [thread.contact] : []) : to, cc, bcc, subject: subject.trim(), text, attachments: ownFiles(files),
+      });
+      router.push({ pathname: "/compose", params: { ...(from ? { mailbox: from } : {}), restore } });
+      return true;
+    };
     // The new version of a scheduled message: whatever stops it after the sheet closed, the text comes back.
     const deliver = (run: () => Promise<unknown>, params: Record<string, string>) => {
       // An ordinary message keeps its draft; one kept apart from the thread's draft has nothing but this.
       if (!replaces) return void run().catch((e) => {
-        if (drafted || replaceFailure(e) === "dropped") return;
+        if (orphan(e) || drafted || replaceFailure(e) === "dropped") return;
         notSent(t("compose.sendFailed"));
         open(params);
       });
@@ -440,7 +452,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
         send: run,
         offline: () => (notSent(t("compose.replaceOffline")), open(params)),
         gone: () => (notSent(goneNotice(files)), open(params, true)),
-        failed: () => (notSent(t("compose.sendFailed")), open(params)),
+        failed: (e) => orphan(e) || (notSent(t("compose.sendFailed")), open(params)),
       });
     };
     if (note && init.threadId) {

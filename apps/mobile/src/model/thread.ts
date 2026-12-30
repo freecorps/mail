@@ -88,10 +88,10 @@ export function useThread(threadId: string, { markOnOpen = true, peek = false }:
   const noteM = useMutation(api.inbox.note);
   const deleteM = useMutation(api.inbox.deleteThread);
 
-  // The device's copy goes on answering for a conversation the server no longer has (deleted by a colleague, or its only
-  // message, a scheduled one, canceled or edited): the timeline, which has no copy here, tells.
+  // The device's copy goes on answering for a conversation the server no longer gives (deleted by a colleague, its only
+  // message, a scheduled one, canceled or edited, or no more access to the mailbox): the timeline, which has no copy here, tells.
   const timeline = useQuerySnapshot(api.inbox.activity, peek || isOptimisticId(threadId) ? "skip" : { threadId });
-  const gone = (s.status === "success" && s.value === null) || /thread not found/i.test(timeline.error?.message ?? "");
+  const gone = (s.status === "success" && s.value === null) || /thread not found|no access to mailbox/i.test(timeline.error?.message ?? "");
   const thread: Thread | null = gone ? null : (s.value?.thread ?? null);
   const urls = urlsSnap.value;
   const items = useMemo(() => messageItems(s.value?.messages ?? [], urls), [s.value, urls]);
@@ -150,6 +150,27 @@ export function useThread(threadId: string, { markOnOpen = true, peek = false }:
     reply,
     note,
   };
+}
+
+/**
+ * A conversation made only of a scheduled message goes away with it (canceled, or edited: the new version starts
+ * another one), and so does its screen, once nothing (the composer) is over it (`active`). Returns the way out for
+ * whoever deletes the conversation: the screen is left once.
+ */
+export function useLeaveWithSchedule(vm: Pick<ReturnType<typeof useThread>, "status" | "thread" | "items">, active: boolean, leave: () => void): () => void {
+  const only = useRef(false);
+  if (vm.thread) only.current = vm.items.length > 0 && vm.items.every((i) => i.message.scheduledFor !== undefined);
+  const left = useRef(false);
+  const once = useCallback(() => {
+    if (left.current) return;
+    left.current = true;
+    leave();
+  }, [leave]);
+  const vanished = !vm.thread && vm.status !== "loading" && only.current;
+  useEffect(() => {
+    if (vanished && active) once();
+  }, [vanished, active, once]);
+  return once;
 }
 
 export function useMembers(mailbox: string | null) {
