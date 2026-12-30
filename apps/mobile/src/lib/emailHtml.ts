@@ -28,6 +28,8 @@ export function buildEmailDocument(html: string, o: EmailDocumentOptions = {}): 
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
 <meta name="color-scheme" content="light">
 <style>
+html,body{height:auto!important;min-height:0!important;max-height:none!important}
+body{display:flow-root!important;position:relative!important}
 html,body{margin:0;padding:0;background:${paper.background};color:${paper.text};-webkit-text-size-adjust:100%;word-wrap:break-word;overflow-wrap:anywhere}
 body{font:-apple-system-body;font-family:-apple-system,system-ui,Roboto,"Helvetica Neue",sans-serif;font-size:${size}px;line-height:1.45;padding:0 16px 12px}
 img{max-width:100%!important;height:auto!important}
@@ -39,29 +41,43 @@ a{color:${paper.link}}
 }
 
 /**
- * Native user script: fits the message to the width, then reports the content height (and again after images load)
+ * Native user script: fits the message to the width, then reports the content height (and again whenever it changes)
  * to size the WebView. The WebView doesn't scroll, so a fixed-width newsletter (`<table width="600">`, which CSS
  * `max-width` cannot shrink: the cell around it grows with it) is zoomed out to the viewport instead of being cut.
- * The height is the document's, not the body box's: that one leaves out floats (`<table align="left">`) and positioned
- * blocks. A resize that only follows the height just reported is not measured again: mail sized in `vh` would grow
- * without end.
+ *
+ * The WebView follows the height reported, so nothing measured may depend on the WebView's own height, or it would grow
+ * without end or stop short: units of the viewport's height become pixels (of a screen 640 high), `height: 100%` has
+ * nothing to refer to (the document's CSS), and the height is the body's, which holds floats and grows with what sticks
+ * out of it. (`documentElement.scrollHeight` is never less than the viewport: it could not shrink.)
  */
 export const HEIGHT_PROBE = `(function(){
+  var b = document.body; if (!b) return;
+  function px(css){
+    return css.replace(/:[^:;{}]*(?=[;}]|$)/g, function(value){
+      return value.replace(/(-?\\d*\\.?\\d+)(?:[sld]?v|cq)(h|b|min|max)\\b/gi, function(_, n, unit){
+        var u = unit.toLowerCase(), w = window.innerWidth;
+        return n * (u === 'min' ? Math.min(w, 640) : u === 'max' ? Math.max(w, 640) : 640) / 100 + 'px';
+      });
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('style'), function(s){ var css = px(s.textContent); if (css !== s.textContent) s.textContent = css; });
+  Array.prototype.forEach.call(document.querySelectorAll('[style]'), function(e){ var css = e.getAttribute('style'), to = px(css); if (to !== css) e.style.cssText = to; });
   function fit(){
-    var b = document.body, d = document.documentElement; if (!b) return;
+    var d = document.documentElement;
     b.style.zoom = '';
     var vw = d.clientWidth, w = d.scrollWidth;
     if (vw > 0 && w > vw + 1) b.style.zoom = String(Math.max(0.3, vw / w));
   }
-  var vw = 0, vh = 0;
-  function post(){ try { vw = window.innerWidth; vh = window.innerHeight; fit(); window.ReactNativeWebView.postMessage(String(Math.ceil(document.documentElement.scrollHeight))); } catch (e) {} }
+  function height(){
+    var r = b.getBoundingClientRect(), scale = b.offsetWidth ? r.width / b.offsetWidth : 1;
+    var margin = parseFloat(getComputedStyle(b).marginBottom) || 0;
+    return Math.ceil(r.top + window.scrollY + (b.scrollHeight + b.offsetHeight - b.clientHeight + margin) * scale);
+  }
+  function post(){ try { fit(); window.ReactNativeWebView.postMessage(String(height())); } catch (e) {} }
   post();
   window.addEventListener('load', post);
   Array.prototype.forEach.call(document.images, function(i){ i.addEventListener('load', post); i.addEventListener('error', post); });
-  if (window.ResizeObserver) new ResizeObserver(function(){
-    if (window.innerWidth === vw && window.innerHeight !== vh) { vh = window.innerHeight; return; }
-    post();
-  }).observe(document.body);
+  if (window.ResizeObserver) new ResizeObserver(post).observe(b);
 })(); true;`;
 
 /** Only one plain address. Never prefill blind recipients, headers or the message from untrusted mail. */
