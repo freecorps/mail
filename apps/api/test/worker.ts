@@ -36,6 +36,27 @@ export default createEmberWorker({
         args: {},
         handler: (ctx: any) => ctx.db.query("spamTokens").withIndex("by_token", (q: any) => q.eq("token", "relabelonly")).first(),
       }),
+      // Test-only: spam → ham → never trained, before the job runs; and what that word and its queue ended with.
+      relabelToNull: mutationGeneric({
+        args: {},
+        handler: (ctx: any) => {
+          const message = { _id: "test-forget", direction: "inbound", fromEmail: "forget@example.test", text: "forgetonly" };
+          for (const as of ["spam", "ham", null] as const) train(ctx, [message], as);
+          return ctx.db.query("trainingQueue").withIndex("by_message", (q: any) => q.eq("messageId", message._id)).collect().length;
+        },
+      }),
+      forgotten: queryGeneric({
+        args: {},
+        handler: (ctx: any) => ({
+          pending: ctx.db.query("trainingQueue").withIndex("by_message", (q: any) => q.eq("messageId", "test-forget")).collect().length,
+          word: ctx.db.query("spamTokens").withIndex("by_token", (q: any) => q.eq("token", "forgetonly")).first(),
+          sender: ctx.db.query("spamReputation").withIndex("by_key", (q: any) => q.eq("key", "forget@example.test")).first(),
+        }),
+      }),
+      deliveryMarkers: queryGeneric({
+        args: { threadId: v.string() },
+        handler: (ctx: any, a: { threadId: string }) => ctx.db.query("deliveryMarkers").withIndex("by_thread", (q: any) => q.eq("threadId", a.threadId)).collect().flatMap((r: any) => r.markers),
+      }),
       seedDomain: mutationGeneric({
         args: { name: v.string() },
         handler: (ctx: any, { name }: { name: string }) =>
@@ -88,6 +109,14 @@ export default createEmberWorker({
         handler: (ctx: any, { userId, at }: { userId: string; at: number }) => {
           for (const d of ctx.db.query("drafts").withIndex("by_user", (q: any) => q.eq("userId", userId)).collect()) ctx.db.patch(d._id, { updatedAt: at });
           return null;
+        },
+      }),
+      // Test-only: a conversation deleted by the component alone, as its retention purge does, then the daily prune.
+      purgeThread: mutationGeneric({
+        args: { threadId: v.string() },
+        handler: (ctx: any, a: { threadId: string }) => {
+          ctx.runMutation(anyComponents.email.lib.deleteThread, a);
+          return ctx.runMutation("inbox:pruneBookmarks", {});
         },
       }),
       pruneDrafts: mutationGeneric({ args: {}, handler: (ctx: any) => ctx.runMutation("inbox:pruneDrafts", {}) }),
