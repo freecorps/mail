@@ -143,8 +143,14 @@ await mail.apiKeys.create({ name: "app", permission: "sending_access", project: 
 await mail.inbox.mailboxes();                                 // counts: threads, unread (without snoozed ones), snoozed
 await mail.inbox.threads({ mailbox: "support", status: "open" });  // snoozed threads are left out
 await mail.inbox.threads({ mailbox: "support", snoozed: true });   // only the snoozed ones, soonest to wake first
+await mail.inbox.threads({ mailbox: "support", assignee: null, unread: true, tag: "order" });  // nobody's, unread, tagged
+await mail.inbox.thread(id);                                  // the conversation and its messages (`InboxMessage`)
+await mail.inbox.deleteThread(id);                            // for good, with its drafts and files (full_access key)
 await mail.inbox.sent({ mailbox: "support" });                // what it sent, newest first; `next` goes on as `before`
 ```
+
+Except for the waits, which have their own options, every call takes `{ signal, timeoutMs }` as its last argument:
+`mail.inbox.thread(id, { timeoutMs: 5_000 })`.
 
 A key is scoped to a project (its emails, suppressions and templates) and optionally to one sending domain.
 
