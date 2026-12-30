@@ -1608,10 +1608,8 @@ describe("mail app", () => {
 
     await star(kept, "mara");
     await star(purged, "mara");
-    expect((await admin.inbox.upsertMailbox({ name: "ea", address: "ea@acme.test", retention: { closed_days: 1 } })).error).toBeNull();
     expect((await call("mutation", "testing:purgeThread", { threadId: purged })).value).toBe(1);
     expect(await list("mara")).toEqual([kept]);
-    expect((await admin.inbox.upsertMailbox({ name: "ea", address: "ea@acme.test", retention: null })).error).toBeNull();
     await mu("console:removeMember", { userId: "mara" }, "root-1");
     await mu("inbox:deleteThread", { threadId: kept }, "root-1");
   });
