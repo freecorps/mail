@@ -94,6 +94,7 @@ export const Icons = {
   reply: icon("arrowshape.turn.up.left", "reply"),
   replyAll: icon("arrowshape.turn.up.left.2", "reply_all"),
   trash: icon("trash", "delete"),
+  format: icon("textformat", "text_format"),
   link: icon("link", "link"),
   external: icon("arrow.up.forward.app", "open_in_new"),
   copy: icon("doc.on.doc", "content_copy"),

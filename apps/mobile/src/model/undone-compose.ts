@@ -12,6 +12,7 @@ export interface UndoneCompose {
   bcc?: string[];
   subject: string;
   text: string;
+  bodyHtml?: string;
   attachments: AttachmentArg[];
 }
 

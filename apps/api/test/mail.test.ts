@@ -1353,6 +1353,16 @@ describe("mail app", () => {
     // A plain-text mobile autosave or blur queued before a web edit cannot erase the formatted signature.
     expect((await mu("inbox:setSignature", { mailbox: "cia", text: "Old", plainOnly: true }, "cia")).error.message).toMatch(/formatting/);
     expect((await mu("inbox:deleteSignature", { mailbox: "cia", plainOnly: true }, "cia")).error.message).toMatch(/formatting/);
+    // The mobile Markdown editor: refused over HTML it did not write, accepted over its own.
+    const box = (await q("inbox:mailboxes", {}, "cia")).value.find((b: any) => !b.personal).name as string;
+    const html = "<p><strong>Cia</strong></p>";
+    expect((await mu("inbox:setSignature", { mailbox: "cia", text: "Old", mobileEditor: true }, "cia")).error.message).toMatch(/formatting/);
+    expect((await mu("inbox:deleteSignature", { mailbox: "cia", mobileEditor: true }, "cia")).error.message).toMatch(/formatting/);
+    expect((await mu("inbox:setSignature", { mailbox: box, text: "**Cia**", html, mobileEditor: true }, "cia")).error ?? null).toBeNull();
+    expect((await mu("inbox:setSignature", { mailbox: box, text: "Cia", mobileEditor: true }, "cia")).error ?? null).toBeNull();
+    expect((await q("inbox:signature", { mailbox: box }, "cia")).value).toEqual({ text: "Cia", html: null, from: box });
+    expect((await mu("inbox:setSignature", { mailbox: box, text: "**Cia**", html, mobileEditor: true }, "cia")).error ?? null).toBeNull();
+    expect((await mu("inbox:deleteSignature", { mailbox: box, mobileEditor: true }, "cia")).value).toBe(true);
     expect((await mu("inbox:setSignature", { mailbox: null, text: "Cia · Suporte" }, "cia")).error ?? null).toBeNull();
     const mine = (await q("inbox:signatures", {}, "cia")).value as any[];
     expect(mine.map((s) => [s.mailbox ?? null, s.text]).sort()).toEqual([[null, "Cia · Suporte"], ["cia", "Cia (pessoal)"]]);
