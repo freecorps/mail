@@ -8,10 +8,8 @@ import { screen } from "../ember/spam.ts";
 import { routedAddresses } from "../ember/domains.ts";
 import { findCodes, findLinks, isEphemeralAddress, MAX_ACTIVE, MAX_UNCHECKED, newLocalPart } from "../src/ephemeral.ts";
 
-let caller = 0;
 const http = async (method: string, path: string, token: string, body?: unknown) => {
-  // Each call from an address of its own: the limit of wrong keys per address is not what these tests are about.
-  const r = await SELF.fetch(`http://mail.test${path}`, { method, headers: { authorization: `Bearer ${token}`, "cf-connecting-ip": `client-${++caller}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const r = await SELF.fetch(`http://mail.test${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
   return { status: r.status, body: (await r.json()) as any };
 };
 const ADMIN = "admin-secret";
