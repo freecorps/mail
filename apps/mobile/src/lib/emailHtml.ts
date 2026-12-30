@@ -42,6 +42,9 @@ a{color:${paper.link}}
  * Native user script: fits the message to the width, then reports the content height (and again after images load)
  * to size the WebView. The WebView doesn't scroll, so a fixed-width newsletter (`<table width="600">`, which CSS
  * `max-width` cannot shrink: the cell around it grows with it) is zoomed out to the viewport instead of being cut.
+ * The height is the document's, not the body box's: that one leaves out floats (`<table align="left">`) and positioned
+ * blocks. A resize that only follows the height just reported is not measured again: mail sized in `vh` would grow
+ * without end.
  */
 export const HEIGHT_PROBE = `(function(){
   function fit(){
@@ -50,11 +53,15 @@ export const HEIGHT_PROBE = `(function(){
     var vw = d.clientWidth, w = d.scrollWidth;
     if (vw > 0 && w > vw + 1) b.style.zoom = String(Math.max(0.3, vw / w));
   }
-  function post(){ try { fit(); window.ReactNativeWebView.postMessage(String(Math.ceil(document.body.getBoundingClientRect().height))); } catch (e) {} }
+  var vw = 0, vh = 0;
+  function post(){ try { vw = window.innerWidth; vh = window.innerHeight; fit(); window.ReactNativeWebView.postMessage(String(Math.ceil(document.documentElement.scrollHeight))); } catch (e) {} }
   post();
   window.addEventListener('load', post);
   Array.prototype.forEach.call(document.images, function(i){ i.addEventListener('load', post); i.addEventListener('error', post); });
-  if (window.ResizeObserver) new ResizeObserver(post).observe(document.body);
+  if (window.ResizeObserver) new ResizeObserver(function(){
+    if (window.innerWidth === vw && window.innerHeight !== vh) { vh = window.innerHeight; return; }
+    post();
+  }).observe(document.body);
 })(); true;`;
 
 /** Only one plain address. Never prefill blind recipients, headers or the message from untrusted mail. */
