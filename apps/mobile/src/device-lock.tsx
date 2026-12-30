@@ -1,6 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, AppState, View } from "react-native";
+import { Alert, AppState, Platform, View } from "react-native";
 import { LockScreen } from "./components/native/lock-screen";
 import { useI18n } from "./i18n";
 import { Lock } from "./lock-context";
@@ -41,9 +41,12 @@ function AccountLock({ storageKey, children }: { storageKey: string; children: R
     try {
       const auth = await import("expo-local-authentication");
       if (next && !(await auth.isEnrolledAsync())) return Alert.alert(t("lock.enroll"));
-      // Android 10 and older: the PIN screen is another activity, which pauses the app like a picker does (and "strong"
-      // biometrics with the PIN as the fallback is a combination it refuses).
-      const result = await withPicker(() => auth.authenticateAsync({ promptMessage: t("lock.unlock"), cancelLabel: t("common.cancel") }));
+      // Android 10 (API 29) and older: the PIN screen is another activity, which pauses the app like a picker does, and
+      // "strong" biometrics with the PIN as the fallback is a combination it refuses.
+      const strong = Number(Platform.Version) >= 30 || process.env.EXPO_OS !== "android";
+      const result = await withPicker(() =>
+        auth.authenticateAsync({ promptMessage: t("lock.unlock"), cancelLabel: t("common.cancel"), ...(strong ? { biometricsSecurityLevel: "strong" as const } : {}) }),
+      );
       if (!result.success || at !== state.begin()) return;
       if (next !== undefined) SecureStore.setItem(storageKey, next ? "1" : "0", { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
       if (state.authenticated(at, next)) setView(state.snapshot());
