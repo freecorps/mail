@@ -438,14 +438,52 @@ function withDelivery(ctx: QueryCtx, t: NonNullable<FunctionReturnType<typeof em
 
 export const thread = query({ args: { threadId: v.string() }, handler: (ctx, a) => withDelivery(ctx, threadOf(ctx, a.threadId).t) });
 
+type SearchHit = FunctionReturnType<typeof email.search>[number];
+/** What a search over several mailboxes may read: past half of it, it stops looking for more. */
+const SEARCH_LIMITS = { bytesRead: 64 * 1024 * 1024 };
+
+/**
+ * The best `limit` hits in the mailboxes `sees` allows. The component ranks every mailbox together, so mail the caller
+ * cannot see (personal, ephemeral) could fill the whole answer: when it took any place, each visible mailbox is searched
+ * by itself for what was pushed out.
+ */
+function searchIn(ctx: Pick<QueryCtx, "db" | "runQuery" | "meta">, text: string, limit: number, sees: (mailbox: string) => boolean): SearchHit[] {
+  const top = ctx.runQuery(email.search, { query: text, limit });
+  const out = top.filter((r) => sees(r.mailbox));
+  if (out.length === top.length) return out;
+  const seen = new Set(out.map((r) => r.messageId));
+  const more: SearchHit[][] = [];
+  for (const b of ctx.runQuery(email.mailboxes, {})) {
+    if (!sees(b.name)) continue;
+    if (ctx.meta.getTransactionMetrics().bytesRead.used > SEARCH_LIMITS.bytesRead / 2) break;
+    more.push(ctx.runQuery(email.search, { query: text, mailbox: b.name, limit }).filter((r) => !seen.has(r.messageId)));
+  }
+  // Each list is in its own order of relevance: one from each in turn.
+  for (let i = 0; out.length < limit && more.some((l) => i < l.length); i++) for (const l of more) if (l[i] && out.length < limit) out.push(l[i]!);
+  return out;
+}
+
 export const search = query({
   args: { query: v.string(), mailbox: v.optional(v.string()) },
+  limits: SEARCH_LIMITS,
   handler: (ctx, a) => {
     const m = member(ctx);
-    if (a.mailbox) allowed(ctx, a.mailbox);
-    const rows = ctx.runQuery(email.search, { query: a.query, ...(a.mailbox ? { mailbox: a.mailbox } : {}), limit: 50 }) as Array<{ mailbox: string }>;
+    if (a.mailbox) {
+      allowed(ctx, a.mailbox);
+      return ctx.runQuery(email.search, { query: a.query, mailbox: a.mailbox, limit: 50 });
+    }
     const personal = owners(ctx.db);
-    return rows.filter((r) => canSeeWith(personal, m, r.mailbox));
+    return searchIn(ctx, a.query, 50, (mailbox) => canSeeWith(personal, m, mailbox));
+  },
+});
+
+/** The HTTP API's search over every shared mailbox. */
+export const searchShared = internalQuery({
+  args: { query: v.string() },
+  limits: SEARCH_LIMITS,
+  handler: (ctx, a) => {
+    const personal = owners(ctx.db);
+    return searchIn(ctx, a.query, 20, (mailbox) => !personal.has(mailbox));
   },
 });
 

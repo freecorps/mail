@@ -4,6 +4,7 @@
 // An ephemeral inbox (ember/ephemeral.ts) has an owner too, one who is no member: nobody sees it here.
 import { v } from "@freecorps/ember-server";
 import { components, internalMutation, internalQuery, type DatabaseReader, type MutationCtx } from "./_generated/server";
+import { isEphemeralAddress } from "../src/ephemeral.ts";
 
 export type Member = { userId: string; mailboxes: string[]; admin?: boolean; name?: string };
 
@@ -66,6 +67,7 @@ export function planPersonal(ctx: MutationCtx, userId: string, rawAddress: strin
   if (own) throw new Error(`the member must be without a personal mailbox: they already own ${own.mailbox}`);
   const address = rawAddress.trim().toLowerCase();
   if (!/^[^\s@+]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(address)) throw new Error(`the personal address must be an email address without + (got ${JSON.stringify(rawAddress)})`);
+  if (isEphemeralAddress(address)) throw new Error("the personal address must be other than tmp-…, kept for ephemeral inboxes");
   const domain = address.slice(address.lastIndexOf("@") + 1);
   const d = ctx.db.query("domains").withIndex("by_name", (q) => q.eq("name", domain)).first();
   if (!d?.receiving) throw new Error(`the personal address must be on a domain that receives mail here (${domain} does not)`);

@@ -691,10 +691,9 @@ http.route({
   handler: route(async (ctx, _r, p, url) => {
     need(p, "inbox");
     const mailbox = url.searchParams.get("mailbox");
-    const personal = await personalMailboxes(ctx);
-    if (mailbox) notPersonal(personal, mailbox);
-    const rows = (await ctx.runQuery(email.search, { query: url.searchParams.get("q") ?? "", ...(mailbox ? { mailbox } : {}) })) as Array<{ mailbox: string }>;
-    return json({ data: rows.filter((r) => !Object.hasOwn(personal, r.mailbox)) });
+    if (mailbox) notPersonal(await personalMailboxes(ctx), mailbox);
+    const query = url.searchParams.get("q") ?? "";
+    return json({ data: mailbox ? await ctx.runQuery(email.search, { query, mailbox }) : await ctx.runQuery(internal.inbox.searchShared, { query }) });
   }),
 });
 // Sender rules (block, spam, allow) on an address or a domain, per mailbox; with no `mailbox`, for every mailbox
@@ -849,6 +848,7 @@ http.route({
       ...(b.domain ? { domain: b.domain.toLowerCase() } : {}),
       ...(b.label ? { label: b.label } : {}),
     });
+    if (!r.ok && r.error === "key") throw new ApiError(401, "invalid_api_key", r.message);
     if (!r.ok) throw r.error === "limit" ? new ApiError(429, "ephemeral_inbox_limit", r.message) : new ApiError(422, "validation_error", r.message);
     return json({ ...inboxJson(r.inbox), token }, 201);
   }),
