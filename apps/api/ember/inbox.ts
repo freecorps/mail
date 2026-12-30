@@ -793,7 +793,7 @@ export function mentionPushesFor(ctx: MutationCtx, mailbox: string, threadId: st
   if (!targets.length) return [];
   const boxes = ctx.runQuery(email.mailboxes, {}).map((b) => b.name)
     .filter((box) => targets.some((m) => canSeeWith(personal, m, box)));
-  const counts = mailboxCountsOf(ctx, boxes);
+  const counts = badgeCountsOf(ctx, boxes);
   return targets.map((m) => {
     const badge = boxes.reduce((n, box) => n + (canSeeWith(personal, m, box) ? counts[box]!.unread : 0), 0);
     return { userId: m.userId, message: {
