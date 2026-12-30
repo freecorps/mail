@@ -111,7 +111,7 @@ export function QuickReply({
   const draft = threadDraft(drafts);
   useEffect(() => {
     if (!draft || dirty.current) return;
-    saver.adopt(draft._id);
+    saver.adopt(draft._id, draft);
     setText(draft.text);
     setOriginal({text:draft.text,html:draft.bodyHtml,markdown:editableFormat(draft.text,draft.bodyHtml)});
     setRestored({ cc: draft.cc, bcc: draft.bcc });

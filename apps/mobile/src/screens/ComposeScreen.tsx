@@ -306,7 +306,7 @@ function Composer({ init, thread, messages, canDraft, composeDrafts, onEdit }: {
   // ---- Draft -------------------------------------------------------------------------------------------------------
   const saver = useMemo(() => createDraftSaver({ save: saveDraft, remove: (id) => deleteDraft({ id }) }), [saveDraft, deleteDraft]);
   useEffect(() => {
-    if (init.draft) saver.adopt(init.draft._id);
+    if (init.draft) saver.adopt(init.draft._id, init.draft);
   }, [init.draft, saver]);
   const fields = { ...rich, to: toNow, cc: ccNow, bcc: bccNow, subject, text: body, attachments: uploads.attachments };
   const draftArgs = (): SaveDraftArgs =>

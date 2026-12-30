@@ -305,6 +305,92 @@ describe("draft autosave", () => {
     expect(s.id()).toBe("d1");
   });
 
+  describe("another message in the same conversation while the first save has no answer", () => {
+    let threadId = 0;
+    const args = (text: string): SaveDraftArgs => ({ kind: "reply", threadId: `t${threadId}`, text });
+    /** One draft per conversation, as on the server; each save is answered when told. */
+    const open = () => {
+      threadId++;
+      const answers: Array<() => void> = [];
+      const save = vi.fn((_: SaveDraftArgs) => new Promise<{ id: string }>((resolve) => answers.push(() => resolve({ id: "d1" }))));
+      const remove = vi.fn(async (_: string) => true);
+      const composer = () => createDraftSaver({ save, remove, delay: 10_000 });
+      const answer = async () => {
+        answers.shift()!();
+        for (let i = 0; i < 5; i++) await flush();
+      };
+      const saved = () => save.mock.calls.map(([a]) => a.text);
+      return { composer, answer, saved, remove };
+    };
+
+    it("in the same composer: it waits until the draft of the one sent is gone", async () => {
+      const { composer, answer, saved, remove } = open();
+      const s = composer();
+      s.update(args("Primeira"));
+      void s.flush();
+      s.sent(s.id());
+      s.update(args("Segunda"));
+      void s.close();
+      expect(saved()).toEqual(["Primeira"]);
+      await answer();
+      expect(remove.mock.calls).toEqual([["d1"]]);
+      expect(saved()).toEqual(["Primeira", "Segunda"]);
+      await answer();
+      expect(s.id()).toBe("d1");
+      expect(remove).toHaveBeenCalledTimes(1);
+    });
+
+    it("both sent before the answer: the first one's draft still goes", async () => {
+      const { composer, answer, remove } = open();
+      const s = composer();
+      s.update(args("Primeira"));
+      void s.flush();
+      s.sent(s.id());
+      s.update(args("Segunda"));
+      s.pause();
+      s.sent(s.id());
+      await answer();
+      expect(remove.mock.calls).toEqual([["d1"]]);
+    });
+
+    it("both scheduled: each one lets go of its own draft only", async () => {
+      const { composer, answer, saved, remove } = open();
+      const s = composer();
+      s.update(args("Primeira"));
+      void s.flush();
+      const first = s.detach();
+      s.update(args("Segunda"));
+      const second = s.detach();
+      expect([first.written, second.written]).toEqual([args("Primeira"), null]);
+      second.release();
+      s.update(args("Terceira"));
+      void s.flush();
+      await answer();
+      expect(saved()).toEqual(["Primeira", "Terceira"]);
+      // Its draft holds the third message by now.
+      first.release();
+      await answer();
+      expect(remove).not.toHaveBeenCalled();
+    });
+
+    it("discarded in a composer that did not write it: a third one's draft stays", async () => {
+      const { composer, answer, remove } = open();
+      const bar = composer();
+      bar.update(args("Primeira"));
+      void bar.flush();
+      const sheet = composer();
+      sheet.adopt("optimistic:m1", args("Primeira"));
+      void sheet.discard();
+      expect(remove.mock.calls).toEqual([["optimistic:m1"]]);
+      const next = composer();
+      next.update(args("Segunda"));
+      void next.flush();
+      await answer();
+      await answer();
+      expect(remove).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("a draft that is gone by the time it is saved: the text starts a new one at once", async () => {
     const save = vi.fn(async (a: SaveDraftArgs) => {
       if (a.id) throw new Error("draft not found");

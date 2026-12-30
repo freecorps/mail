@@ -532,13 +532,13 @@ describe("the conversation was deleted before a scheduled reply got there", () =
     expect(at.reply.mock.lastCall![0]).toMatchObject({ draftId: "d1", text: "Até amanhã" });
   });
 
-  it.each(["the bar", "the composer"])("queued offline from %s, refused for another reason: it comes back whole, over its older draft", async (from) => {
+  it.each(["the bar", "the composer"])("queued offline from %s, refused for another reason: it comes back whole, over its own draft", async (from) => {
     at.drafts = [written];
     at.params = { threadId: "t1" };
     at.connected = false;
     let refuse!: (e: unknown) => void;
     at.reply.mockReturnValueOnce(new Promise((_, no) => (refuse = no)));
-    // The draft's first save has no answer either: what is typed next waits behind it.
+    // The draft's first save has no answer either: what is typed next goes behind it.
     at.saveDraft.mockReturnValue(new Promise(() => {}));
     at.drafts = [];
     await autosaved(() => {
@@ -549,12 +549,13 @@ describe("the conversation was deleted before a scheduled reply got there", () =
     expect(at.saveDraft.mock.lastCall![0]).toMatchObject({ text: "Até" });
     act(() => at.type!("Até amanhã"));
     await act(async () => at.later!());
+    expect(at.saveDraft.mock.lastCall![0]).toMatchObject({ text: "Até amanhã" });
     expect(at.reply.mock.lastCall![0]).toMatchObject({ text: "Até amanhã" });
     await act(async () => refuse(refusal("too many")));
     expect(at.alert).toHaveBeenCalledWith("compose.notSent", "compose.scheduleFailed");
     at.saveDraft.mockReset().mockResolvedValue({ id: "d1" });
     at.params = at.push.mock.calls[0]![0].params;
-    at.drafts = [{ ...written, text: "Até", cc: [], attachments: [] }];
+    at.drafts = [{ ...written, cc: [], attachments: [] }];
     cleanup();
     await autosaved(() => render(<ComposeScreen />));
     expect(at.saveDraft.mock.calls).toMatchObject([[{ id: "d1", text: "Até amanhã" }]]);
