@@ -56,11 +56,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: { package: ANDROID_PACKAGE, softwareKeyboardLayoutMode: "resize", ...(GOOGLE_SERVICES ? { googleServicesFile: GOOGLE_SERVICES } : {}) },
   // `Localizable.strings`: the widget gallery's names and descriptions (keyed by the English text in WIDGETS below);
-  // expo-widgets adds the file to its extension too.
+  // expo-widgets adds the file to its extension too. Everything under `ios`: outside it a key also becomes an Android
+  // string, and one with no default stops the release build (lint, ExtraTranslation).
   locales: {
     pt: {
-      CFBundleDisplayName: "Ember Mail",
       ios: {
+        CFBundleDisplayName: "Ember Mail",
         "Localizable.strings": {
           Unread: "Não lidas",
           "Unread messages in each of your mailboxes.": "Mensagens não lidas em cada uma das suas caixas.",
@@ -70,9 +71,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     },
     en: {
-      CFBundleDisplayName: "Ember Mail",
-      // The permission prompts are in Portuguese in Info.plist (the plugins below); these are their English.
       ios: {
+        CFBundleDisplayName: "Ember Mail",
+        // The permission prompts are in Portuguese in Info.plist (the plugins below); these are their English.
         NSFaceIDUsageDescription: "Use Face ID to unlock your messages.",
         NSPhotoLibraryUsageDescription: "Choose photos to attach to a message.",
         NSCameraUsageDescription: "Take photos to attach to a message.",
