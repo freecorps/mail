@@ -475,12 +475,16 @@ export const original = query({
   },
 });
 
+/** What a search over several mailboxes may read: past half of it, it stops looking for more. */
+const SEARCH_LIMITS = { bytesRead: 64 * 1024 * 1024 };
+
 /** Walk a bounded page of authorized conversations for operators the component's full text index cannot express.
  * Use mailbox and thread indexes first. The continuation is always checked against the current membership. */
 export const searchPage = query({
   args: { query: v.string(), mailbox: v.optional(v.string()), after: v.optional(v.object({
     mailbox: v.string(), cursor: v.union(v.string(), v.null()), snoozed: v.boolean(),
   })) },
+  limits: SEARCH_LIMITS,
   handler: (ctx, a): SearchPage<FunctionReturnType<EmailComponentApi["lib"]["search"]>[number]> => {
     const viewer = member(ctx);
     const boxes = memberMailboxes(ctx, viewer).filter((b) => !a.mailbox || b === a.mailbox).sort();
@@ -537,9 +541,6 @@ export const searchPage = query({
 });
 
 type SearchHit = FunctionReturnType<typeof email.search>[number];
-/** What a search over several mailboxes may read: past half of it, it stops looking for more. */
-const SEARCH_LIMITS = { bytesRead: 64 * 1024 * 1024 };
-
 /**
  * The best `limit` hits in the mailboxes `sees` allows. The component ranks every mailbox together, so mail the caller
  * cannot see (personal, ephemeral) could fill the whole answer: when it took any place, each visible mailbox is searched
