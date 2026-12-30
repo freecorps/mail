@@ -11,6 +11,8 @@ const crons = cronJobs({ shard: "global:main" });
 
 // Webhook deliveries are kept 30 days (ember/webhooks.ts).
 crons.daily("webhook-deliveries", { hour: 4, minute: 30 }, internal.webhooks.prune);
+// Ephemeral inboxes delete themselves when they expire; this takes any whose job failed (ember/ephemeral.ts).
+crons.daily("ephemeral-inboxes", { hour: 4, minute: 30 }, internal.ephemeral.sweep);
 // Drafts untouched for 30 days are removed (ember/composer.ts).
 crons.daily("drafts", { hour: 4, minute: 45 }, internal.inbox.pruneDrafts);
 // Send ids (`requestId`) are remembered 7 days (ember/inbox.ts).
