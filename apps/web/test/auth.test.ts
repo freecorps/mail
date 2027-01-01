@@ -36,6 +36,12 @@ it("uses the grant normally and bypasses the grant when Ember retries a revoked 
   }
 });
 
+it("passes the token endpoint's retry delay to Ember on a 429", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({}, { status: 429, headers: { "Retry-After": "12" } }));
+  const { emberToken } = await import("@/lib/auth");
+  await expect(emberToken()).rejects.toMatchObject({ code: "RateLimited", data: { retryAfterMs: 12_000 } });
+});
+
 it("treats only a 401 as signed out and retries after temporary auth failures", async () => {
   const mint = vi
     .fn()

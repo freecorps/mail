@@ -1,5 +1,5 @@
 // HTTP API helpers: API key auth (Resend-style bearer keys), JSON responses and errors in Resend's shape.
-import { MAX_HTTP_BODY_BYTES, readLimitedText } from "@freecorps/ember-server";
+import { MAX_HTTP_BODY_BYTES, readLimitedText, type UnavailableData } from "@freecorps/ember-server";
 
 export type Permission = "full_access" | "sending_access" | "inbox" | "ephemeral";
 export type Principal = { keyId: string | null; permission: Permission; project: string; domain?: string };
@@ -19,7 +19,11 @@ export const json = (body: unknown, status = 200, headers: Record<string, string
 
 export function errorResponse(e: unknown): Response {
   if (e instanceof ApiError) return json({ statusCode: e.statusCode, name: e.errorName, message: e.message }, e.statusCode);
-  const code = (e as { code?: string })?.code;
+  const { code, data } = (e ?? {}) as { code?: string; data?: UnavailableData };
+  if (code === "Unavailable" && data?.reason === "deploying") {
+    const seconds = Math.ceil((data.retryAfterMs ?? 5000) / 1000);
+    return json({ statusCode: 503, name: "service_unavailable", message: "Deployment in progress. Try again later." }, 503, { "retry-after": String(seconds) });
+  }
   const message = (e as Error)?.message ?? String(e);
   if (code === "ValidationError" || code === "NotFound") return json({ statusCode: code === "NotFound" ? 404 : 422, name: code === "NotFound" ? "not_found" : "validation_error", message }, code === "NotFound" ? 404 : 422);
   if (code === "RateLimited" || /rate limit/.test(message)) return json({ statusCode: 429, name: "rate_limit_exceeded", message }, 429);

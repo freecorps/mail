@@ -11,7 +11,8 @@
         "EPHEMERAL_DOMAINS": "freecorps.com.br"
       }
     },
-    "dev": {}
+    "dev": {},
+    "preview": {}
   },
   "fingerprint": "a5f38481-bc75-46da-9e08-67b0c6548ef6"
 }

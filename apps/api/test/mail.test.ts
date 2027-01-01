@@ -4,11 +4,12 @@
 // members-only reactive queries.
 import { createExecutionContext, createMessageBatch, env, getQueueResult, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { composeApp } from "@freecorps/ember-server";
+import { composeApp, EmberError } from "@freecorps/ember-server";
 import { noteMentions } from "@freecorps/mail-core";
 import { withoutFileLinks } from "@freecorps/mail-email-html/compose";
 import { EmberMail, verifyWebhook } from "@freecorps/mail-sdk";
 import worker from "./worker.ts";
+import { errorResponse } from "../src/api.ts";
 import { addDomain, removeDomain, resolveAccountId } from "../src/operator.ts";
 import { app, functions, http, schema } from "../src/app.ts";
 
@@ -85,6 +86,13 @@ const mime = (o: { from: string; to: string; subject: string; text: string; id: 
   ].join("\r\n");
 
 describe("mail app", () => {
+  it("returns the shard's retry delay during a deploy without exposing the function name", async () => {
+    const r = errorResponse(new EmberError("Unavailable", "Function admin:writeMailbox is not in this version", { reason: "deploying", retryAfterMs: 2500 }));
+    expect(r.status).toBe(503);
+    expect(r.headers.get("retry-after")).toBe("3");
+    expect(await r.json()).toEqual({ statusCode: 503, name: "service_unavailable", message: "Deployment in progress. Try again later." });
+  });
+
   let sender: EmberMail;
 
   it("bootstrap: admin token creates keys; keys are hashed and scoped", async () => {
