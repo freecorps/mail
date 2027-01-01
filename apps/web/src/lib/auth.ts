@@ -1,5 +1,5 @@
 // Better Auth's session and Ember's grant stay in same-origin HttpOnly cookies.
-import type { AuthTokenFetcher } from "@freecorps/ember-client";
+import { rateLimited, type AuthTokenFetcher } from "@freecorps/ember-client";
 import { createAuthClient } from "better-auth/react";
 import { jwtClient } from "better-auth/client/plugins";
 
@@ -30,7 +30,14 @@ export const authClient = createAuthClient({
 // Ember 0.11 handles concurrent requests and discards old answers on setAuth. A revoked JWT
 // needs a fresh read at the Auth DO, even if a normal Worker refresh is already in flight.
 export const emberToken: AuthTokenFetcher = async (opts) => {
-  const r = await authClient.token(opts?.fresh ? { fetchOptions: { headers: { "x-ember-grant": "none" } } } : {});
+  const r = await authClient.token({
+    fetchOptions: {
+      ...(opts?.fresh ? { headers: { "x-ember-grant": "none" } } : {}),
+      onResponse: ({ response }) => {
+        if (response.status === 429) throw rateLimited(response);
+      },
+    },
+  });
   if (r.error) {
     if (r.error.status === 401) return null;
     throw new Error(r.error.message ?? `token: HTTP ${r.error.status}`);

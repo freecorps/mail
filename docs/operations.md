@@ -7,7 +7,7 @@ no repositório.
 
 | Recurso | Nome | Criado por |
 |---|---|---|
-| Worker | `ember-mail-prod` (projeto Ember `mail`, env `prod`; Durable Objects `Shard`, `System` e `Auth`; desde o Ember 0.11 os Cron Triggers só cobrem os minutos em que um cron do app ou de componente vence, hoje `0,10,15,20,30,40,45,50 3-6 * * *` UTC) | `ember deploy` |
+| Worker | `ember-mail-prod` (projeto Ember `mail`, env `prod`; Durable Objects `Shard`, `System` e `Auth`; desde o Ember 0.11 os Cron Triggers só cobrem os minutos em que um cron do app ou de componente vence, no Ember 0.14.0 `0,5,10,15,20,30,40,45,50 3-6 * * *` UTC) | `ember deploy` |
 | Segredos do Worker | `EMBER_ADMIN_TOKEN`, `EMBER_STORAGE_SECRET`, `EMBER_AUTH_SECRET`, `EMBER_AUTH_JWKS` | `ember deploy` |
 | Segredos de arquivos | `EMBER_R2_ACCESS_KEY_ID`, `EMBER_R2_SECRET_ACCESS_KEY`: token do R2 com "Object Read & Write" só no bucket `ember-mail-prod`. Com eles, os anexos sobem direto para o R2 por URL pré-assinada (multipart acima de 32 MiB), sem passar pelo Worker | `ops deploy` com as duas variáveis no ambiente, uma vez (o deploy mantém os segredos depois) |
 | Segredos de push | `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` (a chave de APNs da equipe FreeCorps, a mesma do relay do Brigade) e `FCM_SERVICE_ACCOUNT` (projeto Firebase `freecorps-brigade`); `APNS_TOPIC` = `app.freecorps.mail` é variável em `ember.json` | `ember env set … --env prod` (valores por stdin) |
@@ -101,6 +101,19 @@ bun run ops deploy                # publica apps/api como ember-mail-prod (ver "
 - Depois de publicar:
   1. Rode `bun run ops inventory depois` e `bun run ops diff antes depois`.
   2. Rode `bun run ops e2e`.
+- **Ember 0.14.0** (do 0.13.5)
+  - Antes de publicar em produção, em `apps/api`, use `bunx ember deploy --preview <nome-único> --wait` com um
+    token admin exclusivo e temporário. A prévia tem Worker, filas e bucket próprios. Não recebe as chaves de push
+    nem os domínios de produção. Depois de conferir o shard, remova só essa prévia com
+    `bunx ember deploy --preview <nome-único> --destroy`.
+  - Em produção, confira `bunx ember keys status --env prod` e `bunx ember deploy --preflight --env prod` com o
+    token do Keychain. O componente de auditoria cria a tabela `audit$held` no primeiro acesso. Não há migração
+    manual. Confirme a versão em serviço depois do `ops deploy`, pois o runtime anterior pode sinalizar que o
+    shard está pronto antes da troca de código. Republique a web e rode `bunx ember dashboard deploy`.
+  - O pacote `@freecorps/ember-expo-push` passa de 0.12.3 para 0.14.0. A mudança do fingerprint exige novo
+    build nativo pelo workflow `Mobile`.
+  - **Para voltar ao 0.13.5**, o CLI exige `--allow-schema-rollback` por causa da tabela nova. Confira primeiro o
+    preflight do commit anterior e mantenha os segredos de autenticação, inclusive as gerações antigas.
 - **Deploy de 2026-11-09** (Ember 0.5.1): Better Auth (Durable Object `Auth` novo, `EMBER_AUTH_SECRET` e
   `EMBER_AUTH_JWKS` gerados nesse deploy), a API da inbox móvel e push direto criptografado (APNs/FCM,
   `encryption: "required"`). Inventário antes e depois: só adição (o namespace `Auth`); `ops e2e` passou.
